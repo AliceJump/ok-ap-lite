@@ -152,6 +152,14 @@ bool saveTrayPinned(bool pinned) {
     return writeSettingsIni(loadStarOptions(), loadTaskSwitches(), pinned);
 }
 
+AppSettings loadAppSettings() {
+    return {loadStarOptions(), loadTaskSwitches(), loadTrayPinned()};
+}
+
+bool saveAppSettings(const AppSettings& settings) {
+    return writeSettingsIni(settings.star, settings.tasks, settings.pinned);
+}
+
 OverlayPreferences loadOverlayPreferences() {
     OverlayPreferences result;
     const auto folder = appFolder(false);

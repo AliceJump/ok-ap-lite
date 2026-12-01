@@ -32,6 +32,8 @@ struct PrivateProfile {
     }
     ~PrivateProfile() {
         auto folder = root + L"\\ok-ap-lite";
+        RemoveDirectoryW((folder + L"\\settings.ini.tmp").c_str());
+        DeleteFileW((folder + L"\\settings.ini.tmp").c_str());
         DeleteFileW((folder + L"\\overlay.ini").c_str());
         DeleteFileW((folder + L"\\settings.ini").c_str());
         RemoveDirectoryW(folder.c_str());
@@ -67,6 +69,34 @@ void testPreferences() {
     const auto afterStar = loadTaskSwitches();
     require(afterStar.dialogs && !afterStar.star && afterStar.pickup && afterStar.sprint && loadTrayPinned(),
             "saving StarLink settings overwrote task switches or pinned state");
+
+    const std::wstring blockTmp = profile.root + L"\\ok-ap-lite\\settings.ini.tmp";
+    AppSettings cur{options, TaskSwitches{}, false};
+    require(saveAppSettings(cur), "could not write initial AppSettings");
+
+    require(CreateDirectoryW(blockTmp.c_str(), nullptr) != FALSE, "could not stage settings save failure");
+    cur.tasks.dialogs = true;
+    require(!saveAppSettings(cur), "saveAppSettings succeeded despite blocked temp file");
+    require(!loadAppSettings().tasks.dialogs, "failed task save modified disk");
+
+    require(RemoveDirectoryW(blockTmp.c_str()) != FALSE, "could not unblock settings temp path");
+    cur.pinned = true;
+    require(saveAppSettings(cur), "saveAppSettings failed after unblocking");
+    const auto check1 = loadAppSettings();
+    require(check1.tasks.dialogs && check1.pinned && check1.star.cooldownMs == 417 && !check1.star.requireArc,
+            "saving pinned after failed task save lost unpersisted task change");
+
+    require(CreateDirectoryW(blockTmp.c_str(), nullptr) != FALSE, "could not stage second settings save failure");
+    cur.pinned = false;
+    require(!saveAppSettings(cur), "saveAppSettings succeeded despite blocked temp file");
+    require(loadAppSettings().pinned, "failed pin save modified disk");
+
+    require(RemoveDirectoryW(blockTmp.c_str()) != FALSE, "could not unblock settings temp path");
+    cur.tasks.sprint = true;
+    require(saveAppSettings(cur), "saveAppSettings failed after second unblock");
+    const auto check2 = loadAppSettings();
+    require(!check2.pinned && check2.tasks.dialogs && check2.tasks.sprint && check2.star.cooldownMs == 417,
+            "saving task after failed pin save lost unpersisted pin change");
 }
 
 struct Host {
@@ -191,6 +221,37 @@ std::vector<std::uint32_t> headerPixels(HWND panel) {
     return result;
 }
 
+int nonEmptyPixels(HWND panel) {
+    RECT client{};
+    require(GetClientRect(panel, &client) && client.right > 0 && client.bottom > 0, "panel bounds unavailable");
+    HDC dc = CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = client.right;
+    info.bmiHeader.biHeight = -client.bottom;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* bits{};
+    HBITMAP bitmap = dc ? CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    if (!bitmap || !bits) {
+        if (bitmap) DeleteObject(bitmap);
+        if (dc) DeleteDC(dc);
+        throw "panel bitmap unavailable";
+    }
+    auto old = SelectObject(dc, bitmap);
+    ZeroMemory(bits, static_cast<SIZE_T>(client.right) * client.bottom * sizeof(std::uint32_t));
+    SendMessageW(panel, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+    GdiFlush();
+    const auto* pixels = static_cast<const std::uint32_t*>(bits);
+    const int total = client.right * client.bottom;
+    int count = 0;
+    for (int i = 0; i < total; ++i) if (pixels[i] != 0) ++count;
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    return count;
+}
+
 void testSaveFeedback(Host& state, HWND panel) {
     auto savePosition = [&] {
         SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
@@ -293,13 +354,62 @@ void exercise(Host& state, HWND owner, HWND game) {
     testSaveFeedback(state, panel);
 
     const RECT initial = bounds(panel);
+    const RECT gameBeforeDrag = bounds(game);
+    const unsigned movesBefore = state.moves;
     SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
     SetWindowPos(panel, nullptr, initial.left + 120, initial.top + 42, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    const RECT moving = bounds(panel);
+    SetWindowPos(game, nullptr, gameBeforeDrag.left + 30, gameBeforeDrag.top + 20,
+                 gameBeforeDrag.right - gameBeforeDrag.left + 80, gameBeforeDrag.bottom - gameBeforeDrag.top + 40,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    show(true);
+    const RECT duringRefresh = bounds(panel);
+    require(EqualRect(&moving, &duringRefresh), "game geometry refresh reset an active drag");
     SendMessageW(panel, WM_EXITSIZEMOVE, 0, 0);
     settle(250);
-    require(state.moves && state.position.x >= 0 && state.position.x <= 10000 &&
+    require(state.moves == movesBefore + 1 && state.position.x >= 0 && state.position.x <= 10000 &&
             state.position.y >= 0 && state.position.y <= 10000, "drag did not publish a normalized position");
+    const RECT firstDrag = bounds(panel);
+    require(std::abs(firstDrag.left - (initial.left + 120)) <= 2 && std::abs(firstDrag.top - (initial.top + 42)) <= 2,
+            "completed drag did not retain the requested movement");
+
+    // Finding 1 regression: mid-drag repaint after moving farther than panel width must still render inside window.
+    const int beforeDragPx = nonEmptyPixels(panel);
+    require(beforeDragPx > 0, "panel missing pixels before mid-drag repaint check");
+    SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
+    SetWindowPos(panel, nullptr, firstDrag.left + 220, firstDrag.top + 48, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    state.paused = !state.paused;
+    state.overlay.update(state.tasks, state.options, state.paused, true, true);
+    settle(80);
+    require(nonEmptyPixels(panel) >= beforeDragPx / 2, "mid-drag repaint clipped or hid the dragged panel");
+    state.paused = !state.paused;
+    state.overlay.update(state.tasks, state.options, state.paused, true, true);
+    settle(80);
+    SendMessageW(panel, WM_EXITSIZEMOVE, 0, 0);
+    settle(250);
+    const RECT midDragDone = bounds(panel);
+    require(std::abs(midDragDone.left - (firstDrag.left + 220)) <= 2 &&
+            std::abs(midDragDone.top - (firstDrag.top + 48)) <= 2,
+            "mid-drag repaint corrupted final position");
+
+    // Finding 2 regression: dragging right after toggling Star Link accordion must not snap panel back.
+    click(panel, 404);
+    SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
+    const RECT accStart = bounds(panel);
+    SetWindowPos(panel, nullptr, accStart.left - 120, accStart.top - 24, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    const RECT accMoving = bounds(panel);
+    settle(250);
+    const RECT accAfterTimers = bounds(panel);
+    require(EqualRect(&accMoving, &accAfterTimers), "accordion animation pulled the actively dragged panel back");
+    require(nonEmptyPixels(panel) > 0, "panel vanished while dragging during accordion transition");
+    SendMessageW(panel, WM_EXITSIZEMOVE, 0, 0);
+    settle(250);
     const RECT dragged = bounds(panel);
+    require(std::abs(dragged.left - (accStart.left - 120)) <= 2 &&
+            std::abs(dragged.top - (accStart.top - 24)) <= 2,
+            "accordion drag did not retain the requested displacement");
+    click(panel, 404);
+    settle(250);
     show(false);
     const RECT locked = bounds(FindWindowW(L"OkApGameHud", nullptr));
     require(std::abs(locked.left - dragged.left) <= 2 && std::abs(locked.top - dragged.top) <= 2,

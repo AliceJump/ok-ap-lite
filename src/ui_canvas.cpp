@@ -26,12 +26,14 @@ float roundedSd(float x, float y, float left, float top, float right, float bott
 } // namespace
 
 Pixel premultiply(COLORREF color, unsigned a) {
+    a = std::min(a, 255u);
     auto channel = [a](unsigned v) { return (v * a + 127) / 255; };
     return (a << 24) | (channel(GetRValue(color)) << 16) |
            (channel(GetGValue(color)) << 8) | channel(GetBValue(color));
 }
 
 Pixel over(Pixel bottom, COLORREF ink, unsigned opacity) {
+    opacity = std::min(opacity, 255u);
     if (!opacity) return bottom;
     const unsigned inv = 255 - opacity;
     auto blend = [inv](unsigned v) { return (v * inv + 127) / 255; };
@@ -107,6 +109,7 @@ void Canvas::clear(Pixel fill) {
 }
 
 void Canvas::fillRect(RECT r, COLORREF color, unsigned alpha) {
+    alpha = std::min(alpha, 255u);
     if (!pixels_ || !alpha) return;
     const int x0 = std::max<int>(clip_.left, r.left);
     const int y0 = std::max<int>(clip_.top, r.top);
@@ -121,6 +124,7 @@ void Canvas::fillRect(RECT r, COLORREF color, unsigned alpha) {
 }
 
 void Canvas::fillRound(RECT r, float radius, COLORREF color, unsigned alpha) {
+    alpha = std::min(alpha, 255u);
     if (!pixels_ || !alpha || r.right <= r.left || r.bottom <= r.top) return;
     const int x0 = std::max<int>(clip_.left, r.left);
     const int y0 = std::max<int>(clip_.top, r.top);
@@ -145,6 +149,7 @@ void Canvas::fillRound(RECT r, float radius, COLORREF color, unsigned alpha) {
 }
 
 void Canvas::strokeRound(RECT r, float radius, float weight, COLORREF color, unsigned alpha) {
+    alpha = std::min(alpha, 255u);
     if (!pixels_ || !alpha || weight <= 0 || r.right <= r.left || r.bottom <= r.top) return;
     const int x0 = std::max<int>(clip_.left, r.left);
     const int y0 = std::max<int>(clip_.top, r.top);
@@ -170,6 +175,7 @@ void Canvas::strokeRound(RECT r, float radius, float weight, COLORREF color, uns
 }
 
 void Canvas::fillCircle(float cx, float cy, float radius, COLORREF color, unsigned alpha) {
+    alpha = std::min(alpha, 255u);
     if (!pixels_ || !alpha || radius <= 0) return;
     const int x0 = std::max<int>(clip_.left, static_cast<int>(std::floor(cx - radius - 1)));
     const int y0 = std::max<int>(clip_.top, static_cast<int>(std::floor(cy - radius - 1)));
@@ -189,6 +195,7 @@ void Canvas::fillCircle(float cx, float cy, float radius, COLORREF color, unsign
 }
 
 void Canvas::line(float x1, float y1, float x2, float y2, float weight, COLORREF color, unsigned alpha) {
+    alpha = std::min(alpha, 255u);
     if (!pixels_ || !alpha || weight <= 0) return;
     const float radius = weight * 0.5f;
     const float dx = x2 - x1;
@@ -217,6 +224,7 @@ void Canvas::line(float x1, float y1, float x2, float y2, float weight, COLORREF
 }
 
 void Canvas::text(RECT r, const wchar_t* str, HFONT font, COLORREF color, UINT dtFlags, unsigned alpha) {
+    alpha = std::min(alpha, 255u);
     if (!pixels_ || !alpha || !str || !*str) return;
     const int rw = r.right - r.left;
     const int rh = r.bottom - r.top;

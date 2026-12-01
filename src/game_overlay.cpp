@@ -406,6 +406,7 @@ struct GameOverlay::View {
     }
 
     void position(const RECT& area, bool force = false) {
+        if (dragging) return;
         if (!force && EqualRect(&work, &area)) return;
         work = area;
         targetShape = computeTargetRect(area);
@@ -433,9 +434,9 @@ struct GameOverlay::View {
     }
 
     void layout(const RECT& windowBounds) {
-        const int ox = targetShape.left - windowBounds.left;
-        const int oy = targetShape.top - windowBounds.top;
-        const int w = targetShape.right - targetShape.left;
+        const int ox = morphActive ? (targetShape.left - windowBounds.left) : 0;
+        const int oy = morphActive ? (targetShape.top - windowBounds.top) : 0;
+        const int w = morphActive ? (targetShape.right - targetShape.left) : (windowBounds.right - windowBounds.left);
         auto set = [&](int id, int left, int y, int right, int h, bool visible) {
             HWND c = GetDlgItem(window, id);
             if (!c) return;
@@ -490,8 +491,8 @@ struct GameOverlay::View {
         RECT r{}, wr{};
         GetWindowRect(child, &r);
         GetWindowRect(window, &wr);
-        const int topBound = targetShape.top - wr.top + px(headHeight);
-        const int botBound = targetShape.bottom - wr.top;
+        const int topBound = (morphActive ? (targetShape.top - wr.top) : 0) + px(headHeight);
+        const int botBound = morphActive ? (targetShape.bottom - wr.top) : (wr.bottom - wr.top);
         MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&r), 2);
         if (r.top < topBound) setScroll(scroll + r.top - topBound);
         else if (r.bottom > botBound) setScroll(scroll + r.bottom - botBound);
@@ -822,6 +823,17 @@ struct GameOverlay::View {
         const bool phov = pBtn && (hot == pBtn || focused == pBtn);
         const bool lhov = lBtn && (hot == lBtn || focused == lBtn);
 
+        auto paintFooterBg = [&](const RECT& rect, bool hov) {
+            if (col.highContrast) {
+                if (hov) c.fillRound(rect, 5.0f * s, col.hover, contentAlpha);
+                else c.strokeRound(rect, 5.0f * s, 1.0f * s, col.edge, contentAlpha);
+                return;
+            }
+            const unsigned base = std::min(255u, static_cast<unsigned>(std::lround(
+                hov ? col.hoverAlpha * 1.8f : static_cast<float>(col.hoverAlpha))));
+            c.fillRound(rect, 5.0f * s, col.hover, (base * contentAlpha + 127u) / 255u);
+        };
+
         if (paused) {
             c.fillRound(pRect, 5.0f * s, col.warnBtn, contentAlpha);
             const int tw = ui::textWidth(normal, L"继续");
@@ -831,8 +843,7 @@ struct GameOverlay::View {
             c.text({startX + px(11), pRect.top, pRect.right, pRect.bottom}, L"继续", normal, col.warnText,
                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
         } else {
-            c.fillRound(pRect, 5.0f * s, col.hover,
-                        (static_cast<unsigned>(phov ? col.hoverAlpha * 1.8f : col.hoverAlpha) * contentAlpha + 127u) / 255u);
+            paintFooterBg(pRect, phov);
             const COLORREF pc = (col.highContrast && phov) ? col.onAccent : col.ink;
             const int tw = ui::textWidth(normal, L"暂停");
             const int totalW = px(12) + tw;
@@ -842,8 +853,7 @@ struct GameOverlay::View {
                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
         }
 
-        c.fillRound(lRect, 5.0f * s, col.hover,
-                    (static_cast<unsigned>(lhov ? col.hoverAlpha * 1.8f : col.hoverAlpha) * contentAlpha + 127u) / 255u);
+        paintFooterBg(lRect, lhov);
         const COLORREF lc = (col.highContrast && lhov) ? col.onAccent : col.ink;
         const int lw = ui::textWidth(normal, L"锁定");
         const int lTotalW = px(13) + lw;
@@ -867,7 +877,7 @@ struct GameOverlay::View {
             const ULONGLONG dur = editing ? expandMs : collapseMs;
             if (now - morphStart >= dur) {
                 morphActive = false;
-                position(work, true);
+                if (!dragging) position(work, true);
             }
         }
         if (capWidthAnim) {
@@ -875,7 +885,7 @@ struct GameOverlay::View {
             if (el >= widthMs) {
                 capWidthAnim = false;
                 curCapW = toCapW;
-                if (!editing && !morphActive) position(work, true);
+                if (!editing && !morphActive && !dragging) position(work, true);
             } else {
                 const float e = easeOutCubic(static_cast<float>(el) / static_cast<float>(widthMs));
                 curCapW = fromCapW + static_cast<int>(std::lround((toCapW - fromCapW) * e));
@@ -896,7 +906,7 @@ struct GameOverlay::View {
                 const float e = easeOutCubic(static_cast<float>(el) / static_cast<float>(accMs));
                 accProgress = accFrom + (accTo - accFrom) * e;
             }
-            if (editing && !morphActive) position(work, true);
+            if (editing && !morphActive && !dragging) position(work, true);
         }
         if (idleFading) {
             const ULONGLONG el = now - idleFadeStart;
@@ -958,11 +968,10 @@ struct GameOverlay::View {
                 capAlpha = static_cast<unsigned>(std::lround(255.0f * clamp01((t * collapseMs - 60.0f) / 90.0f)));
             }
         } else {
-            shape = {targetShape.left - wr.left, targetShape.top - wr.top,
-                     targetShape.right - wr.left, targetShape.bottom - wr.top};
+            shape = {0, 0, winW, winH};
             if (!editing && capWidthAnim) {
-                const int cw = std::clamp<int>(curCapW, 1, std::max<LONG>(1, winW - shape.left));
-                shape.right = shape.left + cw;
+                const int cw = std::clamp<int>(curCapW, 1, std::max<int>(1, winW));
+                shape.right = cw;
             }
             radius = editing ? 8.0f * s : 12.0f * s;
             bgAlpha = editing ? col.panelAlpha : col.capsuleAlpha;
@@ -1088,8 +1097,10 @@ struct GameOverlay::View {
                 ScreenToClient(w, &p);
                 RECT wr{};
                 GetWindowRect(w, &wr);
-                RECT localShape{self->targetShape.left - wr.left, self->targetShape.top - wr.top,
-                                self->targetShape.right - wr.left, self->targetShape.bottom - wr.top};
+                RECT localShape = self->morphActive
+                    ? RECT{self->targetShape.left - wr.left, self->targetShape.top - wr.top,
+                           self->targetShape.right - wr.left, self->targetShape.bottom - wr.top}
+                    : RECT{0, 0, wr.right - wr.left, wr.bottom - wr.top};
                 if (!PtInRect(&localShape, p)) return HTTRANSPARENT;
                 if (p.y >= localShape.top && p.y < localShape.top + self->px(headHeight) - self->scroll &&
                     p.x < localShape.right - self->px(54)) return HTCAPTION;
@@ -1108,13 +1119,27 @@ struct GameOverlay::View {
                 if (LOWORD(wp) == SB_BOTTOM) self->setScroll(self->maxScroll);
                 if (LOWORD(wp) == SB_TOP) self->setScroll(0);
                 return 0;
-            case WM_ENTERSIZEMOVE:
+            case WM_ENTERSIZEMOVE: {
+                bool snap = false;
                 if (self->morphActive) {
                     self->morphActive = false;
+                    snap = true;
+                }
+                if (self->accAnimating) {
+                    self->accAnimating = false;
+                    self->accProgress = self->accTo;
+                    snap = true;
+                }
+                if (snap) {
                     self->position(self->work, true);
+                    self->syncAnimTimer();
                 }
                 self->dragging = true;
                 self->paint();
+                return 0;
+            }
+            case WM_MOVE:
+                if (self->dragging && !self->morphActive) GetWindowRect(w, &self->targetShape);
                 return 0;
             case WM_MOVING: {
                 auto& moved = *reinterpret_cast<RECT*>(lp);

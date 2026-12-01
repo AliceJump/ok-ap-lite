@@ -5,6 +5,14 @@
 #include "vision.h"
 
 namespace lite {
+struct AppSettings {
+    StarOptions star{};
+    TaskSwitches tasks{};
+    bool pinned{};
+};
+
+AppSettings loadAppSettings();
+bool saveAppSettings(const AppSettings& settings);
 StarOptions loadStarOptions();
 TaskSwitches loadTaskSwitches();
 bool loadTrayPinned();

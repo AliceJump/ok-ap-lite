@@ -51,7 +51,7 @@ struct Overlay {
     StarLinkState star{};
     DialogState dialog{};
     TaskSwitches tasks;
-    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{};
+    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{};
     UINT interval{};
     std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{};
     std::optional<Point> pendingStar;
@@ -127,6 +127,15 @@ struct Overlay {
             if (tasks.visual()) schedule(50);
         } else {
             caption(L"ok-ap · 等待游戏");
+        }
+    }
+
+    void clearSettingsSaveError() {
+        if (wcscmp(title, L"ok-ap · 设置保存失败") != 0) return;
+        if (game && game == GetForegroundWindow() && !IsIconic(game)) connectedCaption();
+        else {
+            caption(L"ok-ap");
+            refresh();
         }
     }
 
@@ -476,11 +485,12 @@ void toggleTask(UINT id) {
     if (task==std::end(trayTasks)) return;
     bool& enabled = app.tasks.*task->enabled;
     enabled = !enabled;
-    const bool saved = saveTaskSwitches(app.tasks);
+    const bool saved = saveAppSettings({app.options, app.tasks, app.pinned});
+    app.settingsDirty = !saved;
     app.detach();
     syncForegroundHook();
     app.refresh();
-    if (!saved) app.caption(L"ok-ap · 设置保存失败");
+    if (app.settingsDirty) app.caption(L"ok-ap · 设置保存失败");
     app.updateControls();
     refreshIconTip();
 }
@@ -490,16 +500,15 @@ bool changeOption(OptionId id, int value) {
     if (!spec || !spec->visibleInMenu()) return false;
     StarOptions next = app.options;
     if (!next.set(id, value)) return false;
-    if (app.options.get(id) == value) return true;
-    if (!saveStarOptions(next)) {
+    if (app.options.get(id) == value && !app.settingsDirty) return true;
+    if (!saveAppSettings({next, app.tasks, app.pinned})) {
+        app.settingsDirty = true;
         app.caption(L"ok-ap · 设置保存失败");
         return false;
     }
+    app.settingsDirty = false;
     app.options = next;
-    if (!wcscmp(app.title,L"ok-ap · 设置保存失败")) {
-        app.caption(L"ok-ap");
-        app.refresh();
-    }
+    app.clearSettingsSaveError();
     if (id == OptionId::Green || id == OptionId::Yellow || id == OptionId::Red ||
         id == OptionId::RequireArc || id == OptionId::MinArea || id == OptionId::HitFrames) {
         app.star.streak = 0;
@@ -522,9 +531,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             constexpr UINT modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
             app.lockKeyReady = RegisterHotKey(hwnd,kLockHotkey,modifiers,VK_F10) != FALSE;
             app.pauseKeyReady = RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
-            app.options = loadStarOptions();
-            app.tasks = loadTaskSwitches();
-            app.pinned = loadTrayPinned();
+            const auto loaded = loadAppSettings();
+            app.options = loaded.star;
+            app.tasks = loaded.tasks;
+            app.pinned = loaded.pinned;
             app.overlayPrefs = loadOverlayPreferences();
             app.layerMode = app.overlayPrefs.enabled ? LayerMode::locked : LayerMode::off;
             app.layer.setPosition(app.overlayPrefs.position);
@@ -556,15 +566,15 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case kPanelOption:
             return changeOption(static_cast<OptionId>(w), static_cast<int>(l));
-        case kPanelPin:
+        case kPanelPin: {
             app.pinned = !app.pinned;
-            if (!saveTrayPinned(app.pinned)) app.caption(L"ok-ap · 设置保存失败");
-            else if (!wcscmp(app.title, L"ok-ap · 设置保存失败")) {
-                app.caption(L"ok-ap");
-                app.refresh();
-            }
+            const bool saved = saveAppSettings({app.options, app.tasks, app.pinned});
+            app.settingsDirty = !saved;
+            if (!saved) app.caption(L"ok-ap · 设置保存失败");
+            else app.clearSettingsSaveError();
             app.updateControls();
             return 0;
+        }
         case WM_HOTKEY:
             if (w == kLockHotkey && app.lockKeyReady)
                 changeLayer(app.layerMode==LayerMode::editing ? LayerMode::locked : LayerMode::editing);

@@ -73,6 +73,8 @@ void testFrames(HWND window, HDC output, Pixel* pixels) {
     const int stride = frame.width();
     require((buf[10 * stride + 10] >> 24) == 0, "rounded corner pixel outside radius had nonzero alpha");
     require((buf[35 * stride + 60] >> 24) == 255, "rounded center did not have full alpha");
+    require(lite::ui::over(0xFF102030u, RGB(255, 255, 255), 459u) == 0xFFFFFFFFu,
+            "out-of-range alpha underflowed pixel blend");
 
     // Take the baseline after the system font has been used.
     frame.reset();
