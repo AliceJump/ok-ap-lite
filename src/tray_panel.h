@@ -27,13 +27,14 @@ struct TaskEntry {
     int id;
     const wchar_t* name;
     bool TaskSwitches::* enabled;
+    const wchar_t* description;
 };
 
 inline constexpr TaskEntry trayTasks[]{
-    {kDialogId, L"跳剧情", &TaskSwitches::dialogs},
-    {kStarId, L"辅助星结", &TaskSwitches::star},
-    {kPickupId, L"自动拾取", &TaskSwitches::pickup},
-    {kSprintId, L"连续冲刺", &TaskSwitches::sprint},
+    {kDialogId, L"跳剧情", &TaskSwitches::dialogs, L"跳过剧情触发式任务：自动点击跳过对话框和确认按钮。"},
+    {kStarId, L"辅助星结", &TaskSwitches::star, L"星结辅助触发式任务：缔结星结时，光标指向目标出现可射击光圈，自动点击屏幕准心完成射击。"},
+    {kPickupId, L"自动拾取", &TaskSwitches::pickup, L"检测到可拾取提示时自动连按 F，直到提示消失。"},
+    {kSprintId, L"连续冲刺", &TaskSwitches::sprint, L"按住 Shift 半秒后自动冲刺，松开即停止。"},
 };
 
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,

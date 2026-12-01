@@ -2,6 +2,7 @@
 #include "menu_surface.h"
 #include "menu_motion.h"
 #include "menu_outside.h"
+#include "menu_tip.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -16,6 +17,8 @@ constexpr int dialogRow = 201, starRow = 202, pinRow = 104, exitRow = 105;
 constexpr int taskRows = static_cast<int>(std::size(trayTasks));
 constexpr UINT closeInactive = WM_APP + 80, closeAfterLeave = 1, switchAfterHover = 2;
 constexpr UINT_PTR settleFocus = 3;
+constexpr UINT_PTR hoverHelpDelay = 4, hoverHelpExpiry = 5;
+constexpr UINT helpDelayMs = 450, helpDurationMs = 30000;
 constexpr int inset = 4, menuWidth = 180, checkHitWidth = 24;
 
 struct Popup {
@@ -28,6 +31,9 @@ struct Popup {
 };
 Popup root, side;
 menu::OutsideClicks outside;
+menu::HoverTip help;
+HWND helpRow{};
+ULONGLONG helpDue{};
 RECT trayIcon{};
 DWORD observeSince{};
 UINT_PTR watchSession{};
@@ -73,6 +79,55 @@ const wchar_t* rowText(int id) {
     if (id == pinRow) return L"固定面板";
     if (id == exitRow) return L"退出 ok-ap";
     return optionSpec(static_cast<OptionId>(id))->label;
+}
+
+const wchar_t* rowHelp(int id) {
+    if (const auto* task = taskForRow(id)) return task->description;
+    if (id == pinRow) return L"固定后，切到其他窗口时面板也会保持显示。再点一次可取消固定。";
+    if (id == exitRow) return L"退出托盘助手，停止所有正在运行的任务。";
+    const auto* spec = optionSpec(static_cast<OptionId>(id));
+    return spec && spec->visibleInMenu() ? spec->description : nullptr;
+}
+
+void cancelHelp() {
+    if (helpRow && root.hwnd) {
+        KillTimer(root.hwnd,hoverHelpDelay);
+        KillTimer(root.hwnd,hoverHelpExpiry);
+    }
+    helpRow = nullptr;
+    helpDue = 0;
+    help.hide();
+}
+
+void scheduleHelp(HWND row) {
+    if (row == helpRow) return;
+    cancelHelp();
+    if (!root.hwnd || !rowHelp(GetDlgCtrlID(row))) return;
+    helpRow = row;
+    helpDue = GetTickCount64() + helpDelayMs;
+    if (!SetTimer(root.hwnd,hoverHelpDelay,helpDelayMs,nullptr)) cancelHelp();
+}
+
+void tickHelp(UINT_PTR which) {
+    if (!helpRow || hot != helpRow || !IsWindowVisible(helpRow) || keyboard) {
+        cancelHelp();
+        return;
+    }
+    // A queued timer for an earlier row can arrive after KillTimer.
+    if ((which == hoverHelpExpiry) != bool(help.window())) return;
+    const auto now = GetTickCount64();
+    if (now < helpDue) {
+        if (!SetTimer(root.hwnd,which,static_cast<UINT>(helpDue-now),nullptr)) cancelHelp();
+        return;
+    }
+    KillTimer(root.hwnd,which);
+    if (which == hoverHelpExpiry ||
+        !help.show(helpRow,root.hwnd,side.hwnd,rowHelp(GetDlgCtrlID(helpRow)),palette)) {
+        cancelHelp();
+        return;
+    }
+    helpDue = now + helpDurationMs;
+    if (!SetTimer(root.hwnd,hoverHelpExpiry,helpDurationMs,nullptr)) cancelHelp();
 }
 
 // The usual popup contains only task rows. Status text takes space when
@@ -186,6 +241,7 @@ void setMaterial(Popup& pane) {
 }
 
 void place(Popup& pane, bool holdPosition = false) {
+    if (help.window()) cancelHelp();
     pane.motion.finish(pane.hwnd);
     POINT anchor = rootAnchor;
     RECT parent{};
@@ -218,6 +274,7 @@ void place(Popup& pane, bool holdPosition = false) {
 }
 
 void scrollTo(Popup& pane, int y) {
+    cancelHelp();
     pane.scroll = std::max(0,y);
     layout(pane);
     if (&pane == &root && side.hwnd) place(side);
@@ -247,6 +304,7 @@ void closeSide(bool returnFocus = false) {
     stopHoverTimer();
     stopLeaveTimer();
     if (!side.hwnd) return;
+    if (helpRow && GetParent(helpRow)==side.hwnd) cancelHelp();
     DestroyWindow(side.hwnd);
     if (returnFocus && root.hwnd) {
         SetForegroundWindow(root.hwnd);
@@ -299,10 +357,13 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_PRINT || msg == WM_PRINTCLIENT) return 0;
+    if (msg==BM_CLICK || msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN || msg==WM_MBUTTONDOWN ||
+        msg==WM_XBUTTONDOWN || msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN || msg==WM_MOUSEWHEEL) cancelHelp();
     if (msg==BM_CLICK) {
         SendMessageW(GetParent(w),WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(w));
         return 0;
     } else if (msg == WM_MOUSEMOVE && !touchMessage()) {
+        const bool entered = keyboard || hot != w;
         keyboard = false;
         if (hot != w) {
             invalidate(hot);
@@ -327,7 +388,9 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (GetParent(w)==side.hwnd) stopLeaveTimer();
             else armLeaveTimer();
         }
+        if (entered) scheduleHelp(w);
     } else if (msg == WM_MOUSELEAVE || msg == WM_NCDESTROY) {
+        if (helpRow == w) cancelHelp();
         if (hot == w) hot = nullptr;
         if (msg == WM_MOUSELEAVE) { invalidate(w); armLeaveTimer(); }
         if (msg == WM_NCDESTROY && pressedCheck == w) pressedCheck = nullptr;
@@ -500,6 +563,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (primary) armLeaveTimer(); else stopLeaveTimer();
             break;
         case WM_TIMER:
+            if (primary && (wp==hoverHelpDelay || wp==hoverHelpExpiry)) { tickHelp(wp); return 0; }
             if (wp==menu::kMotionTimer) { pane->motion.tick(w); return 0; }
             if (primary && wp==settleFocus) {
                 KillTimer(w,settleFocus);
@@ -544,13 +608,17 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             scrollTo(*pane,pane->scroll-MulDiv(GET_WHEEL_DELTA_WPARAM(wp),px(w,rowHeight()),WHEEL_DELTA));
             return 0;
         case WM_ACTIVATE:
-            if (LOWORD(wp)==WA_INACTIVE && !inMenu(reinterpret_cast<HWND>(lp))) checkAfterFocusTransfer();
+            if (LOWORD(wp)==WA_INACTIVE && !inMenu(reinterpret_cast<HWND>(lp))) {
+                cancelHelp();
+                checkAfterFocusTransfer();
+            }
             break;
         case WM_ACTIVATEAPP:
             if (!wp && primary) checkAfterFocusTransfer();
             break;
         case WM_CANCELMODE:
             // Cancel active menu tracking, e.g. an external modal operation.
+            cancelHelp();
             checkAfterFocusTransfer();
             break;
         case menu::kOutsidePress:
@@ -576,10 +644,12 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_ENTERSIZEMOVE:
+            cancelHelp();
             pane->motion.finish(w);
             if (primary) closeSide();
             break;
         case WM_DPICHANGED: {
+            cancelHelp();
             pane->motion.finish(w);
             if (primary) closeSide();
             RECT rect=*reinterpret_cast<const RECT*>(lp);
@@ -590,6 +660,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_SETTINGCHANGE: case WM_THEMECHANGED: case WM_DWMCOMPOSITIONCHANGED:
             if (primary) {
+                cancelHelp();
                 palette = menu::palette();
                 setMaterial(root);
                 layout(root);
@@ -597,6 +668,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_NCDESTROY:
+            if (primary || (helpRow && GetParent(helpRow)==w)) cancelHelp();
             pane->motion.cancel(w);
             if (pane->font) DeleteObject(pane->font);
             *pane = {};
@@ -651,6 +723,7 @@ void trayForegroundChanged(HWND foreground, DWORD eventTime) {
     checkAfterFocusTransfer();
 }
 void hideTrayPanel() {
+    cancelHelp();
     closeSide();
     if (root.hwnd) DestroyWindow(root.hwnd);
 }
@@ -677,6 +750,7 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
 
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
                    bool fixed, const StarOptions& settings, bool contextMenu, const RECT* iconBounds) {
+    cancelHelp();
     host=owner;
     if (root.hwnd && extended!=contextMenu) hideTrayPanel();
     extended=contextMenu;
