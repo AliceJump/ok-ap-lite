@@ -17,6 +17,7 @@ constexpr int taskCount=static_cast<int>(std::size(trayTasks));
 constexpr int optionCount=static_cast<int>(visibleStarOptions.size());
 constexpr int barHeight=headHeight+taskCount*rowHeight+33, settingsHeight=headHeight+optionCount*rowHeight+5;
 constexpr UINT repaint=WM_APP+1, reflow=WM_APP+2, saveResult=WM_APP+3;
+enum class SaveOutcome : WPARAM { optionFailed, optionSaved, positionFailed, positionSaved };
 
 bool gameArea(HWND game, RECT& r) {
     POINT origin{};
@@ -267,7 +268,7 @@ struct GameOverlay::View {
         if (const auto* s=optionSpec(static_cast<OptionId>(id));s && s->visibleInMenu()) {
             HWND editor=window;
             const auto ok=SendMessageW(owner,kPanelOption,id,!checked(id));
-            PostMessageW(editor,saveResult,ok!=0,0);
+            PostMessageW(editor,saveResult,static_cast<WPARAM>(ok?SaveOutcome::optionSaved:SaveOutcome::optionFailed),0);
         }
     }
     void moved() {
@@ -283,7 +284,7 @@ struct GameOverlay::View {
         position(area,true);
         HWND editor=window;
         auto ok=SendMessageW(owner,kOverlayMoved,static_cast<WPARAM>(saved->x),static_cast<LPARAM>(saved->y));
-        PostMessageW(editor,saveResult,ok?1:2,0);
+        PostMessageW(editor,saveResult,static_cast<WPARAM>(ok?SaveOutcome::positionSaved:SaveOutcome::positionFailed),0);
     }
 
     bool paint() {
@@ -470,9 +471,12 @@ struct GameOverlay::View {
             case WM_SETTINGCHANGE:case WM_THEMECHANGED:
                 self->highContrast=menu::palette().highContrast;self->invalidate();return 0;
             case saveResult:
-                if(wp==2)self->positionError=true;
-                else if(wp)self->positionError=self->optionError=false;
-                else self->optionError=true;
+                switch(static_cast<SaveOutcome>(wp)) {
+                    case SaveOutcome::optionFailed:self->optionError=true;break;
+                    case SaveOutcome::optionSaved:self->optionError=false;break;
+                    case SaveOutcome::positionFailed:self->positionError=true;break;
+                    case SaveOutcome::positionSaved:self->positionError=false;break;
+                }
                 self->invalidate();return 0;
             case WM_NCDESTROY:
                 self->window=nullptr;
@@ -523,7 +527,7 @@ bool GameOverlay::show(HWND owner, HWND game, bool editing, const TaskSwitches& 
     }
     update(tasks,options,paused,lockKeyAvailable,pauseKeyAvailable);
     if(fresh && !view_->create(area)){hide();return false;}
-    if(!fresh)view_->position(area);
+    if(!fresh && !view_->dragging)view_->position(area);
     return true;
 }
 void GameOverlay::update(const TaskSwitches& tasks,const StarOptions& options,bool paused,bool lockKeyAvailable,bool pauseKeyAvailable) {

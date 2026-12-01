@@ -240,11 +240,15 @@ void exercise(HWND host, HWND other, TestHost& state) {
             "locked overlay could not be unlocked using the menu");
     SendMessageW(overlay,BM_CLICK,0,0);
     SendMessageW(pause,WM_KEYDOWN,VK_RETURN,0);
+    SendMessageW(pause,WM_KEYDOWN,VK_RETURN,1L<<30);
+    SendMessageW(pause,WM_KEYUP,VK_RETURN,0);
     require(state.overlayChanges==2 && state.pauseChanges==1 && !state.commands.overlayEnabled && state.commands.paused &&
             textOf(overlay)==L"打开游戏浮层" && SendMessageW(overlay,BM_GETCHECK,0,0)==BST_UNCHECKED &&
             textOf(pause)==L"继续全部任务" && SendMessageW(pause,BM_GETCHECK,0,0)==BST_CHECKED,
             "mouse and keyboard commands did not update independently");
-    SendMessageW(pause,BM_CLICK,0,0);
+    SendMessageW(pause,WM_KEYDOWN,VK_RETURN,0);
+    SendMessageW(pause,WM_KEYDOWN,VK_RETURN,1L<<30);
+    SendMessageW(pause,WM_KEYUP,VK_RETURN,0);
     require(!state.commands.paused && state.pauseChanges==2 && !state.tasks.any() && state.toggles==4,
             "resume changed saved task switches or fired twice");
     SendMessageW(root, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(other));

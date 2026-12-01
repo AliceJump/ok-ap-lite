@@ -3,8 +3,10 @@
 
 #include <cstdlib>
 #include <cstdio>
+#include <cstdint>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 namespace {
 using namespace lite;
@@ -57,7 +59,7 @@ struct Host {
     TaskSwitches tasks;
     StarOptions options;
     OverlayPosition position;
-    bool paused{};
+    bool paused{}, failOptionSave{}, failPositionSave{};
     unsigned locks{}, closes{}, moves{};
 };
 
@@ -74,6 +76,7 @@ LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
                 value = !value;
             }
         } else if (msg==kPanelOption) {
+            if (state->failOptionSave) return FALSE;
             if (!state->options.set(static_cast<OptionId>(w),static_cast<int>(l))) return FALSE;
         } else if (msg==kOverlayPause) state->paused = !state->paused;
         else if (msg==kOverlayLock) { ++state->locks; return 0; }
@@ -81,7 +84,7 @@ LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         else if (msg==kOverlayMoved) {
             ++state->moves;
             state->position = {static_cast<int>(w), static_cast<int>(l)};
-            return 1;
+            return state->failPositionSave ? 0 : 1;
         } else return DefWindowProcW(window,msg,w,l);
         state->overlay.update(state->tasks,state->options,state->paused,true,true);
         return TRUE;
@@ -126,6 +129,67 @@ void expectCompact(HWND game, HWND window) {
     require(!FindWindowW(L"OkApGameScrim",nullptr),"background scrim covers the game");
 }
 
+// Inspect the existing rendered header; do not expose private error flags just
+// for tests. The task row marks its lower boundary, independent of DPI.
+std::vector<std::uint32_t> headerPixels(HWND panel) {
+    RECT client{}, row{};
+    require(GetClientRect(panel,&client) && GetWindowRect(GetDlgItem(panel,kDialogId),&row),
+            "header bounds unavailable");
+    MapWindowPoints(nullptr,panel,reinterpret_cast<POINT*>(&row),2);
+    require(client.right>0 && row.top>0,"empty header bounds");
+    HDC dc=CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=client.right;info.bmiHeader.biHeight=-row.top;
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
+    void* bits{};
+    HBITMAP bitmap=dc?CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0):nullptr;
+    if (!bitmap || !bits) {
+        if (bitmap) DeleteObject(bitmap);
+        if (dc) DeleteDC(dc);
+        throw "header bitmap unavailable";
+    }
+    auto old=SelectObject(dc,bitmap);
+    ZeroMemory(bits,static_cast<SIZE_T>(client.right)*row.top*sizeof(std::uint32_t));
+    SendMessageW(panel,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+    GdiFlush();
+    const auto* pixels=static_cast<const std::uint32_t*>(bits);
+    std::vector<std::uint32_t> result(pixels,pixels+client.right*row.top);
+    SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
+    bool nonempty=false;for (auto pixel:result) nonempty|=pixel!=0;
+    require(nonempty,"header render was empty");
+    return result;
+}
+
+void testSaveFeedback(Host& state, HWND panel) {
+    auto savePosition=[&] {
+        SendMessageW(panel,WM_ENTERSIZEMOVE,0,0);
+        SendMessageW(panel,WM_EXITSIZEMOVE,0,0);
+        pump();
+    };
+    auto saveOption=[&] {
+        click(panel,404);
+        click(panel,static_cast<int>(visibleStarOptions.front()));
+        click(panel,404);
+    };
+    const auto clean=headerPixels(panel);
+    state.failPositionSave=true;savePosition();
+    const auto positionError=headerPixels(panel);
+    require(positionError!=clean,"position save failure had no visible feedback");
+    saveOption();
+    require(headerPixels(panel)==positionError,"successful option save cleared the position failure");
+
+    state.failOptionSave=true;saveOption();
+    state.failPositionSave=false;savePosition();
+    const auto optionError=headerPixels(panel);
+    require(optionError!=clean && optionError!=positionError,
+            "successful position save hid the outstanding option failure");
+    savePosition();
+    require(headerPixels(panel)==optionError,"repeated position save cleared the option failure");
+    state.failOptionSave=false;saveOption();
+    require(headerPixels(panel)==clean,"successful option save did not clear its own failure");
+}
+
 void exercise(Host& state, HWND owner, HWND game) {
     auto show = [&](bool edit) {
         require(state.overlay.show(owner,game,edit,state.tasks,state.options,state.paused,true,true),
@@ -167,6 +231,7 @@ void exercise(Host& state, HWND owner, HWND game) {
     for (int id=305;id<=309;++id) require(!GetDlgItem(panel,id),"internal setting exposed");
     click(panel,404);
     for (auto id:visibleStarOptions) require(!GetDlgItem(panel,static_cast<int>(id)),"closed settings retained controls");
+    testSaveFeedback(state,panel);
 
     const auto selected=state.tasks;
     click(panel,402);
@@ -178,13 +243,24 @@ void exercise(Host& state, HWND owner, HWND game) {
     require(SendDlgItemMessageW(panel,kSprintId,BM_GETCHECK,0,0)==BST_UNCHECKED,"external task change was not reflected");
 
     const RECT initial=bounds(panel);
+    const RECT gameBeforeDrag=bounds(game);
+    const unsigned movesBefore=state.moves;
     SendMessageW(panel,WM_ENTERSIZEMOVE,0,0);
     SetWindowPos(panel,nullptr,initial.left+120,initial.top+42,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+    const RECT moving=bounds(panel);
+    SetWindowPos(game,nullptr,gameBeforeDrag.left+30,gameBeforeDrag.top+20,
+                 gameBeforeDrag.right-gameBeforeDrag.left+80,gameBeforeDrag.bottom-gameBeforeDrag.top+40,
+                 SWP_NOZORDER|SWP_NOACTIVATE);
+    show(true);
+    const RECT duringRefresh=bounds(panel);
+    require(EqualRect(&moving,&duringRefresh),"game geometry refresh reset an active drag");
     SendMessageW(panel,WM_EXITSIZEMOVE,0,0);
     pump();
-    require(state.moves && state.position.x>=0 && state.position.x<=10000 &&
+    require(state.moves==movesBefore+1 && state.position.x>=0 && state.position.x<=10000 &&
             state.position.y>=0 && state.position.y<=10000,"drag did not publish a normalized position");
     const RECT dragged=bounds(panel);
+    require(std::abs(dragged.left-(initial.left+120))<=2 && std::abs(dragged.top-(initial.top+42))<=2,
+            "completed drag did not retain the requested movement");
     show(false);
     const RECT locked=bounds(FindWindowW(L"OkApGameHud",nullptr));
     require(std::abs(locked.left-dragged.left)<=2 && std::abs(locked.top-dragged.top)<=2,

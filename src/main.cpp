@@ -494,6 +494,10 @@ bool changeOption(OptionId id, int value) {
         return false;
     }
     app.options = next;
+    if (!wcscmp(app.title,L"ok-ap · 设置保存失败")) {
+        app.caption(L"ok-ap");
+        app.refresh();
+    }
     if (id == OptionId::Green || id == OptionId::Yellow || id == OptionId::Red ||
         id == OptionId::RequireArc || id == OptionId::MinArea || id == OptionId::HitFrames) {
         app.star.streak = 0;
@@ -577,6 +581,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (!saveOverlayPreferences(app.overlayPrefs)) {
                 app.caption(L"ok-ap · 浮层位置保存失败");
                 return 0;
+            }
+            if (!wcscmp(app.title,L"ok-ap · 浮层位置保存失败")) {
+                app.caption(L"ok-ap");
+                app.refresh();
             }
             return 1;
         }

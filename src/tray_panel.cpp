@@ -450,7 +450,10 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (!(lp & (1L<<30))) SendMessageW(host,kPanelToggle,task->id,0);
             return 0;
         }
-        if (wp==VK_RETURN) { SendMessageW(w,BM_CLICK,0,0); return 0; }
+        if (wp==VK_RETURN) {
+            if (!(lp & (1L<<30))) SendMessageW(w,BM_CLICK,0,0);
+            return 0;
+        }
     } else if (msg == WM_SETCURSOR) {
         SetCursor(LoadCursorW(nullptr,IDC_HAND));
         return TRUE;
