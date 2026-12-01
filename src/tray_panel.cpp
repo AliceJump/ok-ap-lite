@@ -1,6 +1,7 @@
 #include "tray_panel.h"
 #include "menu_surface.h"
 #include "menu_motion.h"
+#include "menu_outside.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -12,6 +13,7 @@ namespace {
 constexpr wchar_t rootClass[] = L"OkApTaskFlyout", sideClass[] = L"OkApTaskOptions";
 constexpr int dialogRow = 201, starRow = 202, pinRow = 104, exitRow = 105;
 constexpr UINT closeInactive = WM_APP + 80, closeAfterLeave = 1, switchAfterHover = 2;
+constexpr UINT_PTR settleFocus = 3;
 constexpr int inset = 4, menuWidth = 180, checkHitWidth = 24;
 
 struct Popup {
@@ -23,6 +25,11 @@ struct Popup {
     menu::FrameBuffer frame;
 };
 Popup root, side;
+menu::OutsideClicks outside;
+RECT trayIcon{};
+DWORD observeSince{};
+UINT_PTR watchSession{};
+bool observing{};
 HWND host{}, hot{}, pressedCheck{};
 WNDPROC originalButton{};
 menu::Palette palette{};
@@ -85,6 +92,39 @@ void invalidate(HWND hwnd) {
     if (!hwnd) return;
     HWND surface = (hwnd == root.hwnd || hwnd == side.hwnd) ? hwnd : GetParent(hwnd);
     if (surface) RedrawWindow(surface, nullptr, nullptr, RDW_INVALIDATE | RDW_NOERASE | RDW_NOCHILDREN);
+}
+
+bool inMenu(HWND window) {
+    if (!window) return false;
+    const HWND top = GetAncestor(window, GA_ROOT);
+    return top && (top == root.hwnd || top == side.hwnd);
+}
+
+void syncMenuWatch() {
+    const bool needed = !pinned && root.hwnd && IsWindowVisible(root.hwnd);
+    const bool changed = needed != observing;
+    if (changed) {
+        observing = needed;
+        ++watchSession;
+        observeSince = GetTickCount();
+    }
+    if (needed) outside.watch(root.hwnd, side.hwnd, &trayIcon);
+    else if (changed) {
+        outside.stop();
+        if (root.hwnd) KillTimer(root.hwnd, settleFocus);
+    }
+    if (changed) SendMessageW(host,kPanelTrackingChanged,0,0);
+}
+
+void checkAfterFocusTransfer() {
+    if (observing) PostMessageW(root.hwnd,closeInactive,watchSession,0);
+}
+
+void dismissUnpinned() {
+    if (!observing || pinned) return;
+    // The shell can deliver its select *after* the menu loses focus.
+    SendMessageW(host,kPanelDeactivating,outside.recentTrayPress(GetTickCount()),0);
+    hideTrayPanel();
 }
 
 void createFont(Popup& pane) {
@@ -456,6 +496,11 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case WM_TIMER:
             if (wp==menu::kMotionTimer) { pane->motion.tick(w); return 0; }
+            if (primary && wp==settleFocus) {
+                KillTimer(w,settleFocus);
+                if (observing && !inMenu(GetForegroundWindow())) dismissUnpinned();
+                return 0;
+            }
             if (wp==switchAfterHover && primary) {
                 const bool wanted = pendingHover;
                 stopHoverTimer();
@@ -494,14 +539,26 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             scrollTo(*pane,pane->scroll-MulDiv(GET_WHEEL_DELTA_WPARAM(wp),px(w,rowHeight()),WHEEL_DELTA));
             return 0;
         case WM_ACTIVATE:
-            if (LOWORD(wp)==WA_INACTIVE && !pinned && root.hwnd && reinterpret_cast<HWND>(lp)!=root.hwnd &&
-                (!side.hwnd || reinterpret_cast<HWND>(lp)!=side.hwnd)) {
-                SendMessageW(host,kPanelDeactivating,0,0);
-                PostMessageW(root.hwnd,closeInactive,0,0);
-            }
+            if (LOWORD(wp)==WA_INACTIVE && !inMenu(reinterpret_cast<HWND>(lp))) checkAfterFocusTransfer();
             break;
+        case WM_ACTIVATEAPP:
+            if (!wp && primary) checkAfterFocusTransfer();
+            break;
+        case WM_CANCELMODE:
+            // Cancel active menu tracking, e.g. an external modal operation.
+            checkAfterFocusTransfer();
+            break;
+        case menu::kOutsidePress:
+            if (primary && observing && outside.current(lp)) dismissUnpinned();
+            return 0;
         case closeInactive:
-            if (!pinned && GetForegroundWindow()!=root.hwnd && (!side.hwnd || GetForegroundWindow()!=side.hwnd)) hideTrayPanel();
+            if (primary && observing && wp==watchSession) {
+                HWND foreground = GetForegroundWindow();
+                if (foreground && !inMenu(foreground)) dismissUnpinned();
+                // Across input queues WA_INACTIVE can precede the foreground change.
+                // Check once after the handoff instead of relying on this snapshot.
+                else SetTimer(w,settleFocus,75,nullptr);
+            }
             return 0;
         case WM_CLOSE:
             if (primary) hideTrayPanel(); else closeSide(true);
@@ -538,6 +595,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             pane->motion.cancel(w);
             if (pane->font) DeleteObject(pane->font);
             *pane = {};
+            syncMenuWatch();
             if (!primary && root.hwnd) invalidate(GetDlgItem(root.hwnd,starRow));
             break;
     }
@@ -574,12 +632,19 @@ bool createPane(Popup& pane, POINT point) {
         menu::cloak(pane.hwnd,false);
     }
     pane.motion.start(pane.hwnd);
+    syncMenuWatch();
     return true;
 }
 } // namespace
 
 HWND trayPanelWindow() { return side.hwnd && GetForegroundWindow()==side.hwnd ? side.hwnd : root.hwnd; }
 bool trayPanelVisible() { return root.hwnd && IsWindowVisible(root.hwnd); }
+void trayForegroundChanged(HWND foreground, DWORD eventTime) {
+    if (!observing || !foreground || inMenu(foreground)) return;
+    // An event queued for the previous popup must not dismiss the newly opened one.
+    if (eventTime && static_cast<LONG>(eventTime - observeSince) <= 0) return;
+    checkAfterFocusTransfer();
+}
 void hideTrayPanel() {
     closeSide();
     if (root.hwnd) DestroyWindow(root.hwnd);
@@ -593,6 +658,10 @@ void updateTrayPanel(bool d, bool s, const wchar_t* title, bool fixed, const Sta
     if (std::wcscmp(message,L"等待游戏")==0 || std::wcscmp(message,L"已连接")==0) message=L"";
     lstrcpynW(status,message,static_cast<int>(std::size(status)));
     if (!root.hwnd) return;
+    if (priorPinned != pinned) {
+        syncMenuWatch();
+        if (!pinned && !inMenu(GetForegroundWindow())) checkAfterFocusTransfer();
+    }
     if (hadStatus!=(*status!=0) || priorPinned!=pinned) place(root,true);
     invalidate(root.hwnd);
     if (side.hwnd) {
@@ -602,11 +671,12 @@ void updateTrayPanel(bool d, bool s, const wchar_t* title, bool fixed, const Sta
 }
 
 bool showTrayPanel(HWND owner, POINT anchor, bool d, bool s, const wchar_t* title,
-                   bool fixed, const StarOptions& settings, bool contextMenu) {
+                   bool fixed, const StarOptions& settings, bool contextMenu, const RECT* iconBounds) {
     host=owner;
     if (root.hwnd && extended!=contextMenu) hideTrayPanel();
     extended=contextMenu;
     rootAnchor=anchor;
+    trayIcon = iconBounds ? *iconBounds : RECT{};
     updateTrayPanel(d,s,title,fixed,settings);
     if (!root.hwnd) {
         palette=menu::palette();
@@ -615,8 +685,10 @@ bool showTrayPanel(HWND owner, POINT anchor, bool d, bool s, const wchar_t* titl
         if (!createPane(root,anchor)) return false;
     }
     SetForegroundWindow(root.hwnd);
+    syncMenuWatch();
     SendMessageW(root.hwnd,WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
-    SetFocus(GetDlgItem(root.hwnd,dialogRow));
+    if (inMenu(GetForegroundWindow())) SetFocus(GetDlgItem(root.hwnd,dialogRow));
+    else if (observing && !outside.installed()) checkAfterFocusTransfer();
     return true;
 }
 } // namespace lite

@@ -73,11 +73,13 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
 
 Push-Location $out
 try {
-    Build-Target 'ok-ap-tray' @('src/main.cpp', 'src/tray_panel.cpp', 'src/menu_surface.cpp', 'src/menu_motion.cpp',
+    Build-Target 'ok-ap-tray' @('src/main.cpp', 'src/tray_panel.cpp', 'src/menu_surface.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp',
         'src/capture.cpp', 'src/dialog.cpp', 'src/star_link.cpp', 'src/templates.cpp', 'src/settings_store.cpp',
         'src/debug_boxes.cpp') @('user32','gdi32','imm32') -Window
     if ($Test) {
         Build-Target 'menu_frame_test' @('src/menu_surface.cpp','tests/menu_frame_test.cpp') @('user32','gdi32')
+        Build-Target 'menu_focus_test' @('src/tray_panel.cpp', 'src/menu_motion.cpp', 'src/menu_surface.cpp',
+            'src/menu_outside.cpp', 'src/settings_store.cpp', 'tests/menu_focus_test.cpp') @('user32','gdi32')
         Build-Target 'templates_test' @('src/templates.cpp','tests/templates_test.cpp') @('gdi32','gdiplus')
         Build-Target 'dialog_test' @('src/dialog.cpp','tests/dialog_test.cpp') @()
         Build-Target 'star_link_test' @('src/star_link.cpp','tests/star_link_test.cpp') @()

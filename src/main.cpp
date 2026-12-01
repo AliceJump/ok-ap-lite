@@ -239,23 +239,36 @@ bool trayBounds(RECT& r) {
     return shell.bounds && SUCCEEDED(shell.bounds(&id, &r));
 }
 
-POINT trayAnchor() {
+void openPanel(bool contextMenu = false, std::optional<POINT> position = {}) {
     RECT r{};
-    if (trayBounds(r)) return {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    bool haveIcon = trayBounds(r) && !IsRectEmpty(&r);
     POINT pt{};
-    GetCursorPos(&pt);
-    return pt;
+    if (position) pt = *position;
+    else if (haveIcon) pt = {(r.left + r.right)/2, (r.top + r.bottom)/2};
+    else GetCursorPos(&pt);
+    if (!haveIcon && (position || contextMenu)) {
+        // Explorer's overflow window can supply a click anchor before
+        // Shell_NotifyIconGetRect has usable bounds for its icon.
+        const int dx = GetSystemMetrics(SM_CXSMICON);
+        const int dy = GetSystemMetrics(SM_CYSMICON);
+        r = {pt.x-dx,pt.y-dy,pt.x+dx+1,pt.y+dy+1};
+        haveIcon = true;
+    }
+    showTrayPanel(app.window, pt, app.dialogsOn, app.starOn, app.title, app.pinned, app.options,
+                  contextMenu, haveIcon ? &r : nullptr);
 }
 
-void openPanel(POINT pt, bool contextMenu = false) {
-    showTrayPanel(app.window, pt, app.dialogsOn, app.starOn, app.title, app.pinned, app.options, contextMenu);
+void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG, DWORD, DWORD eventTime) {
+    PostMessageW(app.window, kForegroundChanged, reinterpret_cast<WPARAM>(foreground), eventTime);
 }
 
-void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG, DWORD, DWORD) {
-    PostMessageW(app.window, kForegroundChanged, reinterpret_cast<WPARAM>(foreground), 0);
-}
-
-void registerForegroundHook() {
+void syncForegroundHook() {
+    if (!app.dialogsOn && !app.starOn && (app.pinned || !trayPanelVisible())) {
+        KillTimer(app.window, kRetryHook);
+        if (app.hook) UnhookWinEvent(app.hook);
+        app.hook = nullptr;
+        return;
+    }
     if (!app.hook) app.hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
         nullptr, foregroundEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
     if (app.hook) KillTimer(app.window, kRetryHook);
@@ -267,13 +280,7 @@ void toggleTask(UINT id) {
     else if (id == kStarId) app.starOn = !app.starOn;
     else return;
     app.detach();
-    if (app.dialogsOn || app.starOn) {
-        registerForegroundHook();
-    } else {
-        KillTimer(app.window, kRetryHook);
-        if (app.hook) UnhookWinEvent(app.hook);
-        app.hook = nullptr;
-    }
+    syncForegroundHook();
     app.refresh();
     updateTrayPanel(app.dialogsOn, app.starOn, app.title, app.pinned, app.options);
     if (app.trayReady) {
@@ -331,7 +338,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         }
         case kShowPanel:
-            openPanel(trayAnchor());
+            openPanel();
+            return 0;
+        case kPanelTrackingChanged:
+            syncForegroundHook();
             return 0;
         case kPanelToggle:
             toggleTask(static_cast<UINT>(w));
@@ -349,7 +359,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             // Explorer may deactivate the flyout before delivering its select.
             POINT pt{};
             RECT r{};
-            if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) && GetCursorPos(&pt) && trayBounds(r) && PtInRect(&r, pt))
+            if (w || ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) && GetCursorPos(&pt) && trayBounds(r) && PtInRect(&r, pt)))
                 app.dismissedOnPress = GetTickCount();
             return 0;
         }
@@ -363,14 +373,17 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     GetTickCount() - app.dismissedOnPress <= GetDoubleClickTime() + 500;
                 app.dismissedOnPress = 0;
                 if (dismissed || trayPanelVisible()) hideTrayPanel();
-                else openPanel(app.trayV4 ? POINT{GET_X_LPARAM(w), GET_Y_LPARAM(w)} : trayAnchor());
+                else if (app.trayV4) openPanel(false, POINT{GET_X_LPARAM(w), GET_Y_LPARAM(w)});
+                else openPanel();
             } else if (event == (app.trayV4 ? WM_CONTEXTMENU : WM_RBUTTONUP)) {
                 app.dismissedOnPress = 0;
-                openPanel(trayAnchor(), true);
+                openPanel(true);
             }
             return 0;
         }
         case kForegroundChanged:
+            trayForegroundChanged(reinterpret_cast<HWND>(w), static_cast<DWORD>(l));
+            if (!app.dialogsOn && !app.starOn) return 0;
             // A rapid switch away and back still ends the previous attachment.
             if (app.game && app.game != reinterpret_cast<HWND>(w)) {
                 app.screen.cancelCursorMove();
@@ -381,18 +394,19 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case WM_TIMER:
             if (w == kScanTimer && app.interval) app.scan();
             else if (w == kRetryTray && !app.trayReady) publishIcon();
-            else if (w == kRetryHook && (app.dialogsOn || app.starOn)) {
-                registerForegroundHook();
-                app.refresh();
+            else if (w == kRetryHook) {
+                if (!app.hook) trayForegroundChanged(GetForegroundWindow(),GetTickCount());
+                syncForegroundHook();
+                if (app.dialogsOn || app.starOn) app.refresh();
             }
             return 0;
         case WM_DESTROY: {
+            hideTrayPanel();
             KillTimer(hwnd, kRetryHook);
             KillTimer(hwnd, kRetryTray);
             if (app.hook) UnhookWinEvent(app.hook);
             app.hook = nullptr;
             app.detach();
-            hideTrayPanel();
             if (app.trayReady) {
                 Shell shell;
                 auto data = iconData();
