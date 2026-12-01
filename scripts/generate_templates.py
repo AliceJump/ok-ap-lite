@@ -14,6 +14,8 @@ NAMES = (
     "dialog_remember_check",
     "confirm_button_2",
     "star_link_icon",
+    "interact_collect",
+    "interact_collect_key",
 )
 
 

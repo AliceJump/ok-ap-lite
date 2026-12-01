@@ -1,11 +1,14 @@
 #include "capture.h"
 #include "dialog.h"
 #include "debug_boxes.h"
+#include "game_keys.h"
+#include "pickup.h"
 #include "settings_store.h"
 #include "star_link.h"
 #include "tray_panel.h"
 
 #include <algorithm>
+#include <string>
 #include <imm.h>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -30,13 +33,15 @@ struct Overlay {
     DWORD dismissedOnPress{};
     HWINEVENTHOOK hook{};
     ScreenReader screen;
+    GameKeys keys;
     DebugBoxes boxes;
     StarOptions options;
     StarLinkState star{};
     DialogState dialog{};
-    bool dialogsOn{}, starOn{}, inputDenied{};
+    TaskSwitches tasks;
+    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{};
     UINT interval{};
-    std::uint64_t nextDialog{}, nextStar{}, releaseAt{}, restoreAt{}, resumeAt{};
+    std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{};
     std::optional<Point> pendingStar;
     int waitAfterRelease{};
     const wchar_t* title = L"ok-ap";
@@ -45,7 +50,7 @@ struct Overlay {
         if (title && wcscmp(title, value) == 0) return;
         title = value;
         SetWindowTextW(window, value);
-        updateTrayPanel(dialogsOn, starOn, value, pinned, options);
+        updateTrayPanel(tasks, value, pinned, options);
     }
 
     void schedule(UINT ms) {
@@ -57,27 +62,38 @@ struct Overlay {
 
     void detach() {
         schedule(0);
+        keys.detach();
         game = nullptr;
         boxes.clear();
         screen.release();
         star = {};
         dialog = {};
-        nextDialog = nextStar = releaseAt = restoreAt = resumeAt = 0;
+        nextDialog = nextStar = nextPickup = releaseAt = restoreAt = resumeAt = 0;
         pendingStar.reset();
         waitAfterRelease = 0;
         inputDenied = false;
+        sprintReady = true;
+        pickupWaitingForGap = false;
+    }
+
+    void connectedCaption() {
+        caption(sprintReady ? L"ok-ap · 已连接" : L"ok-ap · 冲刺监听不可用");
     }
 
     void refresh() {
         HWND foreground = GetForegroundWindow();
         if (game && game == foreground && !IsIconic(game)) return;
         detach();
-        if (!(dialogsOn || starOn)) {
+        if (!tasks.any()) {
             caption(L"ok-ap");
         } else if (isGameWindow(foreground)) {
             game = foreground;
-            caption(L"ok-ap · 已连接");
-            schedule(50);
+            if (tasks.pickup || tasks.sprint) {
+                const bool ready = keys.bind(window,game,tasks.sprint);
+                sprintReady = !tasks.sprint || ready;
+            }
+            connectedCaption();
+            if (tasks.visual()) schedule(50);
         } else {
             caption(L"ok-ap · 等待游戏");
         }
@@ -88,7 +104,7 @@ struct Overlay {
         releaseAt = 0;
         if (result == ClickResult::posted) {
             inputDenied = false;
-            caption(L"ok-ap · 已连接");
+            connectedCaption();
             if (pendingStar && options.clickLog && !logStarClick(*pendingStar, star.detectedColor, star.detectedArc))
                 caption(L"ok-ap · 点击日志写入失败");
             restoreAt = GetTickCount64() + 100;
@@ -140,19 +156,27 @@ struct Overlay {
             schedule(1000);
             return;
         }
-        if (!inputDenied) caption(L"ok-ap · 已连接");
+        if (!inputDenied) connectedCaption();
         std::optional<Point> action;
         bool fromStar = false;
-        if (starOn && now >= nextStar) {
+        if (tasks.star && now >= nextStar) {
             action = starLinkStep(screen, star, now, options);
             fromStar = action.has_value();
             if (options.debugBoxes && star.inScene) boxes.update(screen, kStarRoi, star.targetBox);
             else boxes.clear();
             nextStar = now + (star.inScene ? 65 : 250);
         }
-        if (!action && dialogsOn && now >= nextDialog) {
+        if (!action && tasks.dialogs && now >= nextDialog) {
             action = dialogStep(screen, dialog, now);
             nextDialog = now + 250;
+        }
+        // Mouse tasks get first choice on this scan. Pickup always rechecks
+        // the selected game row before issuing another F.
+        if (!action && tasks.pickup && now >= nextPickup) {
+            const bool selected = canPickUp(screen);
+            const bool sent = selected && screen.stillCurrent() && keys.pickup();
+            pickupWaitingForGap = selected && !sent && tasks.sprint;
+            nextPickup = GetTickCount64() + (selected ? 100 : 250);
         }
         if (action) {
             const auto result = screen.press(*action);
@@ -173,10 +197,25 @@ struct Overlay {
         }
         // Re-arm for the next due detector, so star-link bursts do not
         // increase the number of story scans or idle wake-ups.
-        auto due = dialogsOn ? nextDialog : nextStar;
-        if (starOn) due = std::min(due, nextStar);
+        std::uint64_t due = now + 250;
+        if (tasks.dialogs) due = std::min(due,nextDialog);
+        if (tasks.star) due = std::min(due,nextStar);
+        if (tasks.pickup) due = std::min(due,nextPickup);
         const auto end = GetTickCount64();
         schedule(static_cast<UINT>(std::clamp<ULONGLONG>(due > end ? due - end : 1, 16, 250)));
+    }
+
+    void keyTimer() {
+        const bool wasGap = keys.inSprintGap();
+        keys.onTimer();
+        if (pickupWaitingForGap && !wasGap && keys.inSprintGap()) {
+            // Let Windows deliver the Shift-up edge before checking its
+            // logical state and taking a fresh picture of the selected row.
+            pickupWaitingForGap = false;
+            const auto now = GetTickCount64();
+            nextPickup = now + 10;
+            if (!releaseAt && !restoreAt && now >= resumeAt) schedule(10);
+        }
     }
 };
 
@@ -202,10 +241,16 @@ NOTIFYICONDATAW iconData() {
 }
 
 void setTip(NOTIFYICONDATAW& data) {
-    const wchar_t* tip = app.dialogsOn
-        ? (app.starOn ? L"ok-ap · 跳剧情、辅助星结" : L"ok-ap · 跳剧情")
-        : (app.starOn ? L"ok-ap · 辅助星结" : L"ok-ap · 待机");
-    lstrcpynW(data.szTip, tip, ARRAYSIZE(data.szTip));
+    std::wstring tip = L"ok-ap · ";
+    bool first = true;
+    for (const auto& task : trayTasks) {
+        if (!(app.tasks.*task.enabled)) continue;
+        if (!first) tip += L"、";
+        tip += task.name;
+        first = false;
+    }
+    if (first) tip += L"待机";
+    lstrcpynW(data.szTip, tip.c_str(), ARRAYSIZE(data.szTip));
 }
 
 void publishIcon() {
@@ -254,7 +299,7 @@ void openPanel(bool contextMenu = false, std::optional<POINT> position = {}) {
         r = {pt.x-dx,pt.y-dy,pt.x+dx+1,pt.y+dy+1};
         haveIcon = true;
     }
-    showTrayPanel(app.window, pt, app.dialogsOn, app.starOn, app.title, app.pinned, app.options,
+    showTrayPanel(app.window, pt, app.tasks, app.title, app.pinned, app.options,
                   contextMenu, haveIcon ? &r : nullptr);
 }
 
@@ -263,7 +308,7 @@ void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG,
 }
 
 void syncForegroundHook() {
-    if (!app.dialogsOn && !app.starOn && (app.pinned || !trayPanelVisible())) {
+    if (!app.tasks.any() && (app.pinned || !trayPanelVisible())) {
         KillTimer(app.window, kRetryHook);
         if (app.hook) UnhookWinEvent(app.hook);
         app.hook = nullptr;
@@ -276,13 +321,15 @@ void syncForegroundHook() {
 }
 
 void toggleTask(UINT id) {
-    if (id == kDialogId) app.dialogsOn = !app.dialogsOn;
-    else if (id == kStarId) app.starOn = !app.starOn;
-    else return;
+    const auto task = std::find_if(std::begin(trayTasks),std::end(trayTasks),
+                                   [id](const auto& item) { return static_cast<UINT>(item.id)==id; });
+    if (task==std::end(trayTasks)) return;
+    bool& enabled = app.tasks.*task->enabled;
+    enabled = !enabled;
     app.detach();
     syncForegroundHook();
     app.refresh();
-    updateTrayPanel(app.dialogsOn, app.starOn, app.title, app.pinned, app.options);
+    updateTrayPanel(app.tasks, app.title, app.pinned, app.options);
     if (app.trayReady) {
         Shell shell;
         auto data = iconData();
@@ -309,7 +356,7 @@ bool changeOption(OptionId id, int value) {
         app.star.targetBox.reset();
     }
     if (!next.debugBoxes) app.boxes.clear();
-    updateTrayPanel(app.dialogsOn, app.starOn, app.title, app.pinned, app.options);
+    updateTrayPanel(app.tasks, app.title, app.pinned, app.options);
     return true;
 }
 
@@ -350,7 +397,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return changeOption(static_cast<OptionId>(w), static_cast<int>(l));
         case kPanelPin:
             app.pinned = !app.pinned;
-            updateTrayPanel(app.dialogsOn, app.starOn, app.title, app.pinned, app.options);
+            updateTrayPanel(app.tasks, app.title, app.pinned, app.options);
             return 0;
         case kPanelExit:
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -383,7 +430,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         }
         case kForegroundChanged:
             trayForegroundChanged(reinterpret_cast<HWND>(w), static_cast<DWORD>(l));
-            if (!app.dialogsOn && !app.starOn) return 0;
+            if (!app.tasks.any()) return 0;
             // A rapid switch away and back still ends the previous attachment.
             if (app.game && app.game != reinterpret_cast<HWND>(w)) {
                 app.screen.cancelCursorMove();
@@ -393,11 +440,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case WM_TIMER:
             if (w == kScanTimer && app.interval) app.scan();
+            else if (w == kSprintTimer) app.keyTimer();
             else if (w == kRetryTray && !app.trayReady) publishIcon();
             else if (w == kRetryHook) {
                 if (!app.hook) trayForegroundChanged(GetForegroundWindow(),GetTickCount());
                 syncForegroundHook();
-                if (app.dialogsOn || app.starOn) app.refresh();
+                if (app.tasks.any()) app.refresh();
             }
             return 0;
         case WM_DESTROY: {

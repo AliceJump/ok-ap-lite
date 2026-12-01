@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <iterator>
 #include <windowsx.h>
 
 namespace lite {
@@ -12,6 +13,7 @@ namespace {
 
 constexpr wchar_t rootClass[] = L"OkApTaskFlyout", sideClass[] = L"OkApTaskOptions";
 constexpr int dialogRow = 201, starRow = 202, pinRow = 104, exitRow = 105;
+constexpr int taskRows = static_cast<int>(std::size(trayTasks));
 constexpr UINT closeInactive = WM_APP + 80, closeAfterLeave = 1, switchAfterHover = 2;
 constexpr UINT_PTR settleFocus = 3;
 constexpr int inset = 4, menuWidth = 180, checkHitWidth = 24;
@@ -36,41 +38,44 @@ menu::Palette palette{};
 StarOptions options{};
 POINT rootAnchor{};
 bool pendingHover{};
-bool dialogs{}, star{}, pinned{}, extended{}, keyboard{}, quickClick{}, touchRows{};
+TaskSwitches switches{};
+bool pinned{}, extended{}, keyboard{}, quickClick{}, touchRows{};
 wchar_t status[80]{}, feedback[56]{};
 
 int px(HWND w, int dips) { return MulDiv(dips, GetDpiForWindow(w), 96); }
-int taskFor(int row) { return row == dialogRow ? kDialogId : kStarId; }
-bool taskRow(int id) { return id == dialogRow || id == starRow; }
+const TaskEntry* taskForRow(int id) {
+    const int index = id - dialogRow;
+    return index >= 0 && index < taskRows ? &trayTasks[index] : nullptr;
+}
 int rowHeight() { return touchRows ? 40 : 26; }
-const wchar_t* taskName(int task) { return task == kDialogId ? L"跳剧情" : L"辅助星结"; }
 
 bool checked(int id) {
-    if (id == dialogRow) return dialogs;
-    if (id == starRow) return star;
+    if (const auto* task = taskForRow(id)) return switches.*task->enabled;
     if (id == pinRow) return pinned;
     return id != exitRow && options.get(static_cast<OptionId>(id));
 }
 
 int count(const Popup& pane) {
-    if (&pane == &root) return extended ? 4 : 2;
+    if (&pane == &root) return taskRows + (extended ? 2 : 0);
     return static_cast<int>(visibleStarOptions.size());
 }
 
 int idAt(const Popup& pane, int index) {
-    constexpr int commands[]{dialogRow, starRow, pinRow, exitRow};
-    if (&pane == &root) return commands[index];
+    if (&pane == &root) {
+        if (index < taskRows) return dialogRow + index;
+        return index == taskRows ? pinRow : exitRow;
+    }
     return static_cast<int>(visibleStarOptions[index]);
 }
 
 const wchar_t* rowText(int id) {
-    if (taskRow(id)) return taskName(taskFor(id));
+    if (const auto* task = taskForRow(id)) return task->name;
     if (id == pinRow) return L"固定面板";
     if (id == exitRow) return L"退出 ok-ap";
     return optionSpec(static_cast<OptionId>(id))->label;
 }
 
-// The usual two-task popup is only two rows. Status text takes space when
+// The usual popup contains only task rows. Status text takes space when
 // action is needed; the pinned popup gains a small grip for dragging.
 const wchar_t* note(const Popup& pane) {
     if (&pane == &root) return status;
@@ -81,7 +86,7 @@ const wchar_t* note(const Popup& pane) {
 
 int rowTop(const Popup& pane, int i) {
     const bool primary = &pane == &root;
-    return inset + (primary && pinned ? 10 : 0) + i * rowHeight() + (primary && i >= 2 && extended ? 7 : 0);
+    return inset + (primary && pinned ? 10 : 0) + i * rowHeight() + (primary && i >= taskRows && extended ? 7 : 0);
 }
 
 int height(const Popup& pane) {
@@ -349,8 +354,8 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             else if (wp==VK_ESCAPE) hideTrayPanel();
             return 0;
         }
-        if (wp==VK_SPACE && taskRow(id)) {
-            if (!(lp & (1L<<30))) SendMessageW(host,kPanelToggle,taskFor(id),0);
+        if (const auto* task = taskForRow(id); wp==VK_SPACE && task) {
+            if (!(lp & (1L<<30))) SendMessageW(host,kPanelToggle,task->id,0);
             return 0;
         }
         if (wp==VK_RETURN) { SendMessageW(w,BM_CLICK,0,0); return 0; }
@@ -382,7 +387,7 @@ void paintExtras(Popup& pane, HDC dc, bool printing) {
     const bool material = pane.material && !printing;
     const float opacity = printing ? 1.0f : pane.motion.opacity();
     if (&pane==&root && extended) {
-        const int y = px(pane.hwnd,rowTop(pane,2)-4) - pane.scroll;
+        const int y = px(pane.hwnd,rowTop(pane,taskRows)-4) - pane.scroll;
         RECT line{px(pane.hwnd,10),y,r.right-px(pane.hwnd,10),y+1};
         menu::paintRule(dc,line,palette,material,opacity);
     }
@@ -435,10 +440,10 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
 }
 
 void choose(HWND w, int id) {
-    if (taskRow(id)) {
-        if (id==dialogRow || quickClick) {
-            if (id==dialogRow) closeSide();
-            SendMessageW(host,kPanelToggle,taskFor(id),0);
+    if (const auto* task = taskForRow(id)) {
+        if (id!=starRow || quickClick) {
+            if (id!=starRow) closeSide();
+            SendMessageW(host,kPanelToggle,task->id,0);
         } else openSide(true);
     } else if (id==pinRow) {
         SendMessageW(host,kPanelPin,0,0);
@@ -611,7 +616,7 @@ bool createPane(Popup& pane, POINT point) {
     if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
     const DWORD extendedStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT;
     const HWND owner = &pane==&root ? host : root.hwnd;
-    if (!CreateWindowExW(extendedStyle,wc.lpszClassName,&pane==&root ? L"ok-ap" : taskName(kStarId),
+    if (!CreateWindowExW(extendedStyle,wc.lpszClassName,&pane==&root ? L"ok-ap" : rowText(starRow),
                          WS_POPUP,point.x,point.y,1,1,owner,nullptr,wc.hInstance,&pane)) return false;
     // Showing an empty DWM window and filling each child afterwards exposes
     // the bare backdrop. Keep this HWND cloaked through its first full frame.
@@ -650,9 +655,9 @@ void hideTrayPanel() {
     if (root.hwnd) DestroyWindow(root.hwnd);
 }
 
-void updateTrayPanel(bool d, bool s, const wchar_t* title, bool fixed, const StarOptions& settings) {
+void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed, const StarOptions& settings) {
     const bool hadNote = *note(side)!=0, priorPinned = pinned, hadStatus = *status!=0;
-    dialogs=d; star=s; pinned=fixed; options=settings;
+    switches=tasks; pinned=fixed; options=settings;
     const wchar_t* message = title ? std::wcsstr(title,L" · ") : nullptr;
     message = message ? message+3 : L"";
     if (std::wcscmp(message,L"等待游戏")==0 || std::wcscmp(message,L"已连接")==0) message=L"";
@@ -670,14 +675,14 @@ void updateTrayPanel(bool d, bool s, const wchar_t* title, bool fixed, const Sta
     }
 }
 
-bool showTrayPanel(HWND owner, POINT anchor, bool d, bool s, const wchar_t* title,
+bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
                    bool fixed, const StarOptions& settings, bool contextMenu, const RECT* iconBounds) {
     host=owner;
     if (root.hwnd && extended!=contextMenu) hideTrayPanel();
     extended=contextMenu;
     rootAnchor=anchor;
     trayIcon = iconBounds ? *iconBounds : RECT{};
-    updateTrayPanel(d,s,title,fixed,settings);
+    updateTrayPanel(tasks,title,fixed,settings);
     if (!root.hwnd) {
         palette=menu::palette();
         touchRows=GetSystemMetrics(SM_MAXIMUMTOUCHES)>0;

@@ -1,4 +1,5 @@
 #include "vision.h"
+#include "pickup.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -123,6 +124,7 @@ public:
                            sourceWidth, sourceHeight, SRCCOPY) && GdiFlush();
     }
     Image read(Rect r) override {
+        ++reads;
         if (!ready) return {};
         capture = std::make_unique<MemoryBitmap>(r.w, r.h);
         const int x = MulDiv(r.x, width, 1920), y = MulDiv(r.y, height, 1080);
@@ -133,6 +135,7 @@ public:
         return {capture->pixels, r.w, r};
     }
     bool ready = false;
+    int reads = 0;
 private:
     int width, height;
     MemoryBitmap client;
@@ -145,6 +148,48 @@ struct Scene {
     Rect alternateSearch = {};
     Point expectedCenter = {};
 };
+
+int testPickupRows(const std::filesystem::path& fixtureDirectory) {
+    // Only the interaction badge and the F column from upstream's recorded
+    // screenshot_20261127_005435.png are included in this sparse fixture.
+    Gdiplus::Bitmap image((fixtureDirectory / "pickup-prompt.png").c_str());
+    HBITMAP handle{};
+    if (image.GetHBITMAP(Gdiplus::Color::Black, &handle) != Gdiplus::Ok)
+        return fail("pickup-prompt", "unable to load scene");
+    MemoryBitmap original(handle);
+    struct RowCase { int keyRow, collectRow; bool extraCollect, expected; };
+    // -1 means absent. Each row step is 54 reference pixels.
+    constexpr RowCase cases[] = {
+        {0, 0, false, true}, {5, 5, true, true}, {1, 0, false, false},
+        {0, 1, false, false}, {-1, 0, false, false}, {0, -1, false, false},
+    };
+    for (auto item : cases) {
+        MemoryBitmap scene(1920, 1080);
+        if (!PatBlt(scene.dc, 0, 0, 1920, 1080, BLACKNESS)) return fail("pickup", "blank scene");
+        auto copyColumn = [&](int x, int w, int row) {
+            return row < 0 || BitBlt(scene.dc, x, 534 + row * 54, w, 68, original.dc, x, 534, SRCCOPY);
+        };
+        if (!copyColumn(1068, 48, item.keyRow) || !copyColumn(1116, 100, item.collectRow) ||
+            (item.extraCollect && !copyColumn(1116, 100, 0))) return fail("pickup", "compose interaction list");
+        // An unrelated interaction on the selected row, with a collectible
+        // still visible on its neighbour. This speech bubble is synthetic.
+        if (item.keyRow >= 0 && item.collectRow >= 0 && item.keyRow != item.collectRow) {
+            const int y = 552 + item.keyRow * 54;
+            RoundRect(scene.dc, 1156, y + 2, 1184, y + 24, 6, 6);
+            POINT tail[]{{1160,y+22},{1160,y+30},{1169,y+22}};
+            Polygon(scene.dc, tail, 3);
+        }
+        for (int width : {1280, 1536, 1920, 2560}) {
+            ScaledFrame frame(scene, 1920, 1080, width);
+            if (!frame.ready || canPickUp(frame) != item.expected || frame.reads != 1) {
+                std::fprintf(stderr, "pickup at width %d: key row %d, resource row %d, expected %d, reads %d\n",
+                             width, item.keyRow, item.collectRow, int(item.expected), frame.reads);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
 
 int realScenes(const std::filesystem::path& fixtureDirectory) {
     const Scene scenes[] = {
@@ -172,7 +217,7 @@ int realScenes(const std::filesystem::path& fixtureDirectory) {
     Gdiplus::GdiplusStartupInput init;
     ULONG_PTR token{};
     if (Gdiplus::GdiplusStartup(&token, &init, nullptr) != Gdiplus::Ok) return fail("GDI+", "startup");
-    int errors = 0;
+    int errors = testPickupRows(fixtureDirectory);
     for (const auto& scene : scenes) {
         Gdiplus::Bitmap image((fixtureDirectory / scene.file).c_str());
         HBITMAP handle = nullptr;
@@ -245,7 +290,8 @@ int main(int argc, char** argv) {
     Screen empty({0, 0, 1, 1});
     if (findTemplate(empty, "unknown") || empty.reads != 0) return fail("unknown", "captured pixels");
     if (findTemplate(empty, "skip_dialog")) return fail("skip_dialog", "unavailable capture");
+    if (canPickUp(empty)) return fail("pickup", "unavailable capture");
     if (realScenes(fixtureDirectory)) return 1;
-    std::puts("Matched six native templates at four GDI client widths and rejected negative scenes.");
+    std::puts("Matched eight native templates at four GDI client widths and rejected unselected pickup rows.");
     return 0;
 }

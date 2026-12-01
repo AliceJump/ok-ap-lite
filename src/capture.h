@@ -20,6 +20,7 @@ public:
     ScreenReader& operator=(const ScreenReader&) = delete;
 
     BindResult bind(HWND game);
+    bool stillCurrent() const;
     Image read(Rect region) override;
     void release();
     RECT screenRect(Rect region) const;
@@ -30,7 +31,6 @@ public:
 
 private:
     bool reserve(int width, int height);
-    bool stillCurrent() const;
     HWND game_ = nullptr;
     POINT origin_{};
     SIZE client_{};
