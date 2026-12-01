@@ -1,0 +1,12 @@
+{
+  "reference_size": [1920, 1080],
+  "templates": {
+    "skip_dialog": [1788, 34, 22, 22],
+    "tutorial_arrow_right": [1518, 462, 51, 49],
+    "dialog_remember_uncheck": [879, 546, 21, 19],
+    "dialog_remember_check": [880, 547, 18, 18],
+    "confirm_button_2": [1409, 867, 23, 20],
+    "star_link_icon": [1723, 960, 22, 29],
+    "treasure_icon": [918, 335, 85, 126]
+  }
+}

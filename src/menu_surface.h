@@ -1,0 +1,47 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <memory>
+
+namespace lite::menu {
+
+struct Palette {
+    COLORREF surface, ink, edge, hover, muted;
+    bool highContrast, light, transparency;
+};
+
+// A popup paints its entire scene offscreen, then publishes it with one blit.
+// Reserving its final size avoids reallocating a DIB as the window opens.
+class FrameBuffer {
+public:
+    FrameBuffer();
+    ~FrameBuffer();
+    FrameBuffer(FrameBuffer&&) noexcept;
+    FrameBuffer& operator=(FrameBuffer&&) noexcept;
+    HDC begin(HDC target, int reserveWidth, int reserveHeight);
+    void present(HDC target, int width, int height) const;
+    void reset();
+private:
+    struct Storage;
+    std::unique_ptr<Storage> tile_;
+};
+
+Palette palette();
+bool applyMaterial(HWND window, const Palette& colors);
+bool cloak(HWND window, bool hidden);
+void flushComposition();
+void paintSurface(HWND window, HDC dc, const Palette& colors, bool material, bool printing,
+                  float opacity = 1.0f);
+void paintRule(HDC dc, const RECT& bounds, const Palette& colors, bool material,
+               float opacity = 1.0f);
+void drawMenuRow(const DRAWITEMSTRUCT& item, const Palette& colors, bool material,
+                 const wchar_t* label, bool checked, bool hasChildren, bool selected,
+                 bool drawKeyboardFocus, HFONT font, float opacity = 1.0f);
+
+} // namespace lite::menu
