@@ -13,8 +13,8 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
       - name: Install template generator dependency
@@ -22,7 +22,7 @@ jobs:
       - name: Build and run native tests
         shell: pwsh
         run: ./build.ps1 -Test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: ok-ap-tray-windows-x64
           path: build/ok-ap-tray.exe
