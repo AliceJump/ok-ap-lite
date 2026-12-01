@@ -11,14 +11,21 @@ public:
     HoverTip(const HoverTip&) = delete;
     HoverTip& operator=(const HoverTip&) = delete;
 
-    bool show(HWND row, HWND root, HWND side, const wchar_t* text, const Palette& colors);
+    bool show(HWND row, POINT cursor, const wchar_t* text, const Palette& colors, bool fadeIn = true);
+    void moveTo(POINT cursor);
     void hide();
     HWND window() const { return hwnd_; }
 
 private:
     static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM w, LPARAM l);
+    void stepFade();
+
     HWND hwnd_{};
+    POINT position_{};
     SIZE size_{};
+    UINT dpi_{};
+    ULONGLONG fadeStart_{};
+    bool fading_{};
     FrameBuffer frame_;
 };
 

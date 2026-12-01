@@ -1,4 +1,5 @@
 #include "menu_surface.h"
+#include "ui_canvas.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -39,9 +40,12 @@ void testFrames(HWND window, HDC output, Pixel* pixels) {
         item.hDC = dc;
         item.hwndItem = window;
         item.rcItem = {4, 4, width - 4, 34};
-        drawMenuRow(item, light, true, L"Story", true, false, false, false, nullptr, progress);
+        RowLook firstRow{L"Story", RowMark::boxOn};
+        drawMenuRow(item, light, true, firstRow, nullptr, progress);
         item.rcItem = {4, 50, width - 4, 80};
-        drawMenuRow(item, light, true, L"Star Link", false, true, false, false, nullptr, progress);
+        RowLook secondRow{L"Star Link", RowMark::boxOff};
+        secondRow.split = true;
+        drawMenuRow(item, light, true, secondRow, nullptr, progress);
         GdiFlush();
         require(std::all_of(pixels, pixels + width * height, [](Pixel p) { return p == untouched; }),
                 "partial pixels reached the destination before present");
@@ -57,6 +61,18 @@ void testFrames(HWND window, HDC output, Pixel* pixels) {
             require(inkIn(pixels, {4,4,22,34}, first) > 2, "checked indicator missing");
         }
     }
+
+    // Verify Canvas::fillRound anti-aliased corners and solid center.
+    HDC canvasDc = frame.begin(output, width, height);
+    lite::ui::Canvas canvas(canvasDc, frame.pixels(), frame.width(), frame.height());
+    canvas.setClip({0, 0, width, height});
+    canvas.clear(0);
+    canvas.fillRound({10, 10, 110, 60}, 12.0f, RGB(63, 169, 245), 255);
+    GdiFlush();
+    const Pixel* buf = frame.pixels();
+    const int stride = frame.width();
+    require((buf[10 * stride + 10] >> 24) == 0, "rounded corner pixel outside radius had nonzero alpha");
+    require((buf[35 * stride + 60] >> 24) == 255, "rounded center did not have full alpha");
 
     // Take the baseline after the system font has been used.
     frame.reset();

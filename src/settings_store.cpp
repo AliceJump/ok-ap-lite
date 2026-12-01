@@ -87,6 +87,24 @@ bool saveIni(const wchar_t* name, const std::wstring& contents) {
     return false;
 }
 
+bool writeSettingsIni(const StarOptions& options, const TaskSwitches& tasks, bool pinned) {
+    std::wstring contents = L"\uFEFF[Tasks]\r\n";
+    contents += L"Dialogs=" + std::to_wstring(tasks.dialogs ? 1 : 0) + L"\r\n";
+    contents += L"StarLink=" + std::to_wstring(tasks.star ? 1 : 0) + L"\r\n";
+    contents += L"Pickup=" + std::to_wstring(tasks.pickup ? 1 : 0) + L"\r\n";
+    contents += L"Sprint=" + std::to_wstring(tasks.sprint ? 1 : 0) + L"\r\n";
+    contents += L"\r\n[Tray]\r\n";
+    contents += L"Pinned=" + std::to_wstring(pinned ? 1 : 0) + L"\r\n";
+    contents += L"\r\n[StarLink]\r\n";
+    for (const auto& spec : starOptionSpecs) {
+        contents += spec.key;
+        contents += L'=';
+        contents += std::to_wstring(options.get(spec.id));
+        contents += L"\r\n";
+    }
+    return saveIni(L"settings.ini", contents);
+}
+
 } // namespace
 
 StarOptions loadStarOptions() {
@@ -101,15 +119,37 @@ StarOptions loadStarOptions() {
     return result;
 }
 
+TaskSwitches loadTaskSwitches() {
+    TaskSwitches result;
+    const auto folder = appFolder(false);
+    if (folder.empty()) return result;
+    const auto path = folder + L"\\settings.ini";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return result;
+    result.dialogs = readInteger(path, L"Tasks", L"Dialogs", 0) != 0;
+    result.star = readInteger(path, L"Tasks", L"StarLink", 0) != 0;
+    result.pickup = readInteger(path, L"Tasks", L"Pickup", 0) != 0;
+    result.sprint = readInteger(path, L"Tasks", L"Sprint", 0) != 0;
+    return result;
+}
+
+bool loadTrayPinned() {
+    const auto folder = appFolder(false);
+    if (folder.empty()) return false;
+    const auto path = folder + L"\\settings.ini";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+    return readInteger(path, L"Tray", L"Pinned", 0) != 0;
+}
+
 bool saveStarOptions(const StarOptions& options) {
-    std::wstring contents = L"\uFEFF[StarLink]\r\n";
-    for (const auto& spec : starOptionSpecs) {
-        contents += spec.key;
-        contents += L'=';
-        contents += std::to_wstring(options.get(spec.id));
-        contents += L"\r\n";
-    }
-    return saveIni(L"settings.ini",contents);
+    return writeSettingsIni(options, loadTaskSwitches(), loadTrayPinned());
+}
+
+bool saveTaskSwitches(const TaskSwitches& tasks) {
+    return writeSettingsIni(loadStarOptions(), tasks, loadTrayPinned());
+}
+
+bool saveTrayPinned(bool pinned) {
+    return writeSettingsIni(loadStarOptions(), loadTaskSwitches(), pinned);
 }
 
 OverlayPreferences loadOverlayPreferences() {

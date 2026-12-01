@@ -330,14 +330,14 @@ bool trayBounds(RECT& r) {
     return shell.bounds && SUCCEEDED(shell.bounds(&id, &r));
 }
 
-void openPanel(bool contextMenu = false, std::optional<POINT> position = {}) {
+void openPanel(bool rightClick = false, std::optional<POINT> position = {}) {
     RECT r{};
     bool haveIcon = trayBounds(r) && !IsRectEmpty(&r);
     POINT pt{};
     if (position) pt = *position;
     else if (haveIcon) pt = {(r.left + r.right)/2, (r.top + r.bottom)/2};
     else GetCursorPos(&pt);
-    if (!haveIcon && (position || contextMenu)) {
+    if (!haveIcon && (position || rightClick)) {
         // Explorer's overflow window can supply a click anchor before
         // Shell_NotifyIconGetRect has usable bounds for its icon.
         const int dx = GetSystemMetrics(SM_CXSMICON);
@@ -346,7 +346,7 @@ void openPanel(bool contextMenu = false, std::optional<POINT> position = {}) {
         haveIcon = true;
     }
     showTrayPanel(app.window, pt, app.tasks, app.title, app.pinned, app.options,
-                  contextMenu, haveIcon ? &r : nullptr, app.commands());
+                  haveIcon ? &r : nullptr, app.commands());
 }
 
 void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG, DWORD, DWORD eventTime) {
@@ -476,9 +476,11 @@ void toggleTask(UINT id) {
     if (task==std::end(trayTasks)) return;
     bool& enabled = app.tasks.*task->enabled;
     enabled = !enabled;
+    const bool saved = saveTaskSwitches(app.tasks);
     app.detach();
     syncForegroundHook();
     app.refresh();
+    if (!saved) app.caption(L"ok-ap · 设置保存失败");
     app.updateControls();
     refreshIconTip();
 }
@@ -521,6 +523,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.lockKeyReady = RegisterHotKey(hwnd,kLockHotkey,modifiers,VK_F10) != FALSE;
             app.pauseKeyReady = RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
             app.options = loadStarOptions();
+            app.tasks = loadTaskSwitches();
+            app.pinned = loadTrayPinned();
             app.overlayPrefs = loadOverlayPreferences();
             app.layerMode = app.overlayPrefs.enabled ? LayerMode::locked : LayerMode::off;
             app.layer.setPosition(app.overlayPrefs.position);
@@ -537,7 +541,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (!app.icon) return -1;
             publishIcon();
             syncForegroundHook();
-            if (app.layerMode != LayerMode::off)
+            if (app.layerMode != LayerMode::off || app.tasks.any())
                 PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
             return 0;
         }
@@ -554,6 +558,11 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return changeOption(static_cast<OptionId>(w), static_cast<int>(l));
         case kPanelPin:
             app.pinned = !app.pinned;
+            if (!saveTrayPinned(app.pinned)) app.caption(L"ok-ap · 设置保存失败");
+            else if (!wcscmp(app.title, L"ok-ap · 设置保存失败")) {
+                app.caption(L"ok-ap");
+                app.refresh();
+            }
             app.updateControls();
             return 0;
         case WM_HOTKEY:
@@ -613,7 +622,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 else openPanel();
             } else if (event == (app.trayV4 ? WM_CONTEXTMENU : WM_RBUTTONUP)) {
                 app.dismissedOnPress = 0;
-                openPanel(true);
+                if (!trayPanelVisible()) openPanel(true);
             }
             return 0;
         }

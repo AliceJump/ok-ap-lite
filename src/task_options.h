@@ -62,4 +62,10 @@ struct StarOptions {
     bool set(OptionId id, int value);
 };
 
+struct TaskSwitches {
+    bool dialogs{}, star{}, pickup{}, sprint{};
+    constexpr bool visual() const { return dialogs || star || pickup; }
+    constexpr bool any() const { return visual() || sprint; }
+};
+
 } // namespace lite
