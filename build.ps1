@@ -16,7 +16,7 @@ if (!$Python) {
     $local = Join-Path $root '.venv/Scripts/python.exe'
     $Python = if (Test-Path -LiteralPath $local) { $local } else { 'python' }
 }
-$pythonExe = (Get-Command $Python -CommandType Application -ErrorAction Stop).Source
+$pythonExe = Get-Command $Python -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source
 & $pythonExe (Join-Path $root 'scripts/generate_templates.py') --output (Join-Path $include 'templates.inc')
 if ($LASTEXITCODE) { throw 'Template generation failed. Install requirements-build.txt in the build environment.' }
 
@@ -34,7 +34,9 @@ if (!$Zig -and !(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     }
     if (!(Get-Command cl.exe -ErrorAction SilentlyContinue)) { $Zig = 'zig' }
 }
-if ($Zig) { $Zig = (Get-Command $Zig -CommandType Application -ErrorAction Stop).Source }
+if ($Zig) {
+    $Zig = Get-Command $Zig -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source
+}
 
 function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [switch]$Window) {
     $inputs = @($Files | ForEach-Object { Join-Path $root $_ })
