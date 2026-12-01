@@ -8,6 +8,7 @@ namespace {
 using namespace lite::menu;
 constexpr int width = 210, height = 90;
 using Pixel = std::uint32_t;
+constexpr Pixel untouched = 0x12345678;
 
 void require(bool ok, const char* reason) {
     if (!ok) throw reason;
@@ -32,7 +33,6 @@ void testFrames(HWND window, HDC output, Pixel* pixels) {
     require(dc && frame.begin(output, width / 2, height / 2) == dc, "smaller frame reallocated");
     Pixel first = 0;
     for (float progress : {0.0f, 0.72f, 1.0f}) {
-        constexpr Pixel untouched = 0x12345678;
         std::fill_n(pixels, width * height, untouched);
         paintSurface(window, dc, light, true, false, progress);
         DRAWITEMSTRUCT item{};
