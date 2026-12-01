@@ -10,7 +10,8 @@ using namespace lite;
 struct TestHost {
     TaskSwitches tasks{};
     StarOptions options{};
-    unsigned toggles{};
+    PanelCommands commands{};
+    unsigned toggles{}, overlayChanges{}, pauseChanges{};
 };
 
 LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -18,13 +19,27 @@ LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         auto create = reinterpret_cast<const CREATESTRUCTW*>(l);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
+    auto* state = reinterpret_cast<TestHost*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    if (message == kPanelOverlay || message == kPanelPause) {
+        if (message == kPanelOverlay) {
+            const bool edit = !(state->commands.overlayEnabled && state->commands.overlayEditing);
+            state->commands.overlayEnabled = edit;
+            state->commands.overlayEditing = edit;
+            ++state->overlayChanges;
+        } else {
+            state->commands.paused = !state->commands.paused;
+            ++state->pauseChanges;
+        }
+        updateTrayPanel(state->tasks,state->commands.paused ? L"ok-ap · 全部任务已暂停" : L"ok-ap",false,
+                        state->options,state->commands);
+        return 1;
+    }
     if (message == kPanelToggle) {
-        auto* state = reinterpret_cast<TestHost*>(GetWindowLongPtrW(window,GWLP_USERDATA));
         for (const auto& task : trayTasks) {
             if (static_cast<WPARAM>(task.id) != w) continue;
             state->tasks.*task.enabled = !(state->tasks.*task.enabled);
             ++state->toggles;
-            updateTrayPanel(state->tasks,L"ok-ap",false,state->options);
+            updateTrayPanel(state->tasks,L"ok-ap",false,state->options,state->commands);
             return 1;
         }
     }
@@ -32,6 +47,18 @@ LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
 }
 
 void require(bool ok, const char* why) { if (!ok) throw why; }
+
+std::wstring textOf(HWND window) {
+    wchar_t text[512]{};
+    GetWindowTextW(window,text,512);
+    return text;
+}
+
+int rowsIn(HWND pane) {
+    int count=0;
+    for (HWND row=GetWindow(pane,GW_CHILD); row; row=GetWindow(row,GW_HWNDNEXT)) ++count;
+    return count;
+}
 
 void dispatchFor(DWORD milliseconds) {
     const auto end = GetTickCount64() + milliseconds;
@@ -100,13 +127,31 @@ void testHoverHelp(HWND host, TestHost& state) {
     require(!visibleTip(),"tooltip appeared after leaving its row");
 
     std::wstring previous;
-    for (int id : {201,203,204,104,105,202}) {
+    int descriptions=0;
+    for (int id : {201,203,204,kPanelOverlayId,kPanelPauseId,104,105,202}) {
         HWND row = GetDlgItem(root,id);
         auto content = expect(row);
         if (id>=201 && id<=204)
             require(content==trayTasks[id-201].description,"wrong task description");
+        if (id==kPanelOverlayId || id==kPanelPauseId) {
+            const UINT command=id==kPanelOverlayId ? kPanelOverlay : kPanelPause;
+            SendMessageW(host,command,0,0);
+            require(visibleTip() && textOf(visibleTip())!=content,"external action left stale command help visible");
+            require(textOf(row)==(id==kPanelOverlayId ? L"关闭游戏浮层" : L"继续全部任务"),"command label did not update");
+            SendMessageW(host,command,0,0);
+            require(visibleTip() && textOf(visibleTip())==content,"restored command showed stale help");
+            bool& available = id==kPanelOverlayId ? state.commands.lockKeyAvailable : state.commands.pauseKeyAvailable;
+            available=false;
+            updateTrayPanel(state.tasks,L"ok-ap",false,state.options,state.commands);
+            require(visibleTip() && textOf(visibleTip()).find(L"快捷键不可用，可直接使用此菜单")!=std::wstring::npos,
+                    "unavailable shortcut did not describe its menu alternative");
+            available=true;
+            updateTrayPanel(state.tasks,L"ok-ap",false,state.options,state.commands);
+            require(visibleTip() && textOf(visibleTip())==content,"stale shortcut conflict notice");
+        }
         require(content!=previous,"reused the last row's help");
         previous = content;
+        ++descriptions;
         SendMessageW(row,WM_MOUSELEAVE,0,0);
         require(!visibleTip(),"root row kept its tooltip after leaving");
     }
@@ -118,9 +163,11 @@ void testHoverHelp(HWND host, TestHost& state) {
         require(content==optionSpec(option)->description,"wrong option description");
         require(content!=previous,"submenu showed stale help");
         previous = content;
+        ++descriptions;
         SendMessageW(row,WM_MOUSELEAVE,0,0);
         require(!visibleTip(),"submenu row kept its tooltip after leaving");
     }
+    require(descriptions==14,"right-click and star option help coverage changed");
     for (const auto& spec : starOptionSpecs)
         if (!spec.visibleInMenu()) require(!GetDlgItem(sub,static_cast<int>(spec.id)),"internal setting exposed for hover");
     HWND first = GetDlgItem(sub,static_cast<int>(visibleStarOptions.front()));
@@ -143,7 +190,8 @@ void exercise(HWND host, HWND other, TestHost& state) {
     require(showTrayPanel(host, anchor, {}, L"ok-ap", false, options, false, nullptr), "open failed");
     HWND root = trayPanelWindow();
     const HWND pickup = GetDlgItem(root,203), sprint = GetDlgItem(root,204);
-    require(pickup && sprint && !GetDlgItem(root,104) && !GetDlgItem(root,105), "first-level task rows are incorrect");
+    require(rowsIn(root)==4 && pickup && sprint && !GetDlgItem(root,kPanelOverlayId) && !GetDlgItem(root,kPanelPauseId)
+            && !GetDlgItem(root,104) && !GetDlgItem(root,105), "first-level task rows are incorrect");
     SendMessageW(pickup,BM_CLICK,0,0);
     require(state.tasks.pickup && !state.tasks.sprint && state.toggles==1 &&
             SendMessageW(pickup,BM_GETCHECK,0,0)==BST_CHECKED, "pickup did not toggle independently");
@@ -177,10 +225,28 @@ void exercise(HWND host, HWND other, TestHost& state) {
     expectDismissed("outside foreground did not close the unpinned group");
     require(!IsWindow(sub), "submenu survived dismissal of its owner");
 
-    require(showTrayPanel(host, anchor, {}, L"ok-ap", false, options, true, nullptr), "reopen failed");
+    state.commands.overlayEnabled=true;
+    require(showTrayPanel(host,anchor,{},L"ok-ap",false,options,true,nullptr,state.commands), "reopen failed");
     root = trayPanelWindow();
-    require(GetDlgItem(root,203) && GetDlgItem(root,204) && GetDlgItem(root,104) && GetDlgItem(root,105),
+    const HWND overlay=GetDlgItem(root,kPanelOverlayId), pause=GetDlgItem(root,kPanelPauseId);
+    require(rowsIn(root)==8 && overlay && pause && GetDlgItem(root,203) && GetDlgItem(root,204)
+            && GetDlgItem(root,104) && GetDlgItem(root,105),
             "context commands collide with task rows");
+    require(textOf(overlay)==L"解锁游戏浮层" && SendMessageW(overlay,BM_GETCHECK,0,0)==BST_CHECKED &&
+            textOf(pause)==L"暂停全部任务" && SendMessageW(pause,BM_GETCHECK,0,0)==BST_UNCHECKED,
+            "context menu did not use initial command state");
+    SendMessageW(overlay,BM_CLICK,0,0);
+    require(state.overlayChanges==1 && state.commands.overlayEditing && textOf(overlay)==L"关闭游戏浮层",
+            "locked overlay could not be unlocked using the menu");
+    SendMessageW(overlay,BM_CLICK,0,0);
+    SendMessageW(pause,WM_KEYDOWN,VK_RETURN,0);
+    require(state.overlayChanges==2 && state.pauseChanges==1 && !state.commands.overlayEnabled && state.commands.paused &&
+            textOf(overlay)==L"打开游戏浮层" && SendMessageW(overlay,BM_GETCHECK,0,0)==BST_UNCHECKED &&
+            textOf(pause)==L"继续全部任务" && SendMessageW(pause,BM_GETCHECK,0,0)==BST_CHECKED,
+            "mouse and keyboard commands did not update independently");
+    SendMessageW(pause,BM_CLICK,0,0);
+    require(!state.commands.paused && state.pauseChanges==2 && !state.tasks.any() && state.toggles==4,
+            "resume changed saved task switches or fired twice");
     SendMessageW(root, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(other));
     // Pin before the deferred close is delivered. That request belongs to
     // the previous unpinned watch and must not close this pinned menu.

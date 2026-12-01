@@ -15,6 +15,7 @@ namespace {
 constexpr wchar_t rootClass[] = L"OkApTaskFlyout", sideClass[] = L"OkApTaskOptions";
 constexpr int dialogRow = 201, starRow = 202, pinRow = 104, exitRow = 105;
 constexpr int taskRows = static_cast<int>(std::size(trayTasks));
+constexpr int commandRows[]{kPanelOverlayId, kPanelPauseId, pinRow, exitRow};
 constexpr UINT closeInactive = WM_APP + 80, closeAfterLeave = 1, switchAfterHover = 2;
 constexpr UINT_PTR settleFocus = 3;
 constexpr UINT_PTR hoverHelpDelay = 4, hoverHelpExpiry = 5;
@@ -45,6 +46,7 @@ StarOptions options{};
 POINT rootAnchor{};
 bool pendingHover{};
 TaskSwitches switches{};
+PanelCommands commands{};
 bool pinned{}, extended{}, keyboard{}, quickClick{}, touchRows{};
 wchar_t status[80]{}, feedback[56]{};
 
@@ -57,32 +59,55 @@ int rowHeight() { return touchRows ? 40 : 26; }
 
 bool checked(int id) {
     if (const auto* task = taskForRow(id)) return switches.*task->enabled;
+    if (id == kPanelOverlayId) return commands.overlayEnabled;
+    if (id == kPanelPauseId) return commands.paused;
     if (id == pinRow) return pinned;
     return id != exitRow && options.get(static_cast<OptionId>(id));
 }
 
 int count(const Popup& pane) {
-    if (&pane == &root) return taskRows + (extended ? 2 : 0);
+    if (&pane == &root) return taskRows + (extended ? static_cast<int>(std::size(commandRows)) : 0);
     return static_cast<int>(visibleStarOptions.size());
 }
 
 int idAt(const Popup& pane, int index) {
     if (&pane == &root) {
         if (index < taskRows) return dialogRow + index;
-        return index == taskRows ? pinRow : exitRow;
+        return commandRows[index - taskRows];
     }
     return static_cast<int>(visibleStarOptions[index]);
 }
 
 const wchar_t* rowText(int id) {
     if (const auto* task = taskForRow(id)) return task->name;
+    if (id == kPanelOverlayId) {
+        if (!commands.overlayEnabled) return L"打开游戏浮层";
+        return commands.overlayEditing ? L"关闭游戏浮层" : L"解锁游戏浮层";
+    }
+    if (id == kPanelPauseId) return commands.paused ? L"继续全部任务" : L"暂停全部任务";
     if (id == pinRow) return L"固定面板";
     if (id == exitRow) return L"退出 ok-ap";
     return optionSpec(static_cast<OptionId>(id))->label;
 }
 
+const wchar_t* commandHelp(const wchar_t* description, bool shortcutAvailable, const wchar_t* shortcut) {
+    static wchar_t helpText[120];
+    std::swprintf(helpText,std::size(helpText),L"%ls%ls",description,
+                  shortcutAvailable ? shortcut : L"快捷键不可用，可直接使用此菜单。");
+    return helpText;
+}
+
 const wchar_t* rowHelp(int id) {
     if (const auto* task = taskForRow(id)) return task->description;
+    if (id == kPanelOverlayId) {
+        const wchar_t* description = L"在游戏内打开半透明状态条，选择任务或调整设置。";
+        if (commands.overlayEnabled) description = commands.overlayEditing
+            ? L"关闭状态条并记住此选择。"
+            : L"解锁后可以拖动状态条、选择任务或调整设置。";
+        return commandHelp(description,commands.lockKeyAvailable,L"Ctrl+Alt+F10 可锁定或解锁。");
+    }
+    if (id == kPanelPauseId) return commandHelp(commands.paused ? L"恢复当前已开启任务的自动操作。"
+        : L"暂停所有任务的自动操作，保留每项任务的开关设置。",commands.pauseKeyAvailable,L"快捷键 Ctrl+Alt+F11。");
     if (id == pinRow) return L"固定后，切到其他窗口时面板也会保持显示。再点一次可取消固定。";
     if (id == exitRow) return L"退出托盘助手，停止所有正在运行的任务。";
     const auto* spec = optionSpec(static_cast<OptionId>(id));
@@ -108,6 +133,15 @@ void scheduleHelp(HWND row) {
     if (!SetTimer(root.hwnd,hoverHelpDelay,helpDelayMs,nullptr)) cancelHelp();
 }
 
+void showHelp() {
+    if (!help.show(helpRow,root.hwnd,side.hwnd,rowHelp(GetDlgCtrlID(helpRow)),palette)) {
+        cancelHelp();
+        return;
+    }
+    helpDue = GetTickCount64() + helpDurationMs;
+    if (!SetTimer(root.hwnd,hoverHelpExpiry,helpDurationMs,nullptr)) cancelHelp();
+}
+
 void tickHelp(UINT_PTR which) {
     if (!helpRow || hot != helpRow || !IsWindowVisible(helpRow) || keyboard) {
         cancelHelp();
@@ -121,13 +155,8 @@ void tickHelp(UINT_PTR which) {
         return;
     }
     KillTimer(root.hwnd,which);
-    if (which == hoverHelpExpiry ||
-        !help.show(helpRow,root.hwnd,side.hwnd,rowHelp(GetDlgCtrlID(helpRow)),palette)) {
-        cancelHelp();
-        return;
-    }
-    helpDue = now + helpDurationMs;
-    if (!SetTimer(root.hwnd,hoverHelpExpiry,helpDurationMs,nullptr)) cancelHelp();
+    if (which == hoverHelpExpiry) cancelHelp();
+    else showHelp();
 }
 
 // The usual popup contains only task rows. Status text takes space when
@@ -508,6 +537,9 @@ void choose(HWND w, int id) {
             if (id!=starRow) closeSide();
             SendMessageW(host,kPanelToggle,task->id,0);
         } else openSide(true);
+    } else if (id==kPanelOverlayId || id==kPanelPauseId) {
+        closeSide();
+        SendMessageW(host,id==kPanelOverlayId ? kPanelOverlay : kPanelPause,0,0);
     } else if (id==pinRow) {
         SendMessageW(host,kPanelPin,0,0);
     } else if (id==exitRow) {
@@ -728,14 +760,28 @@ void hideTrayPanel() {
     if (root.hwnd) DestroyWindow(root.hwnd);
 }
 
-void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed, const StarOptions& settings) {
+void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed, const StarOptions& settings,
+                     PanelCommands current) {
     const bool hadNote = *note(side)!=0, priorPinned = pinned, hadStatus = *status!=0;
-    switches=tasks; pinned=fixed; options=settings;
+    const bool overlayChanged = commands.overlayEnabled != current.overlayEnabled ||
+        commands.overlayEditing != current.overlayEditing || commands.lockKeyAvailable != current.lockKeyAvailable;
+    const bool pauseChanged = commands.paused != current.paused || commands.pauseKeyAvailable != current.pauseKeyAvailable;
+    switches=tasks; pinned=fixed; options=settings; commands=current;
     const wchar_t* message = title ? std::wcsstr(title,L" · ") : nullptr;
     message = message ? message+3 : L"";
     if (std::wcscmp(message,L"等待游戏")==0 || std::wcscmp(message,L"已连接")==0) message=L"";
     lstrcpynW(status,message,static_cast<int>(std::size(status)));
     if (!root.hwnd) return;
+    HWND changedHelp{};
+    const bool helpVisible = help.window()!=nullptr;
+    if (extended) {
+        for (int id : {kPanelOverlayId, kPanelPauseId}) {
+            if (!(id==kPanelOverlayId ? overlayChanged : pauseChanged)) continue;
+            HWND row = GetDlgItem(root.hwnd,id);
+            SetWindowTextW(row,rowText(id));
+            if (row==helpRow) changedHelp=row;
+        }
+    }
     if (priorPinned != pinned) {
         syncMenuWatch();
         if (!pinned && !inMenu(GetForegroundWindow())) checkAfterFocusTransfer();
@@ -746,17 +792,23 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
         if (hadNote!=(*note(side)!=0) || priorPinned!=pinned) place(side);
         invalidate(side.hwnd);
     }
+    if (changedHelp && hot==changedHelp && !keyboard) {
+        if (helpVisible) {
+            helpRow=changedHelp;
+            showHelp();
+        } else if (!helpRow) scheduleHelp(changedHelp);
+    }
 }
 
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
-                   bool fixed, const StarOptions& settings, bool contextMenu, const RECT* iconBounds) {
+                   bool fixed, const StarOptions& settings, bool contextMenu, const RECT* iconBounds, PanelCommands current) {
     cancelHelp();
     host=owner;
     if (root.hwnd && extended!=contextMenu) hideTrayPanel();
     extended=contextMenu;
     rootAnchor=anchor;
     trayIcon = iconBounds ? *iconBounds : RECT{};
-    updateTrayPanel(tasks,title,fixed,settings);
+    updateTrayPanel(tasks,title,fixed,settings,current);
     if (!root.hwnd) {
         palette=menu::palette();
         touchRows=GetSystemMetrics(SM_MAXIMUMTOUCHES)>0;

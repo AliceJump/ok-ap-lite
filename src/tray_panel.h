@@ -15,7 +15,13 @@ namespace lite {
 inline constexpr UINT kPanelToggle = WM_APP + 10, kPanelDeactivating = WM_APP + 11;
 inline constexpr UINT kPanelOption = WM_APP + 12, kPanelPin = WM_APP + 13, kPanelExit = WM_APP + 14;
 inline constexpr UINT kPanelTrackingChanged = WM_APP + 15;
+inline constexpr UINT kPanelOverlay = WM_APP + 16, kPanelPause = WM_APP + 17;
 inline constexpr int kDialogId = 101, kStarId = 102, kPickupId = 103, kSprintId = 106;
+inline constexpr int kPanelOverlayId = 107, kPanelPauseId = 108;
+
+struct PanelCommands {
+    bool overlayEnabled{}, paused{}, overlayEditing{}, lockKeyAvailable{true}, pauseKeyAvailable{true};
+};
 
 struct TaskSwitches {
     bool dialogs{}, star{}, pickup{}, sprint{};
@@ -38,11 +44,13 @@ inline constexpr TaskEntry trayTasks[]{
 };
 
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
-                   bool pinned, const StarOptions& options, bool contextMenu, const RECT* iconBounds);
+                   bool pinned, const StarOptions& options, bool contextMenu, const RECT* iconBounds,
+                   PanelCommands commands = {});
 void hideTrayPanel();
 bool trayPanelVisible();
 void trayForegroundChanged(HWND foreground, DWORD eventTime);
-void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool pinned, const StarOptions& options);
+void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool pinned, const StarOptions& options,
+                     PanelCommands commands = {});
 HWND trayPanelWindow();
 
 } // namespace lite
