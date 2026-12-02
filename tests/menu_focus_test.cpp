@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 namespace {
 using namespace lite;
@@ -14,6 +15,7 @@ struct TestHost {
     TaskOptions options{};
     PanelCommands commands{};
     unsigned toggles{}, overlayChanges{}, pauseChanges{};
+    unsigned textChanges{}, lastJob{};
     bool failSave{}, pinned{};
 };
 
@@ -29,6 +31,20 @@ LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     auto* state = reinterpret_cast<TestHost*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == kPanelPageChanged) { state->commands.page = static_cast<PanelPage>(w); return TRUE; }
+    if (message == kRunOneTime) { state->lastJob = static_cast<unsigned>(w); return TRUE; }
+    if (message == WM_COPYDATA) {
+        const auto* d = reinterpret_cast<const COPYDATASTRUCT*>(l);
+        if (!d || !d->lpData || (d->dwData & 0xffff0000u) != textOptionTag ||
+            d->cbData < sizeof(wchar_t) || d->cbData % sizeof(wchar_t)) return FALSE;
+        const auto* value = static_cast<const wchar_t*>(d->lpData);
+        const auto size = d->cbData / sizeof(wchar_t) - 1;
+        if (value[size] || state->failSave || !state->options.setText(static_cast<OptionId>(d->dwData & 0xffffu),
+            std::wstring(value, size))) return FALSE;
+        ++state->textChanges;
+        refreshHost(*state);
+        return TRUE;
+    }
     if (message == kPanelOverlay || message == kPanelPause) {
         if (message == kPanelOverlay) {
             const bool edit = !(state->commands.overlayEnabled && state->commands.overlayEditing);
@@ -296,8 +312,9 @@ void testRowDensity(HWND host) {
                 RECT row{};
                 require(GetWindowRect(GetDlgItem(pane, ids[i]), &row) != FALSE, "missing row bounds");
                 const int taskCount = static_cast<int>(std::size(trayTasks));
-                const int top = 4 + i * dips + (primary && i >= taskCount ? 7 : 0);
-                require(row.bottom - row.top == MulDiv(top + dips, dpi, 96) - MulDiv(top, dpi, 96),
+                const int pixels = row.bottom-row.top;
+                require(pixels >= dips*static_cast<int>(dpi)/96 &&
+                        pixels <= (dips*static_cast<int>(dpi)+95)/96,
                         "incorrect DPI-scaled row height");
                 if (i && !(primary && i == taskCount)) require(row.top == last, "adjacent hit targets have a gap or overlap");
                 last = row.bottom;
@@ -333,7 +350,9 @@ void testTaskSubmenus(HWND host, TestHost& state) {
     require(editedNumber && state.options.sprint.sprintIntervalMs == 210, "numeric editor lost the adjustment");
     SendDlgItemMessageW(root, 205, WM_KEYDOWN, VK_RIGHT, 0);
     sub = visibleSubmenu();
-    require(sub && rowsIn(sub) == 2, "disabled minigames exposed child settings");
+    require(sub && rowsIn(sub) == 3 && GetDlgItem(sub,static_cast<int>(OptionId::Jenga)) &&
+            !GetDlgItem(sub,static_cast<int>(OptionId::InputDelay)) &&
+            !GetDlgItem(sub,static_cast<int>(OptionId::TreasureDebug)), "disabled minigames exposed child settings");
     SendDlgItemMessageW(sub, static_cast<int>(OptionId::Rhythm), BM_CLICK, 0, 0);
     require(state.options.minigames.rhythm && GetDlgItem(sub, static_cast<int>(OptionId::InputDelay)) &&
             !GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)), "rhythm setting dependencies incorrect");
@@ -344,6 +363,175 @@ void testTaskSubmenus(HWND host, TestHost& state) {
     hideTrayPanel();
 }
 
+HWND requiredRow(HWND pane,int id) {
+    HWND row=GetDlgItem(pane,id);
+    if(!row) std::fprintf(stderr,"Missing menu row %d (pane=%p)\n",id,static_cast<void*>(pane));
+    require(row!=nullptr,"missing task/category/option row");
+    return row;
+}
+RECT windowBounds(HWND window) {
+    RECT r{};require(GetWindowRect(window,&r)!=FALSE,"window bounds unavailable");return r;
+}
+
+// Capture only this private flyout's owner-drawn status text. Excluding the
+// category icon lets the test detect whether normal states were silently hidden.
+std::vector<DWORD> statusPixels(HWND root, HWND category) {
+    RECT client{}, icon=windowBounds(category);
+    GetClientRect(root,&client);
+    MapWindowPoints(nullptr,root,reinterpret_cast<POINT*>(&icon),2);
+    require(icon.left>4 && icon.bottom>icon.top,"status has no room before its category icon");
+    HDC dc=CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};auto& h=info.bmiHeader;
+    h.biSize=sizeof(h);h.biWidth=client.right;h.biHeight=-client.bottom;h.biPlanes=1;h.biBitCount=32;h.biCompression=BI_RGB;
+    void* pixels{};
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+    require(dc && bitmap && pixels,"private status bitmap unavailable");
+    const auto old=SelectObject(dc,bitmap);
+    SendMessageW(root,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);GdiFlush();
+    std::vector<DWORD> result;
+    for(LONG y=icon.top;y<icon.bottom;++y) {
+        const auto* line=static_cast<const DWORD*>(pixels)+y*client.right;
+        result.insert(result.end(),line+2,line+icon.left);
+    }
+    SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
+    return result;
+}
+
+bool textEditorConfirmed{};
+void CALLBACK clearRule(HWND,UINT,UINT_PTR timer,DWORD) {
+    const HWND dlg=FindWindowW(L"#32770",nullptr);
+    if(!dlg)return;
+    KillTimer(nullptr,timer);
+    const bool correct=textOf(dlg)==optionSpec(OptionId::PickupRules)->label &&
+                       textOf(GetDlgItem(dlg,10))==L"晨花\r\n矿石";
+    textEditorConfirmed=correct;
+    if(correct)SetDlgItemTextW(dlg,10,L"");
+    SendMessageW(dlg,WM_COMMAND,correct?IDOK:IDCANCEL,0);
+}
+
+void testCategoriesAndChoices(HWND host,TestHost& state) {
+    state={};
+    state.options.setText(OptionId::PickupRules,L"晨花\n矿石");
+    require(showTrayPanel(host,{500,400},state.tasks,L"ok-ap",false,state.options,nullptr,state.commands),
+            "category menu did not open");
+    HWND root=trayPanelWindow();
+    HWND header=requiredRow(root,firstPageId);
+    const int ids[]{kPanelPauseId,kPanelOverlayId,104,105};
+    HWND footer[4]{};
+    for(int i=0;i<4;++i) footer[i]=requiredRow(root,ids[i]);
+    auto permanent=[&] {
+        require(trayPanelWindow()==root && GetDlgItem(root,firstPageId)==header && !GetDlgItem(root,702) &&
+                !GetDlgItem(root,703),"category strip has more than one button or replaced its HWND");
+        const auto top=windowBounds(header);
+        RECT prior{};
+        for(int i=0;i<4;++i) {
+            require(GetDlgItem(root,ids[i])==footer[i] && IsWindowVisible(footer[i]),"permanent footer row replaced or hidden");
+            auto r=windowBounds(footer[i]);
+            require(r.right>=top.right-2 && r.left<top.left && r.top>=top.bottom &&
+                    (!i || r.top==prior.bottom),"footer commands not stacked at full width in original order");
+            prior=r;
+        }
+    };
+    auto cycle=[&](PanelPage category,const wchar_t* label) {
+        SendMessageW(header,BM_CLICK,0,0);permanent();
+        require(state.commands.page==category && textOf(header).find(label)!=std::wstring::npos &&
+                !visibleSubmenu(),"category switch did not replace the body and close its side menu");
+    };
+    permanent();
+    const auto task=windowBounds(requiredRow(root,201)), head=windowBounds(header);
+    const auto dpi=GetDpiForWindow(root);
+    require(textOf(header).find(L"常驻")!=std::wstring::npos && head.left>task.left+MulDiv(30,dpi,96) &&
+            head.right>=task.right-MulDiv(8,dpi,96) && head.bottom<=task.top &&
+            head.right-head.left>=MulDiv(17,dpi,96) && head.right-head.left<=MulDiv(29,dpi,96) &&
+            head.bottom-head.top>=MulDiv(17,dpi,96) && head.bottom-head.top<=MulDiv(29,dpi,96),
+            "category icon is not a compact target at the right of the status line");
+    std::vector<std::vector<DWORD>> statuses;
+    for(const wchar_t* title:{L"ok-ap",L"ok-ap · 已连接",L"ok-ap · 等待游戏",L"ok-ap · 全部任务已暂停"}) {
+        updateTrayPanel(state.tasks,title,state.pinned,state.options,state.commands);
+        const auto area=windowBounds(header);
+        require(EqualRect(&head,&area),"changing status moved the category icon");
+        auto shown=statusPixels(root,header);
+        require(std::find(statuses.begin(),statuses.end(),shown)==statuses.end(),"different statuses rendered identically");
+        statuses.push_back(std::move(shown));
+    }
+    refreshHost(state);
+    SendDlgItemMessageW(root,203,WM_KEYDOWN,VK_RIGHT,0);
+    HWND side=visibleSubmenu();
+    require(side && GetWindow(side,GW_OWNER)==root && GetDlgItem(root,203),"nested settings replaced the parent list");
+    auto timer=SetTimer(nullptr,0,25,clearRule);
+    require(timer!=0,"text automation timer unavailable");
+    SendMessageW(requiredRow(side,static_cast<int>(OptionId::PickupRules)),BM_CLICK,0,0);
+    KillTimer(nullptr,timer);
+    require(textEditorConfirmed && state.textChanges==1 && state.options.text(OptionId::PickupRules)->empty() &&
+            visibleSubmenu()==side,"editing a blacklist lost text or its side window");
+    cycle(PanelPage::daily,L"日常");
+    require(GetDlgItem(root,firstDailyId+3) && !GetDlgItem(root,201) && !GetDlgItem(root,firstDailyId+4),
+            "production daily page mixed debug jobs or trigger tasks");
+    SendDlgItemMessageW(root,firstDailyId+2,WM_KEYDOWN,VK_RIGHT,0); side=visibleSubmenu();
+    require(side && GetWindow(side,GW_OWNER)==root,"commission side options not owned by the root");
+    auto sideClick=[&](int id) {SendMessageW(requiredRow(side,id),BM_CLICK,0,0);require(visibleSubmenu()==side,"choice recreated the side HWND");permanent();};
+    sideClick(static_cast<int>(OptionId::CommissionStage));
+    const auto values=optionChoices(OptionId::CommissionStage);
+    std::size_t second=1;
+    while(second<values.size() && std::wcscmp(values[0].group,values[second].group)==0)++second;
+    require(second<values.size(),"missing distinct commission groups");
+    constexpr int groupBase=1600,valueBase=1500,back=1450;
+    const int group=groupBase+static_cast<int>(second), value=valueBase+static_cast<int>(second);
+    require(GetDlgItem(side,groupBase) && GetDlgItem(side,group) && !GetDlgItem(side,valueBase),"commission categories absent");
+    sideClick(group);
+    require(GetDlgItem(side,value) && !GetDlgItem(side,valueBase),"another category leaked into the stage list");
+    sideClick(back);
+    require(GetDlgItem(side,group) && !GetDlgItem(side,value),"return skipped the stage category");
+    sideClick(group); sideClick(value);
+    require(state.options.get(OptionId::CommissionStage)==values[second].value &&
+            GetDlgItem(side,static_cast<int>(OptionId::CommissionStage)),"choice was not saved or restored to settings");
+    cycle(PanelPage::manage,L"管理");
+    require(GetDlgItem(root,kCharactersRow) && GetDlgItem(root,kAccountsRow) && GetDlgItem(root,kGeneralRow) &&
+            !GetDlgItem(root,firstDailyId),"management content did not replace daily jobs");
+    SendDlgItemMessageW(root,kGeneralRow,WM_KEYDOWN,VK_RIGHT,0);side=visibleSubmenu();
+    require(side!=nullptr,"general options did not open lateral menu");
+    sideClick(static_cast<int>(OptionId::Language));
+    require(SendMessageW(requiredRow(side,valueBase),BM_GETCHECK,0,0)==BST_CHECKED,"default language not selected");
+    state.failSave=true;sideClick(valueBase+2);
+    require(state.commands.settingsSaveFailed && SendMessageW(requiredRow(side,valueBase),BM_GETCHECK,0,0)==BST_CHECKED &&
+            SendMessageW(requiredRow(side,valueBase+2),BM_GETCHECK,0,0)==BST_UNCHECKED,"failed choice write lost previous selection");
+    state.failSave=false;sideClick(valueBase+2);
+    require(state.options.language==2 && GetDlgItem(side,static_cast<int>(OptionId::Language)),"language choice not saved");
+    sideClick(static_cast<int>(OptionId::Language));
+    require(SendMessageW(requiredRow(side,valueBase),BM_GETCHECK,0,0)==BST_UNCHECKED &&
+            SendMessageW(requiredRow(side,valueBase+2),BM_GETCHECK,0,0)==BST_CHECKED,"multiple radio selections");
+    cycle(PanelPage::triggers,L"常驻");
+    require(GetDlgItem(root,201) && !GetDlgItem(root,kCharactersRow),"category wraparound failed");
+    cycle(PanelPage::daily,L"日常");hideTrayPanel();
+    state.commands.debug=true; // Debug is selected at process launch.
+    require(showTrayPanel(host,{500,400},state.tasks,L"ok-ap",false,state.options,nullptr,state.commands),"category reopen");
+    root=trayPanelWindow();header=requiredRow(root,firstPageId);
+    for(int i=0;i<4;++i) footer[i]=requiredRow(root,ids[i]);
+    require(GetDlgItem(root,firstDailyId) && !GetDlgItem(root,201),"last category not restored on reopen");
+    permanent();
+    const auto bounds=windowBounds(root);
+    SetWindowPos(root,nullptr,0,0,bounds.right-bounds.left,MulDiv(206,GetDpiForWindow(root),96),
+                 SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOZORDER);
+    SendMessageW(root,WM_VSCROLL,SB_TOP,0);
+    RECT headerBefore=windowBounds(header), fixed[4]{};
+    for(int i=0;i<4;++i)fixed[i]=windowBounds(footer[i]);
+    require(!IsWindowVisible(requiredRow(root,firstDailyId+7)),"test viewport did not require body scrolling");
+    SendMessageW(root,WM_VSCROLL,SB_BOTTOM,0);permanent();
+    RECT headerAfter=windowBounds(header);
+    require(EqualRect(&headerBefore,&headerAfter),"scroll moved category control");
+    for(int i=0;i<4;++i){auto r=windowBounds(footer[i]);require(EqualRect(&fixed[i],&r),"scroll moved permanent command");}
+    auto tail=windowBounds(requiredRow(root,firstDailyId+7));
+    require(IsWindowVisible(requiredRow(root,firstDailyId+7)) && tail.top>=headerAfter.bottom && tail.bottom<=fixed[0].top,
+            "last daily row is obscured by fixed controls");
+    SendMessageW(root,WM_MOUSEWHEEL,MAKEWPARAM(0,8*WHEEL_DELTA),0);
+    require(IsWindowVisible(requiredRow(root,firstDailyId)),"body did not scroll back to beginning");
+    state.commands.runningOneTime=2;refreshHost(state);
+    SendDlgItemMessageW(root,firstDailyId,BM_CLICK,0,0);require(!state.lastJob && trayPanelVisible(),"running daily job replaced");
+    SendDlgItemMessageW(root,firstDailyId+1,BM_CLICK,0,0);dispatchFor(30);
+    require(state.lastJob==2 && !trayPanelVisible(),"stop command for active daily was lost");
+    state={};
+}
+
 void exercise(HWND host, HWND other, TestHost& state) {
     constexpr POINT anchor{400, 300};
     const TaskOptions options{};
@@ -351,7 +539,7 @@ void exercise(HWND host, HWND other, TestHost& state) {
     require(showTrayPanel(host, anchor, {}, L"ok-ap", false, options, nullptr), "open failed");
     HWND root = trayPanelWindow();
     const HWND pickup = GetDlgItem(root, 203), sprint = GetDlgItem(root, 204);
-    require(rowsIn(root) == static_cast<int>(std::size(trayTasks)) + 4 && pickup && sprint && GetDlgItem(root, kPanelOverlayId) && GetDlgItem(root, kPanelPauseId)
+    require(rowsIn(root) == static_cast<int>(std::size(trayTasks)) + 5 && pickup && sprint && GetDlgItem(root, kPanelOverlayId) && GetDlgItem(root, kPanelPauseId)
             && GetDlgItem(root, 104) && GetDlgItem(root, 105), "unified menu rows are incorrect");
     SendMessageW(pickup, BM_CLICK, 0, 0);
     require(state.tasks.pickup && !state.tasks.sprint && state.toggles == 1 &&
@@ -394,7 +582,7 @@ void exercise(HWND host, HWND other, TestHost& state) {
     require(showTrayPanel(host, anchor, {}, L"ok-ap", false, options, nullptr, state.commands), "reopen failed");
     root = trayPanelWindow();
     const HWND overlay = GetDlgItem(root, kPanelOverlayId), pause = GetDlgItem(root, kPanelPauseId);
-    require(rowsIn(root) == static_cast<int>(std::size(trayTasks)) + 4 && overlay && pause && GetDlgItem(root, 203) && GetDlgItem(root, 204)
+    require(rowsIn(root) == static_cast<int>(std::size(trayTasks)) + 5 && overlay && pause && GetDlgItem(root, 203) && GetDlgItem(root, 204)
             && GetDlgItem(root, 104) && GetDlgItem(root, 105),
             "context commands collide with task rows");
     require(textOf(overlay) == L"解锁" && SendMessageW(overlay, BM_GETCHECK, 0, 0) == BST_CHECKED &&
@@ -483,6 +671,7 @@ DWORD WINAPI testThread(void* desktop) {
         ShowWindow(other, SW_SHOWNOACTIVATE);
         testRowDensity(host);
         testTaskSubmenus(host, state);
+        testCategoriesAndChoices(host, state);
         exercise(host, other, state);
         testHoverHelp(host, state);
         testSaveFeedback(host, state);

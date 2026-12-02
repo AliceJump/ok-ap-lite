@@ -1,0 +1,181 @@
+#include "daily/commission.h"
+#include "text_button.h"
+#include "../combat/frame.h"
+#include <cstdio>
+#include <cstring>
+
+namespace {
+using namespace lite;
+using namespace lite::daily;
+using Kind = Action::Kind;
+namespace fs = std::filesystem;
+void expect(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+struct Screen final : Frame {
+    combat_test::Frame canvas;
+    Page page = Page::material;
+    int automatic = -1;
+    std::wstring energy = L"180/240", title = L"", listing = L"", objective = L"";
+    Reader& pixels() override { return canvas; }
+    bool loading() override { return false; }
+    std::optional<Rect> find(const char* key, Rect, Filter, double) override {
+        auto is = [&](const char* s) { return std::strcmp(key, s) == 0; };
+        if ((automatic == 1 && is("auto_combat_setting")) || (automatic == 0 && is("auto_combat_check")) ||
+            (page == Page::material && is("commission_daily_material_check")) ||
+            (page == Page::equipment && is("commission_daily_equipment_check")) ||
+            (page == Page::boss && is("commission_daily_boss_check")) || (page == Page::main && is("char_button")))
+            return Rect{100, 100, 8, 8};
+        return {};
+    }
+    std::vector<TextHit> ocr(Rect r) override {
+        const auto& value = r.x > 1600 ? energy : r.x > 1200 ? title : r.x > 80 ? listing : objective;
+        if (value.empty())
+            return {};
+        return {{value, .95, {r.x + 1, r.y + 2, 5, 6}}};
+    }
+    void clear() {
+        automatic = -1;
+        page = Page::unknown;
+        canvas.clear();
+        title.clear();
+        listing.clear();
+        objective.clear();
+    }
+    void erase(int x, int y, int w, int h, unsigned p) {
+        for (int i = 0; i < h; ++i)
+            std::fill_n(canvas.pixels.begin() + 1920 * (y + i) + x, w, p);
+    }
+};
+void replay(const fs::path& dir, const char* locale) {
+    Commission task;
+    Navigation nav;
+    Screen f;
+    CommissionOptions options;
+    options.gameAuto = true;
+    const auto named = [&](const char* part) { return dir / (std::string(locale) + "-" + part + ".png"); };
+    f.canvas.place(named("start"), 1, 0, 1100, 912);
+    auto start = task.step(f, nav, options, 1000);
+    expect(start.action.kind == Kind::click && start.action.position.x >= 1382 &&
+               start.action.position.x <= 1771 && start.action.position.y >= 917 && start.action.position.y <= 972,
+           "start button");
+    f.clear();
+    f.automatic = 0;
+    auto initial = task.step(f, nav, options, 1500);
+    expect(initial.action.kind == Kind::key && initial.action.value == 0x70, "enable F1");
+    expect(task.step(f, nav, options, 2200).action.kind == Kind::none, "respect action settling");
+    f.automatic = 1;
+    expect(task.step(f, nav, options, 3100).action.kind == Kind::none, "confirmed game auto");
+    f.automatic = 0;
+    expect(task.step(f, nav, options, 4700).action.kind == Kind::none, "do not re-enable during chest animation");
+    f.clear();
+    f.canvas.place(named("result"), 1, 0, 1140, 910);
+    auto result = task.step(f, nav, options, 6400);
+    expect(result.action.kind == Kind::click && result.action.position.x >= 1153 &&
+               result.action.position.x <= 1411,
+           "return button");
+    f.clear();
+    f.page = Page::material;
+    task.step(f, nav, options, 6600);
+    f.energy = L"２９／２４０";
+    auto exit = task.step(f, nav, options, 6800);
+    expect(exit.status != Status::failed, "below power");
+    f.clear();
+    f.page = Page::main;
+    expect(task.step(f, nav, options, 10000).status == Status::done, "finish at main page");
+    // Remove only target text. Adjacent team/retry buttons remain visible.
+    f.clear();
+    f.canvas.place(named("start"), 1, 0, 1100, 912);
+    f.erase(1500, 930, 150, 28, f.canvas.pixels[944 * 1920 + 1490]);
+    expect(!findTextButton(f.canvas, relative(.728, .851, .914, .897), goldTextButton(.15, .85)), "blank start");
+    f.clear();
+    f.canvas.place(named("result"), 1, 0, 1140, 910);
+    f.erase(1240, 930, 85, 28, f.canvas.pixels[944 * 1920 + 1230]);
+    expect(!findTextButton(f.canvas, relative(.608, .853, .727, .894), darkTextButton(.15, .85, .80)),
+           "blank return");
+    f.clear();
+    f.canvas.place(named("list"), 1, 0, 1590, 755);
+    f.title = std::string(locale) == "jp" ? L"銀の輝き" : L"银光闪闪";
+    expect(commissionPageFallback(f, Page::material) && !commissionPageFallback(f, Page::boss),
+           "multilingual solo-page fallback");
+}
+void scriptFight(const fs::path& fixtures) {
+    Commission task;
+    Navigation nav;
+    CommissionOptions options;
+    Screen f;
+    f.automatic = 1;
+    auto a = task.step(f, nav, options, 1000);
+    expect(a.action.kind == Kind::key && a.action.value == 0x70, "turn off game auto before fighting");
+    f.clear();
+    f.automatic = 0;
+    f.objective = L"調査へ向かう";
+    a = task.step(f, nav, options, 2600);
+    expect(a.action.kind == Kind::key && a.action.value == 'W' && a.action.holdMs == 600, "investigate movement");
+    f.canvas.place(fixtures / "team-jp.png", 1, 0, 1768, 215);
+    f.canvas.place(fixtures / "enemy_bar.png", 1, 0, 936, 440);
+    expect(task.step(f, nav, options, 3400).action.kind == Kind::fight, "real battle HUD dispatch");
+    f.clear();
+    f.automatic = 0;
+    f.objective = L"Collect the reward";
+    a = task.step(f, nav, options, 3700);
+    expect(a.action.kind == Kind::key && a.action.value == 0x70, "enable game auto for chest");
+    f.automatic = 1;
+    expect(task.step(f, nav, options, 5300).action.kind == Kind::none, "wait for reward animation");
+}
+void stagesAndScroll() {
+    expect(commissionStages.size() == 20, "all stages");
+    for (auto& s : commissionStages) {
+        expect(commissionStage(s.name) == &s && commissionStageMatches(s, s.japanese) &&
+                   commissionStageMatches(s, s.name),
+               "stage metadata");
+        expect(s.cost == (s.group == Page::equipment ? 40 : 30), "power cost");
+    }
+    expect(commissionStageMatches(commissionStages[2], L"千鍾百錬"), "alternative Japanese OCR glyph");
+    expect(!commissionStageMatches(commissionStages[0], L"銀の輝き 別の項目"), "don't click partial OCR hits");
+    Commission c;
+    Navigation n;
+    CommissionOptions opts;
+    Screen f;
+    f.energy = L"80/160";
+    auto out = c.step(f, n, opts, 1000);
+    expect(out.action.kind == Kind::scroll && out.action.value == 10, "scroll in stage list");
+    c.step(f, n, opts, 1200);
+    out = c.step(f, n, opts, 1400);
+    expect(out.action.kind == Kind::scroll && out.action.value == -50, "unchanged list rewound");
+    f.listing = L"銀の輝き";
+    out = c.step(f, n, opts, 1600);
+    expect(out.action.kind == Kind::click, "select stage by OCR");
+    c.reset();
+    n.reset();
+    f.energy = L"??";
+    f.listing.clear();
+    out = c.step(f, n, opts, 2000);
+    expect(out.status == Status::running && out.action.kind == Kind::none, "unreadable stamina");
+    expect(c.step(f, n, opts, 5100).status == Status::failed, "OCR timeout");
+    c.reset();
+    n.reset();
+    opts.stage = L"unknown";
+    expect(c.step(f, n, opts, 6000).status == Status::failed, "invalid stage");
+}
+} // namespace
+int main(int argc, char** argv) {
+    Gdiplus::GdiplusStartupInput init;
+    ULONG_PTR token{};
+    if (Gdiplus::GdiplusStartup(&token, &init, nullptr) != Gdiplus::Ok)
+        return 1;
+    int rc = 0;
+    try {
+        fs::path dir = argc > 1 ? argv[1] : "tests/commission/fixtures";
+        replay(dir, "cn");
+        replay(dir, "jp");
+        scriptFight(dir.parent_path().parent_path() / "combat" / "fixtures");
+        stagesAndScroll();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "commission regression: %s\n", e.what());
+        rc = 1;
+    }
+    Gdiplus::GdiplusShutdown(token);
+    return rc;
+}

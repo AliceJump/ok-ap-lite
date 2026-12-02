@@ -189,8 +189,9 @@ std::optional<Point> findTemplate(Reader& reader, const char* name, Rect) {
 
 int main() {
     try {
-        constexpr std::array expectedMenu{OptionId::Green, OptionId::Yellow, OptionId::Red};
-        require(visibleStarOptions == expectedMenu, "menu should expose only the three color switches");
+        constexpr std::array expectedMenu{OptionId::Green,      OptionId::Yellow,   OptionId::Red,
+                                          OptionId::RequireArc, OptionId::ClickLog, OptionId::StarDebug};
+        require(visibleStarOptions == expectedMenu, "public Star Link options differ from upstream");
         testGateAndCooldown();
         testTargets();
         testColorsAndArea();

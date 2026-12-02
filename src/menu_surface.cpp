@@ -29,6 +29,7 @@ COLORREF toneColor(const Palette& p, StatusTone tone) {
     switch (tone) {
         case StatusTone::warn: return p.light ? RGB(194, 124, 18) : RGB(242, 180, 90);
         case StatusTone::accent: return RGB(63, 169, 245);
+        case StatusTone::connected: return p.light ? RGB(48,145,94) : RGB(98,198,139);
         case StatusTone::muted: return p.muted;
     }
     return p.muted;
@@ -221,6 +222,10 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
     switch (look.mark) {
         case RowMark::none:
             break;
+        case RowMark::back:
+            canvas.line(cx + 1.8f*scale, cy - 3.5f*scale, cx - 1.6f*scale, cy, 1.4f*scale, markInk);
+            canvas.line(cx - 1.6f*scale, cy, cx + 1.8f*scale, cy + 3.5f*scale, 1.4f*scale, markInk);
+            break;
         case RowMark::check:
             canvas.line(6.0f * scale, cy, 9.2f * scale, cy + 3.1f * scale, 1.6f * scale, markInk);
             canvas.line(9.2f * scale, cy + 3.1f * scale, 15.0f * scale, cy - 3.6f * scale, 1.6f * scale, markInk);
@@ -307,13 +312,24 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
         trailingW = (w - splitW - trLeft) + static_cast<int>(std::lround(4.0f * scale));
     }
 
-    const int textLeft = disabled && look.mark == RowMark::none
+    const int textLeft = look.flushLabel || (disabled && look.mark == RowMark::none)
         ? static_cast<int>(std::lround(8.0f * scale))
         : static_cast<int>(std::lround(21.0f * scale));
     const int textRight = std::max(textLeft, w - (look.split || trailingW ? 0 : static_cast<int>(std::lround(8.0f * scale))) - trailingW - splitW);
     if (look.label && *look.label) {
-        canvas.text({textLeft, 0, textRight, h}, look.label, font, ink,
-                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        if (look.centerLabel) canvas.text({0, 0, w, h}, look.label, font, ink,
+            DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        else if (look.detail || look.labelLines > 1) {
+            const int detailH = look.detail ? static_cast<int>(std::lround(14*scale)) : 0;
+            const int labelH = static_cast<int>(std::lround(16*scale*look.labelLines));
+            const int top = std::max(0, (h - labelH - detailH) / 2);
+            canvas.text({textLeft,top,textRight,top + labelH},look.label,font,ink,
+                        DT_WORDBREAK | DT_NOPREFIX);
+            if (look.detail) canvas.text({textLeft,top + labelH,textRight,top + labelH + detailH},
+                look.detail,look.trailingFont ? look.trailingFont : font,
+                highlighted && p.highContrast ? ink : p.muted,DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        } else canvas.text({textLeft, 0, textRight, h}, look.label, font, ink,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
 
     if (look.split) {
@@ -331,6 +347,38 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
         for (int i = 0; i < w * h; ++i) tile.pixels[i] = ui::fade(tile.pixels[i], surface, amount);
     }
     tile.copyTo(d.hDC, d.rcItem.left, d.rcItem.top);
+}
+
+void drawCategoryIcon(HDC dc,const RECT& bounds,HWND window,const Palette& p,bool material,
+                      int page,bool hot,bool focused,float opacity) {
+    const int w=bounds.right-bounds.left, h=bounds.bottom-bounds.top;
+    if(w<=0 || h<=0) return;
+    ui::Dib tile(dc,w,h);
+    if(!tile.pixels) return;
+    const Pixel surface=background(p,material);
+    ui::Canvas c(tile.dc,tile.pixels,w,h);
+    c.clear(surface);
+    const float s=dpiScale(window), cx=w*.5f, cy=h*.5f;
+    const COLORREF ink=hot && p.highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : (hot ? p.ink : p.muted);
+    if(hot) c.fillRound({0,0,w,h},4*s,p.hover);
+    if(focused) c.strokeRound({0,0,w,h},4*s,s,p.muted,150);
+    auto line=[&](float x,float y,float xx,float yy) { c.line(cx+x*s,cy+y*s,cx+xx*s,cy+yy*s,1.15f*s,ink); };
+    if(page==0) {
+        for(float y : {-3.5f,0.f,3.5f}) { c.fillCircle(cx-4.3f*s,cy+y*s,.85f*s,ink); line(-1.6f,y,4.8f,y); }
+    } else if(page==1) {
+        RECT box{static_cast<LONG>(std::lround(cx-5*s)),static_cast<LONG>(std::lround(cy-4*s)),
+                 static_cast<LONG>(std::lround(cx+5*s)),static_cast<LONG>(std::lround(cy+5*s))};
+        c.strokeRound(box,1.5f*s,s,ink); line(-4,-1.3f,4,-1.3f);
+        line(-2.5f,-5,-2.5f,-3); line(2.5f,-5,2.5f,-3); c.fillCircle(cx,cy+2*s,.85f*s,ink);
+    } else {
+        line(-5,-3,5,-3); line(-5,3,5,3);
+        c.fillCircle(cx-1.7f*s,cy-3*s,1.7f*s,ink); c.fillCircle(cx+2*s,cy+3*s,1.7f*s,ink);
+    }
+    if(opacity<1.f) {
+        const auto amount=ui::alphaFromCoverage(opacity);
+        for(int i=0;i<w*h;++i) tile.pixels[i]=ui::fade(tile.pixels[i],surface,amount);
+    }
+    tile.copyTo(dc,bounds.left,bounds.top);
 }
 
 void drawStatusRow(HDC dc, const RECT& bounds, HWND window, const Palette& p, bool material,

@@ -23,6 +23,7 @@ public:
     // releases owned keys on reset, pause, disable or a window change.
     RhythmTick step(Reader& reader, std::uint64_t nowMs, int inputDelayMs = 50,
                     int captureWidth = 1920, int captureHeight = 1080);
+    std::uint64_t lastFrameMs() const;
     void reset();
 private:
     struct State;

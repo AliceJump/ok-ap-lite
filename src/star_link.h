@@ -15,6 +15,7 @@ struct StarLinkState {
     int streak = 0;
     int detectedColor = 0; // red = 1, yellow = 2, green = 4
     bool detectedArc = false;
+    double radius{}, residual{};
     std::optional<Rect> targetBox;
     std::optional<std::uint64_t> lastClick;
     // Storage is allocated only after the scene icon appears, then reused between frames.

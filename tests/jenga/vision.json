@@ -1,0 +1,142 @@
+{
+  "start": {
+    "hud": true,
+    "result": null,
+    "observation": [
+      {
+        "x": 1225.5,
+        "top": 171,
+        "bottom": 334,
+        "width": 121,
+        "confidence": 0.6,
+        "kind": "owl"
+      },
+      {
+        "x": 970.0,
+        "top": 796,
+        "bottom": 968,
+        "width": 100,
+        "confidence": 0.8060711026191711,
+        "kind": "monkey"
+      },
+      {
+        "x": 1236.0,
+        "top": 101.0,
+        "bottom": 167.0,
+        "width": 34.0,
+        "confidence": 1.0,
+        "kind": ""
+      }
+    ]
+  },
+  "forest_jp_retry": {
+    "hud": true,
+    "result": null,
+    "observation": [
+      {
+        "x": 752.0,
+        "top": 140,
+        "bottom": 308,
+        "width": 96,
+        "confidence": 0.7561068534851074,
+        "kind": "owl"
+      },
+      {
+        "x": 974.0,
+        "top": 784,
+        "bottom": 972,
+        "width": 92,
+        "confidence": 0.6860381960868835,
+        "kind": "monkey"
+      },
+      {
+        "x": 751.5,
+        "top": 78.0,
+        "bottom": 146.0,
+        "width": 33.0,
+        "confidence": 1.0,
+        "kind": ""
+      }
+    ]
+  },
+  "complete": {
+    "hud": false,
+    "result": null,
+    "observation": null
+  },
+  "verified_monkey_before_release": {
+    "hud": true,
+    "result": null,
+    "observation": [
+      {
+        "x": 1196.0,
+        "top": 288,
+        "bottom": 464,
+        "width": 112,
+        "confidence": 0.6324875950813293,
+        "kind": "monkey"
+      },
+      {
+        "x": 974.0,
+        "top": 796,
+        "bottom": 968,
+        "width": 100,
+        "confidence": 0.598118007183075,
+        "kind": "monkey"
+      },
+      {
+        "x": 1204.5,
+        "top": 225.0,
+        "bottom": 293.0,
+        "width": 35.0,
+        "confidence": 1.0,
+        "kind": ""
+      }
+    ]
+  },
+  "verified_monkey_railing_rabbit": {
+    "hud": true,
+    "result": null,
+    "observation": [
+      {
+        "x": 1232.5,
+        "top": 295,
+        "bottom": 451,
+        "width": 121,
+        "confidence": 0.6,
+        "kind": "owl"
+      },
+      {
+        "x": 966.0,
+        "top": 796,
+        "bottom": 968,
+        "width": 100,
+        "confidence": 0.505056619644165,
+        "kind": "monkey"
+      },
+      {
+        "x": 1240.0,
+        "top": 224.0,
+        "bottom": 291.0,
+        "width": 36.0,
+        "confidence": 1.0,
+        "kind": ""
+      }
+    ]
+  },
+  "result_perfect": {
+    "hud": true,
+    "result": "perfect",
+    "observation": null
+  },
+  "result_good": {
+    "hud": true,
+    "result": "good",
+    "observation": null
+  },
+  "result_miss": {
+    "hud": true,
+    "result": "miss",
+    "observation": null
+  }
+}

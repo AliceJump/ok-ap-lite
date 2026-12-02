@@ -1,0 +1,137 @@
+#ifndef UNICODE
+#define UNICODE
+#endif
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <psapi.h>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include "tray_panel.h"
+
+namespace {
+namespace fs=std::filesystem;
+using namespace lite;
+void check(bool value,const char* why) { if(!value) throw std::runtime_error(why); }
+
+struct Child {
+    PROCESS_INFORMATION pi{};
+    Child(const fs::path& exe,const std::wstring& args,const std::wstring& desk) {
+        auto line=L"\""+exe.wstring()+L"\" "+args;
+        auto dir=exe.parent_path().wstring();
+        STARTUPINFOW si{}; si.cb=sizeof(si); si.lpDesktop=const_cast<wchar_t*>(desk.c_str());
+        check(CreateProcessW(exe.c_str(),line.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)!=FALSE,"private launch failed");
+    }
+    Child(const Child&)=delete;
+    ~Child() {
+        if (WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT) {
+            TerminateProcess(pi.hProcess,254); WaitForSingleObject(pi.hProcess,3000);
+        }
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+    DWORD finish(DWORD timeout=6000) {
+        check(WaitForSingleObject(pi.hProcess,timeout)==WAIT_OBJECT_0,"test child did not exit");
+        DWORD code{}; check(GetExitCodeProcess(pi.hProcess,&code)!=FALSE,"exit code missing"); return code;
+    }
+    HWND window(const wchar_t* cls) const {
+        auto end=GetTickCount64()+6000;
+        do {
+            HWND w=FindWindowW(cls,nullptr);
+            DWORD pid{};
+            if(w && GetWindowThreadProcessId(w,&pid) && pid==pi.dwProcessId) return w;
+            if(WaitForSingleObject(pi.hProcess,20)!=WAIT_TIMEOUT) break;
+        } while(GetTickCount64()<end);
+        throw std::runtime_error("expected HWND missing on isolated desktop");
+    }
+    void memory(const char* scenario) const {
+        PROCESS_MEMORY_COUNTERS_EX counters{}; counters.cb=sizeof(counters);
+        check(GetProcessMemoryInfo(pi.hProcess,reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),sizeof(counters))!=FALSE,
+              "memory accounting unavailable");
+        std::printf("Standalone %s: private %.2f MiB, working set %.2f MiB\n",scenario,
+                    double(counters.PrivateUsage)/1048576.,double(counters.WorkingSetSize)/1048576.);
+    }
+};
+LRESULT send(HWND w,UINT msg,WPARAM a=0,LPARAM b=0) {
+    DWORD_PTR result{};
+    check(w && SendMessageTimeoutW(w,msg,a,b,SMTO_ABORTIFHUNG|SMTO_BLOCK,3000,&result),"window message timed out");
+    return static_cast<LRESULT>(result);
+}
+struct Context { HDESK desktop; std::wstring name; fs::path exe; fs::path data; };
+DWORD WINAPI work(void* argument) {
+    auto& c=*static_cast<Context*>(argument);
+    try {
+        check(SetThreadDesktop(c.desktop)!=FALSE,"could not attach private desktop");
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        check(!FindWindowW(L"UnityWndClass",nullptr),"the private desktop must have no game");
+        { Child invalid(c.exe,L"-h -t 99",c.name); check(invalid.finish()==2,"invalid CLI succeeded"); }
+        { Child help(c.exe,L"-h --help",c.name); check(help.finish()==0,"noninteractive help failed"); }
+        {
+            Child app(c.exe,L"",c.name);
+            HWND owner=app.window(L"OkApLiteOverlay");
+            for(int i=0;i<100 && !GetPropW(owner,L"OkAp.NativeJobs");++i) Sleep(20);
+            check(GetPropW(owner,L"OkAp.NativeJobs")!=nullptr,"versioned job API missing");
+            Sleep(1200);
+            app.memory("idle, no selected tasks");
+            check(!fs::exists(c.data/L"ok-ap-lite"/L"ocr") && !fs::exists(c.data/L"ok-ap-lite"/L"vision"),
+                  "idle tray eagerly extracted recognition resources");
+            send(owner,kPanelPin); // Keep the popup available on a desktop without Explorer.
+            send(owner,WM_APP+3);
+            HWND root=app.window(L"OkApTaskFlyout");
+            HWND category=GetDlgItem(root,firstPageId);
+            HWND high[]{GetDlgItem(root,kPanelPauseId),GetDlgItem(root,kPanelOverlayId),GetDlgItem(root,104),GetDlgItem(root,105)};
+            check(category && high[0] && high[1] && high[2] && high[3],"tray entry points missing");
+            send(category,BM_CLICK);
+            check(GetDlgItem(root,firstDailyId) && !GetDlgItem(root,201),"category click did not replace task list");
+            send(category,BM_CLICK);
+            check(GetDlgItem(root,kAccountsRow) && high[0]==GetDlgItem(root,kPanelPauseId),"management page lost high-frequency commands");
+            send(category,BM_CLICK);
+            check(GetDlgItem(root,201) && root==app.window(L"OkApTaskFlyout"),"returning to triggers recreated popup");
+            send(GetDlgItem(root,202),WM_KEYDOWN,VK_RIGHT);
+            HWND sub=app.window(L"OkApTaskOptions");
+            send(GetDlgItem(sub,static_cast<int>(OptionId::Green)),BM_CLICK);
+            auto ini=c.data/L"ok-ap-lite"/L"settings.ini";
+            check(GetPrivateProfileIntW(L"StarLink",L"Green",1,ini.c_str())==0,"normal menu did not save the color option");
+            app.memory("tray and task options open");
+            send(owner,WM_CLOSE); check(app.finish()==0,"tray did not close cleanly");
+        }
+        {
+            Child job(c.exe,L"-h -t 2 -e",c.name);
+            HWND owner=job.window(L"OkApLiteOverlay");
+            Sleep(200);
+            check(!GetPropW(owner,L"OkAp.HasTray") && !FindWindowW(L"OkApTaskFlyout",nullptr),"headless job created UI");
+            check(send(owner,WM_APP+91,1)==0 && send(owner,WM_APP+90,3)==0,"headless job was not exclusive");
+            send(owner,WM_TIMER,7); // Deliver the same timeout message as the 60-second system timer.
+            check(job.finish()==1,"failed headless task did not return failure and exit");
+        }
+        return 0;
+    } catch(const std::exception& err) { std::fprintf(stderr,"standalone regression: %s (Win32 %lu)\n",err.what(),GetLastError()); return 1; }
+}
+}
+int main() {
+    wchar_t module[32768]{};
+    if(!GetModuleFileNameW(nullptr,module,32768)) return 1;
+    const std::wstring name=L"OkApStandaloneTest-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+    const auto temp=fs::temp_directory_path()/name;
+    try {
+        check(fs::create_directory(temp),"unique private profile creation failed");
+        auto app=temp/L"program"; auto data=temp/L"profile";
+        fs::create_directory(app); fs::create_directory(data);
+        const auto exe=app/L"ok-ap-tray.exe";
+        fs::copy_file(fs::path(module).parent_path()/exe.filename(),exe);
+        check(SetEnvironmentVariableW(L"LOCALAPPDATA",data.c_str())!=FALSE,"failed to isolate app preferences");
+        HDESK desktop=CreateDesktopW(name.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);
+        check(desktop!=nullptr,"private desktop unavailable");
+        Context context{desktop,name,exe,data};
+        HANDLE worker=CreateThread(nullptr,0,work,&context,0,nullptr);
+        check(worker!=nullptr,"private test worker unavailable");
+        WaitForSingleObject(worker,INFINITE);
+        DWORD rc=1; GetExitCodeThread(worker,&rc); CloseHandle(worker); CloseDesktop(desktop);
+        std::printf("Standalone Windows x64 executable: %llu bytes\n",static_cast<unsigned long long>(fs::file_size(exe)));
+        fs::remove_all(temp);
+        return static_cast<int>(rc);
+    } catch (const std::exception& err) { std::fprintf(stderr,"standalone setup: %s\n",err.what()); return 1; }
+}

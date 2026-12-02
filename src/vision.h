@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 namespace lite {
@@ -21,9 +22,17 @@ struct Image {
 
 class Reader {
 public:
+    using Snapshot = std::function<bool(const Image&)>;
     virtual ~Reader() = default;
     // pixels are 0x00RRGGBB and valid until the next read.
     virtual Image read(Rect region) = 0;
+    // A capture backend may know when the compositor produced these pixels.
+    // Seconds use the same monotonic time base as realtime::nowMs().
+    virtual std::optional<double> captureTimeSeconds() const { return {}; }
+    virtual bool snapshotPhysical(const Snapshot& save) {
+        const auto image = read({0,0,1920,1080});
+        return image && save(image);
+    }
 };
 
 std::optional<Point> findTemplate(Reader& reader, const char* name, Rect search = {});

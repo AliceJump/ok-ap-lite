@@ -36,6 +36,15 @@ bool enemyBars(Reader& reader) {
     // The upstream detector averages 2x2 blocks and opens 22-pixel red
     // runs. Keep the connected components across strips while reusing GDI's DIB.
     Components bars;
+    auto completeBar = [&](int boundary) {
+        bool seen = false;
+        bars.each([&](const Component& c) {
+            if (c.bottom < boundary && c.height() <= 8 && c.width() >= std::max(24, 10 * c.height()) &&
+                100 * c.area >= 68 * c.width() * c.height())
+                seen = true;
+        });
+        return seen;
+    };
     for (int top = 0; top < 425; top += 32) {
         const int rows = std::min(32, 425 - top);
         const auto frame = crop(reader, {120, 50 + 2 * top, 1680, 2 * rows});
@@ -63,14 +72,12 @@ bool enemyBars(Reader& reader) {
             }
             bars.nextRow();
         }
+        // Once a component ends above this boundary, remaining strips cannot
+        // extend or merge it. Boss bars normally finish in the first strip.
+        if (completeBar(top + rows + (top + rows == 425 ? 1 : 0)))
+            return true;
     }
-    bool seen = false;
-    bars.each([&](const Component& c) {
-        if (c.height() <= 8 && c.width() >= std::max(24, 10 * c.height()) &&
-            100 * c.area >= 68 * c.width() * c.height())
-            seen = true;
-    });
-    return seen;
+    return false;
 }
 
 bool shield(Reader& reader) {

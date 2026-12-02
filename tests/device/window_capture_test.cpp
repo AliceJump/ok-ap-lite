@@ -1,0 +1,167 @@
+#include "device/backends.h"
+#include "device/wgc.h"
+#include "realtime/wake.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cwchar>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+namespace {
+using namespace lite;
+using namespace lite::device;
+void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+int phase{};
+constexpr int w=256,h=144;
+std::uint32_t color(int i){
+    // BT.601 studio-range Y/Cb/Cr primaries, rendered into our own test HWND.
+    const int palette[4][3]{{81,90,240},{145,54,34},{41,240,110},{235,128,128}};
+    const auto* c=palette[(i+phase)%4];const int y=298*(c[0]-16),u=c[1]-128,v=c[2]-128;
+    auto ch=[](int n){return static_cast<unsigned>(std::clamp((n+128)>>8,0,255));};
+    return (ch(y+409*v)<<16)|(ch(y-100*u-208*v)<<8)|ch(y+516*u);
+}
+void paint(HWND hwnd,HDC dc){
+    RECT rc{};GetClientRect(hwnd,&rc);
+    for(int i=0;i<4;++i){
+        const auto c=color(i);SetDCBrushColor(dc,RGB((c>>16)&255,(c>>8)&255,c&255));
+        RECT band{rc.right*i/4,0,rc.right*(i+1)/4,rc.bottom};
+        FillRect(dc,&band,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    }
+}
+LRESULT CALLBACK proc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
+    if(message==WM_ERASEBKGND)return 1;
+    if(message==WM_PAINT){PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);paint(hwnd,dc);EndPaint(hwnd,&ps);return 0;}
+    if(message==WM_PRINTCLIENT){paint(hwnd,reinterpret_cast<HDC>(wp));return 0;}
+    return DefWindowProcW(hwnd,message,wp,lp);
+}
+void pump(){
+    MSG msg{};
+    while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+}
+struct Window {
+    HWND hwnd{};
+    explicit Window(bool offscreen){
+        WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"OkApOwnedColorCaptureTest";
+        if(!RegisterClassW(&cls))check(GetLastError()==ERROR_CLASS_ALREADY_EXISTS,"test class");
+        int x=40,y=40;
+        if(offscreen){
+            // Keep the synthetic surface wholly behind the current foreground
+            // window. DWM may reject completely off-monitor targets.
+            RECT cover{};
+            if(GetWindowRect(GetForegroundWindow(),&cover) && cover.right-cover.left>=w+100 &&
+               cover.bottom-cover.top>=h+140) {
+                x=(cover.left+cover.right-w)/2;y=(cover.top+cover.bottom-h)/2;
+            } else x=GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN)+256;
+        }
+        RECT r{0,0,w,h};AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
+        hwnd=CreateWindowExW(0,cls.lpszClassName,L"ok-ap capture test",WS_OVERLAPPEDWINDOW,x,y,
+            r.right-r.left,r.bottom-r.top,nullptr,nullptr,cls.hInstance,nullptr);
+        check(hwnd!=nullptr,"private target creation");
+        SetWindowPos(hwnd,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);pump();
+    }
+    ~Window(){if(hwnd)DestroyWindow(hwnd);}
+};
+struct Destination {
+    HDC dc=CreateCompatibleDC(nullptr);HBITMAP bitmap{};HGDIOBJ old{};std::uint32_t* data{};
+    Destination(){
+        BITMAPINFO info{};auto& head=info.bmiHeader;head.biSize=sizeof(head);head.biWidth=w;head.biHeight=-h;
+        head.biPlanes=1;head.biBitCount=32;head.biCompression=BI_RGB;
+        bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,reinterpret_cast<void**>(&data),nullptr,0);
+        check(dc&&bitmap&&data,"test destination");old=SelectObject(dc,bitmap);
+    }
+    ~Destination(){SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);}
+    bool matchesBars(int width=w,int height=h)const{
+        for(int i=0;i<4;++i){
+            const auto actual=data[(height/2)*w+(2*i+1)*width/8];
+            for(int shift:{0,8,16})if(std::abs(int((actual>>shift)&255)-int((color(i)>>shift)&255))>6)return false;
+        }
+        return true;
+    }
+};
+void privateCapture(){
+    Window window(false);Destination destination;
+    DWORD pid{};const auto tid=GetWindowThreadProcessId(window.hwnd,&pid);
+    check(pid==GetCurrentProcessId() && tid==GetCurrentThreadId(),"capture can only use the test's private window");
+    POINT origin{};ClientToScreen(window.hwnd,&origin);
+    for(auto mode:{CaptureMode::bitBlt,CaptureMode::renderFull}){
+        WindowBackends engine;
+        FrameState result=FrameState::pending;const auto deadline=realtime::nowMs()+2500;
+        do{
+            pump();result=engine.prepare(mode,window.hwnd,pid,tid,{w,h},origin,realtime::nowMs(),false);
+            if(result==FrameState::pending)Sleep(6);
+        }while(result==FrameState::pending && realtime::nowMs()<deadline);
+        if(result!=FrameState::fresh || engine.active()!=mode)
+            std::fprintf(stderr,"mode %d, chosen %d, frame %d, Win32 %lu\n",int(mode),int(engine.active()),int(result),GetLastError());
+        check(result==FrameState::fresh && engine.active()==mode,"private window backend failed its fresh frame");
+        check(engine.copy({0,0,w,h},destination.dc,destination.data,w,{0,0,w,h}) && GdiFlush(),"native window ROI read failed");
+        if(mode==CaptureMode::renderFull)check(destination.matchesBars(),"PrintWindow did not render the owned YUV color bars");
+        else {
+            RECT outer{};GetWindowRect(window.hwnd,&outer);auto dc=GetWindowDC(window.hwnd);
+            COLORREF c=GetPixel(dc,origin.x-outer.left+w/8,origin.y-outer.top+h/2);ReleaseDC(window.hwnd,dc);
+            const auto p=destination.data[(h/2)*w+w/8];
+            check(c==CLR_INVALID || ((p&0xffffff)==(std::uint32_t(GetRValue(c))<<16 |
+                        std::uint32_t(GetGValue(c))<<8 | GetBValue(c))),"BitBlt disagrees with the actual target window DC");
+        }
+        // Also exercise source-ROI cropping and scaled copies.
+        check(engine.copy({0,0,w,h},destination.dc,destination.data,w,{0,0,w/2,h/2}) && GdiFlush(),"scaled target ROI");
+        if(mode==CaptureMode::renderFull)check(destination.matchesBars(w/2,h/2),"scaled RGB region has incorrect channel/order");
+        check(!engine.timestampSeconds(),"GDI invented a compositor timestamp");
+    }
+}
+DWORD WINAPI privateThread(void* desk){
+    if(!SetThreadDesktop(static_cast<HDESK>(desk)))return 1;
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    try{privateCapture();}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
+    return 0;
+}
+void checkWgc(bool required) {
+    // The composition provider may not target windows on an inactive desktop
+    // or in a noninteractive Windows runner. Use an explicitly self-owned HWND
+    // at the bottom of the window stack, never CreateForMonitor or any other application.
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    Window window(true);Destination dest;
+    DWORD pid{};check(GetWindowThreadProcessId(window.hwnd,&pid)==GetCurrentThreadId()&&pid==GetCurrentProcessId(),"WGC target guard");
+    WgcCapture engine;
+    bool opened=false;
+    for(int i=0;i<5 && !opened;++i){pump();Sleep(80);opened=engine.open(window.hwnd);}
+    if(!opened){
+        std::printf("WGC provider: %s, HRESULT 0x%08lx\n",engine.lastOperation(),static_cast<unsigned long>(engine.lastResult()));
+        if(required)throw std::runtime_error("WGC provider refused our synthetic window");
+        std::puts("No interactive WGC provider for the off-screen test window.");return;
+    }
+    POINT origin{};ClientToScreen(window.hwnd,&origin);
+    double previous=-1;
+    for(int pass=0;pass<2;++pass){
+        phase=pass;InvalidateRect(window.hwnd,nullptr,FALSE);UpdateWindow(window.hwnd);
+        bool ok=false;const auto end=realtime::nowMs()+4000;
+        while(realtime::nowMs()<end){
+            pump();auto state=engine.next();if(state==FrameState::failed)break;
+            if(state==FrameState::fresh){
+                auto t=engine.timestampSeconds();
+                check(t && *t>previous && std::abs(realtime::nowMs()*.001-*t)<2.05,"WGC QPC timestamp");
+                previous=*t;
+                if(engine.copy({0,0,w,h},{w,h},origin,dest.dc,dest.data,w,{0,0,w,h}) && dest.matchesBars()) {ok=true;break;}
+            }
+            Sleep(12);
+        }
+        check(ok,"WGC fresh synthetic RGB bars or nonclient crop mismatch");
+    }
+    std::puts("WGC returned two changing YUV-pattern frames with fresh compositor timestamps.");
+}
+}
+int main(int argc,char** argv){
+    try {
+        wchar_t name[60]{};std::swprintf(name,std::size(name),L"OkApCapture-%lu",GetCurrentProcessId());
+        HDESK desk=CreateDesktopW(name,nullptr,nullptr,0,GENERIC_ALL,nullptr);check(desk!=nullptr,"private desktop");
+        HANDLE runner=CreateThread(nullptr,0,privateThread,desk,0,nullptr);check(runner!=nullptr,"private test thread");
+        WaitForSingleObject(runner,INFINITE);DWORD exit{};GetExitCodeThread(runner,&exit);CloseHandle(runner);CloseDesktop(desk);
+        check(!exit,"private window backend regression");
+        checkWgc(argc>1 && std::string_view(argv[1])=="--require-wgc");
+        std::puts("Window DC and rendered-client regression passed.");
+    } catch(const std::exception& e){std::fprintf(stderr,"Capture regression: %s\n",e.what());return 1;}
+    return 0;
+}

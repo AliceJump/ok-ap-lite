@@ -1,0 +1,35 @@
+#pragma once
+
+#include "runner.h"
+#include "claim.h"
+#include "commission.h"
+#include "frame.h"
+#include "diagnostics/tools.h"
+
+namespace lite::daily {
+// The controller owns physical key/button releases and passes their delivery
+// result back before polling the task again. A job survives a foreground pause.
+class Session {
+public:
+    explicit Session(int task) : job_(task) {}
+    int job() const { return job_; }
+    Tick advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language, const diagnostics::Options& debug,
+                 const DailyOptions& daily, const CommissionOptions& commission,
+                 const ClaimOptions& claim, AccountStore& accounts, std::uint64_t now);
+    void acknowledge(bool sent);
+    void suspend() { previous_.reset(); pendingSince_.reset(); bands_.hide(); }
+    void cancel();
+private:
+    int job_{};
+    std::optional<std::uint64_t> previous_, pendingSince_;
+    std::uint64_t elapsed_{};
+    VisionModule vision_;
+    Navigation navigation_;
+    Home home_;
+    Commission commission_;
+    Claim claim_;
+    DailyRunner runner_;
+    std::unique_ptr<diagnostics::Run> diagnostic_;
+    diagnostics::BandOverlay bands_;
+};
+} // namespace lite::daily

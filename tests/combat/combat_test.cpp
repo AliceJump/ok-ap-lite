@@ -208,6 +208,32 @@ struct Profile {
         fs::remove(dir, ec);
     }
 };
+void gameEntry(const fs::path& fixtures) {
+    Profile profile;
+    CharacterLibrary library(profile.dir);
+    Frame f;
+    f.place(fixtures / "team-jp.png", 1, 0, 1768, 215);
+    Team captured{};
+    check(library.capture(f, captured) && captured[0].index >= 0, "capture the active real HUD slot");
+    check(library.bind(library.entries()[captured[0].index].id, Character::metsa),
+          "bind form for end-to-end fight");
+    Combat combat;
+    check(!combat.step(f, 100, library).active, "party portraits without battle HUD never dispatch");
+    f.place(fixtures / "timers.png", 3, 0, 835, 146);
+    f.place(fixtures / "skills.png", 4, 0, 1584, 938);
+    auto started = combat.step(f, 1000, library);
+    check(started.active && started.action && started.action->vk == 'R',
+          "battle entry from pixels through library/scheduler");
+    combat.acknowledge(true);
+    f.place(fixtures / "skills.png", 4, 3, 1584, 938);
+    auto action = combat.step(f, 1300, library);
+    check(action.action && action.action->vk == 1 && action.action->holdMs == 650,
+          "recognized Metsa heavy from same party");
+    combat.acknowledge(true);
+    f.clear();
+    f.place(fixtures / "team-jp.png", 1, 0, 1768, 215);
+    check(!combat.step(f, 2200, library).active, "leave battle after HUD drops for 800 ms");
+}
 void portraits(const fs::path& fixtures) {
     Frame cn, jp;
     cn.place(fixtures / "team-cn.png", 1, 0, 1768, 215);
@@ -219,6 +245,32 @@ void portraits(const fs::path& fixtures) {
     check(library.entries().size() == 3 && t[0].index >= 0, "captured three party slots");
     const auto id = library.entries()[t[0].index].id;
     check(library.bind(id, Character::starborn), "bind Starborn");
+    {
+        auto path = profile.dir / (id + ".png");
+        const auto original = GetFileAttributesW(path.c_str());
+        check(original != INVALID_FILE_ATTRIBUTES &&
+                  SetFileAttributesW(path.c_str(), original | FILE_ATTRIBUTE_READONLY),
+              "stage protected PNG");
+        const bool erased = library.erase(id);
+        SetFileAttributesW(path.c_str(), original);
+        check(!erased && library.reload() && library.entries().size() == 3 && fs::exists(path),
+              "PNG failure rolls back index");
+    }
+    {
+        auto path = profile.dir / L"bindings.json";
+        const auto original = GetFileAttributesW(path.c_str());
+        check(original != INVALID_FILE_ATTRIBUTES &&
+                  SetFileAttributesW(path.c_str(), original | FILE_ATTRIBUTE_READONLY),
+              "stage protected index");
+        Team attempted{};
+        const bool saved = library.capture(jp, attempted);
+        SetFileAttributesW(path.c_str(), original);
+        size_t pngCount = 0;
+        for (const auto& item : fs::directory_iterator(profile.dir))
+            pngCount += item.path().extension() == L".png";
+        check(!saved && library.reload() && library.entries().size() == 3 && pngCount == 3,
+              "failed batch leaves no orphan portraits");
+    }
     CharacterLibrary opened(profile.dir);
     const auto team = opened.observe(jp);
     check(team[1].character == Character::starborn && team[1].similarity >= .82,
@@ -314,6 +366,7 @@ int main(int argc, char** argv) {
         interruptions();
         xiaoyu();
         portraits(fixtures);
+        gameEntry(fixtures);
         privateWindow(fixtures);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "combat regression: %s\n", e.what());

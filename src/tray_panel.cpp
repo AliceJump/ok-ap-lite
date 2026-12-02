@@ -1,4 +1,5 @@
 #include "tray_panel.h"
+#include "panel_catalog.h"
 #include "option_editor.h"
 #include "menu_surface.h"
 #include "menu_motion.h"
@@ -10,6 +11,8 @@
 #include <cmath>
 #include <cwchar>
 #include <iterator>
+#include <string>
+#include <vector>
 #include <windowsx.h>
 
 namespace lite {
@@ -19,6 +22,9 @@ constexpr wchar_t rootClass[] = L"OkApTaskFlyout", sideClass[] = L"OkApTaskOptio
 constexpr int dialogRow = 201, pinRow = 104, exitRow = 105;
 constexpr int taskRows = static_cast<int>(std::size(trayTasks));
 constexpr int commandRows[]{kPanelPauseId, kPanelOverlayId, pinRow, exitRow};
+constexpr const wchar_t* categoryNames[]{L"常驻",L"日常",L"管理"};
+constexpr int sideBackId=1450, choiceFirst=1500, groupFirst=1600;
+constexpr int categoryCount=static_cast<int>(std::size(categoryNames));
 constexpr UINT closeInactive = WM_APP + 80, closeAfterLeave = 1, switchAfterHover = 2;
 constexpr UINT_PTR settleFocus = 3;
 constexpr UINT_PTR hoverHelpDelay = 4, hoverHelpExpiry = 5, rowAnim = 6;
@@ -41,6 +47,12 @@ struct PopAnim {
 };
 
 Popup root, side;
+PanelPage page=PanelPage::triggers;
+enum class SideMode { options, groups, values };
+SideMode sideMode=SideMode::options;
+OptionId choiceId{};
+std::wstring choiceGroup;
+std::vector<int> choiceRows;
 int sideOwnerRow{};
 OptionList sideItems;
 bool editingNumber{};
@@ -76,9 +88,32 @@ const TaskEntry* taskForRow(int id) {
     return index >= 0 && index < taskRows ? &trayTasks[index] : nullptr;
 }
 
-bool hasOptions(int id) {
-    const auto* task = taskForRow(id);
-    return task && task->group != TaskGroup::none;
+const panel::PageItem* extraItem(int id) {
+    for(const auto& item:panel::dailyItems) if(item.id==id) return &item;
+    for(const auto& item:panel::management) if(item.id==id) return &item;
+    return nullptr;
+}
+TaskGroup groupFor(int id) {
+    if(const auto* t=taskForRow(id)) return t->group;
+    if(const auto* t=extraItem(id)) return t->group;
+    return TaskGroup::none;
+}
+bool hasOptions(int id) { return groupFor(id)!=TaskGroup::none; }
+int bodyCount() {
+    if(page==PanelPage::daily) return commands.debug ? static_cast<int>(std::size(panel::dailyItems)) : 4;
+    if(page==PanelPage::manage) return static_cast<int>(std::size(panel::management));
+    return taskRows;
+}
+int bodyId(int i) {
+    if(page==PanelPage::daily) return panel::dailyItems[i].id;
+    if(page==PanelPage::manage) return panel::management[i].id;
+    return dialogRow+i;
+}
+bool isJob(int id) { return id>=firstDailyId && id<firstDailyId+static_cast<int>(std::size(panel::dailyItems)); }
+const OptionChoice* choice(int id) {
+    const auto choices=optionChoices(choiceId);
+    const int i=id-(id>=groupFirst ? groupFirst : choiceFirst);
+    return i>=0 && static_cast<std::size_t>(i)<choices.size() ? &choices[i] : nullptr;
 }
 
 int rowHeight() { return menuDensity == MenuDensity::touch ? 40 : 26; }
@@ -89,27 +124,34 @@ bool animationsAllowed() {
 }
 
 bool checked(int id) {
+    if(id>=choiceFirst && id<groupFirst) { const auto* c=choice(id); return c && options.get(choiceId)==c->value; }
     if (const auto* task = taskForRow(id)) return switches.*task->enabled;
     if (id == kPanelOverlayId) return commands.overlayEnabled;
     if (id == kPanelPauseId) return commands.paused;
     if (id == pinRow) return pinned;
-    return id != exitRow && options.get(static_cast<OptionId>(id));
+    const auto* spec=optionSpec(static_cast<OptionId>(id));
+    return spec && spec->isToggle() && options.get(spec->id);
 }
 
 int count(const Popup& pane) {
-    if (&pane == &root) return taskRows + static_cast<int>(std::size(commandRows));
-    return static_cast<int>(sideItems.count);
+    if (&pane == &root) return bodyCount() + static_cast<int>(std::size(commandRows));
+    return sideMode==SideMode::options ? static_cast<int>(sideItems.count) : static_cast<int>(choiceRows.size());
 }
 
 int idAt(const Popup& pane, int index) {
     if (&pane == &root) {
-        if (index < taskRows) return dialogRow + index;
-        return commandRows[index - taskRows];
+        if (index < bodyCount()) return bodyId(index);
+        return commandRows[index - bodyCount()];
     }
-    return static_cast<int>(sideItems[index]);
+    return sideMode==SideMode::options ? static_cast<int>(sideItems[index]) : choiceRows[index];
 }
 
 const wchar_t* rowText(int id) {
+    if(id==static_cast<int>(OptionId::LaunchGame) && commands.launchingGame) return L"取消启动";
+    if(id==firstPageId) return categoryNames[static_cast<int>(page)];
+    if(id==sideBackId) return L"返回";
+    if(id>=choiceFirst) { const auto* c=choice(id); return c ? (id>=groupFirst ? c->group : c->label) : L""; }
+    if(const auto* item=extraItem(id)) return item->name;
     if (const auto* task = taskForRow(id)) return task->name;
     if (id == kPanelOverlayId) {
         if (!commands.overlayEnabled) return L"开浮层";
@@ -129,6 +171,13 @@ const wchar_t* commandHelp(const wchar_t* description, bool shortcutAvailable, c
 }
 
 const wchar_t* rowHelp(int id) {
+    if(id==firstPageId) {
+        static constexpr const wchar_t* next[]{L"当前为常驻任务，点击切换到日常。",L"当前为日常任务，点击切换到管理。",L"当前为管理，点击切换到常驻任务。"};
+        return next[static_cast<int>(page)];
+    }
+    if(id==sideBackId) return L"返回上一级选项。";
+    if(id>=choiceFirst) return rowText(id);
+    if(const auto* item=extraItem(id)) return item->help;
     if (const auto* task = taskForRow(id)) return task->description;
     if (id == kPanelOverlayId) {
         const wchar_t* description = L"在游戏内打开半透明状态条，选择任务或调整设置。";
@@ -211,8 +260,14 @@ const wchar_t* note(const Popup& pane) {
 
 int rowTop(const Popup& pane, int i) {
     const bool primary = &pane == &root;
-    return inset + (primary && pinned ? 10 : 0) + (primary && *status ? 22 : 0) +
-           i * rowHeight() + (primary && i >= taskRows ? 7 : 0);
+    return inset + (primary && pinned ? 10 : 0) + (primary ? (menuDensity==MenuDensity::touch ? 32 : 22) : 0) +
+           i * rowHeight() + (primary && i >= bodyCount() ? 7 : 0);
+}
+
+RECT categoryBounds(LONG width) {
+    const int top=inset+(pinned ? 10 : 0);
+    const int hit=menuDensity==MenuDensity::touch ? 32 : 22;
+    return {width-px(root.hwnd,inset+hit),px(root.hwnd,top),width-px(root.hwnd,inset),px(root.hwnd,top+hit)};
 }
 
 int height(const Popup& pane) {
@@ -226,8 +281,15 @@ RECT rowBounds(const Popup& pane, int index, LONG clientWidth) {
     const int dpi = GetDpiForWindow(pane.hwnd);
     const int pad = MulDiv(inset, dpi, 96);
     const int top = rowTop(pane, index);
-    return {pad, MulDiv(top, dpi, 96) - pane.scroll, std::max<LONG>(pad + 1, clientWidth - pad),
-            MulDiv(top + rowHeight(), dpi, 96) - pane.scroll};
+    const int scroll=&pane==&root && index>=bodyCount()
+        ? std::max(0,px(root.hwnd,height(root))-root.viewportHeight) : pane.scroll;
+    return {pad, MulDiv(top, dpi, 96) - scroll, std::max<LONG>(pad + 1, clientWidth - pad),
+            MulDiv(top + rowHeight(), dpi, 96) - scroll};
+}
+
+RECT taskViewport(const RECT& client) {
+    return {client.left,px(root.hwnd,rowTop(root,0)),client.right,
+            root.viewportHeight-px(root.hwnd,inset+static_cast<int>(std::size(commandRows))*rowHeight()+7)};
 }
 
 void invalidate(HWND hwnd) {
@@ -320,10 +382,19 @@ void layout(Popup& pane) {
         if (GetWindowLongPtrW(pane.hwnd, GWL_STYLE) & WS_VSCROLL) ShowScrollBar(pane.hwnd, SB_VERT, FALSE);
     }
     GetClientRect(pane.hwnd, &client);
+    if(&pane==&root) {
+        const auto b=categoryBounds(client.right);
+        MoveWindow(GetDlgItem(pane.hwnd,firstPageId),b.left,b.top,b.right-b.left,b.bottom-b.top,FALSE);
+    }
     for (int i = 0; i < count(pane); ++i) {
-        const RECT bounds = rowBounds(pane, i, client.right);
-        MoveWindow(GetDlgItem(pane.hwnd, idAt(pane, i)), bounds.left, bounds.top,
-                   bounds.right - bounds.left, bounds.bottom - bounds.top, FALSE);
+        RECT bounds = rowBounds(pane, i, client.right);
+        bool visible=true;
+        if(&pane==&root && i<bodyCount()) {
+            const auto viewport=taskViewport(client);
+            visible=IntersectRect(&bounds,&bounds,&viewport)!=FALSE;
+        }
+        SetWindowPos(GetDlgItem(pane.hwnd,idAt(pane,i)),nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
+                     SWP_NOACTIVATE|SWP_NOZORDER|(visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     }
     if (!pane.material) {
         RECT outer{};
@@ -343,6 +414,13 @@ void setMaterial(Popup& pane) {
 
 int measureWidth(const Popup& pane) {
     int maxRowW = 0;
+    if(&pane==&root) {
+        // Switching the list under the pointer keeps its original tray width.
+        for(const auto& t:trayTasks) {
+            const int extra=t.group==TaskGroup::none ? 38 : 35+splitWidth;
+            maxRowW=std::max(maxRowW,ui::textWidth(pane.font,t.name)+px(pane.hwnd,extra));
+        }
+    }
     const int n = count(pane);
     for (int i = 0; i < n; ++i) {
         const int id = idAt(pane, i);
@@ -372,7 +450,9 @@ void place(Popup& pane, bool holdPosition = false) {
     RECT parent{};
     if (&pane == &side) {
         parent = root.motion.destination(root.hwnd);
-        anchor = {parent.right - 1, parent.top + px(root.hwnd, rowTop(root, sideOwnerRow - dialogRow)) - root.scroll};
+        int i=0;
+        while(i<bodyCount() && bodyId(i)!=sideOwnerRow) ++i;
+        anchor = {parent.right - 1, parent.top + px(root.hwnd, rowTop(root, i)) - root.scroll};
     } else if (holdPosition) {
         GetWindowRect(pane.hwnd, &parent);
         anchor = {parent.left, parent.top};
@@ -438,6 +518,8 @@ void closeSide(bool returnFocus = false) {
 }
 
 bool createPane(Popup& pane, POINT anchor);
+void cyclePage(int delta);
+void choiceBack();
 void openSide(int row, bool focus) {
     if (!root.hwnd || !hasOptions(row)) return;
     stopHoverTimer();
@@ -445,7 +527,9 @@ void openSide(int row, bool focus) {
     if (side.hwnd && sideOwnerRow != row) closeSide();
     if (!side.hwnd) {
         sideOwnerRow = row;
-        sideItems = optionsFor(taskForRow(row)->group, options);
+        sideMode=SideMode::options;
+        choiceRows.clear(); choiceGroup.clear();
+        sideItems = optionsFor(groupFor(row), options);
         if (!sideItems.count) return;
         RECT parent = root.motion.destination(root.hwnd);
         if (!createPane(side, {parent.left, parent.top})) return;
@@ -473,6 +557,7 @@ void navigate(HWND w, WPARAM key) {
     const int n = count(pane);
     int i = 0;
     while (i < n && idAt(pane, i) != GetDlgCtrlID(w)) ++i;
+    if(GetDlgCtrlID(w)==firstPageId) i=key==VK_UP ? 0 : -1;
     if (key == VK_HOME) i = 0;
     else if (key == VK_END) i = n - 1;
     else i = (i + (key == VK_UP ? -1 : 1) + n) % n;
@@ -570,16 +655,23 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return result;
     } else if (msg == WM_GETDLGCODE) {
         auto* key = reinterpret_cast<const MSG*>(lp);
+        if(key && key->message==WM_KEYDOWN && key->wParam==VK_TAB && (GetKeyState(VK_CONTROL)&0x8000)) return DLGC_WANTMESSAGE;
         if (key && key->message == WM_KEYDOWN && ((key->wParam >= VK_LEFT && key->wParam <= VK_DOWN) ||
             key->wParam == VK_HOME || key->wParam == VK_END || key->wParam == VK_ESCAPE ||
             key->wParam == VK_RETURN || key->wParam == VK_SPACE)) return DLGC_WANTMESSAGE;
     } else if (msg == WM_KEYDOWN) {
         keyboard = true;
         stopLeaveTimer();
+        if ((wp==VK_TAB && (GetKeyState(VK_CONTROL)&0x8000)) ||
+            (id==firstPageId && (wp==VK_LEFT || wp==VK_RIGHT || wp==VK_SPACE || wp==VK_RETURN))) {
+            if(!(lp&(1L<<30))) cyclePage(wp==VK_LEFT || (wp==VK_TAB && (GetKeyState(VK_SHIFT)&0x8000)) ? -1 : 1);
+            return 0;
+        }
         if (wp == VK_UP || wp == VK_DOWN || wp == VK_HOME || wp == VK_END) { navigate(w, wp); return 0; }
         if (wp == VK_RIGHT && hasOptions(id)) { openSide(id, true); return 0; }
         if (wp == VK_LEFT || wp == VK_ESCAPE) {
-            if (side.hwnd) closeSide(true);
+            if (side.hwnd && GetParent(w)==side.hwnd && sideMode!=SideMode::options) choiceBack();
+            else if (side.hwnd) closeSide(true);
             else if (wp == VK_ESCAPE) hideTrayPanel();
             return 0;
         }
@@ -613,23 +705,68 @@ bool addRow(HWND parent, int id) {
     return true;
 }
 
+void cyclePage(int delta) {
+    if(!root.hwnd) return;
+    closeSide();
+    cancelHelp();
+    SetFocus(GetDlgItem(root.hwnd,firstPageId));
+    for(int i=0; i<bodyCount(); ++i) DestroyWindow(GetDlgItem(root.hwnd,bodyId(i)));
+    page=static_cast<PanelPage>((static_cast<int>(page)+delta+categoryCount)%categoryCount);
+    root.scroll=0;
+    for(int i=0; i<bodyCount(); ++i) if(!addRow(root.hwnd,bodyId(i))) { hideTrayPanel(); return; }
+    SetDlgItemTextW(root.hwnd,firstPageId,rowText(firstPageId));
+    place(root,true);
+    SendMessageW(host,kPanelPageChanged,static_cast<WPARAM>(page),0);
+}
+
+void changeChoiceView(SideMode mode,std::wstring group={},int focus=0) {
+    if(!side.hwnd) return;
+    cancelHelp();
+    SetFocus(side.hwnd);
+    for(int i=0;i<count(side);++i) DestroyWindow(GetDlgItem(side.hwnd,idAt(side,i)));
+    sideMode=mode; choiceGroup=std::move(group); choiceRows.clear();
+    if(mode==SideMode::options) sideItems=optionsFor(groupFor(sideOwnerRow),options);
+    else {
+        choiceRows.push_back(sideBackId);
+        const auto values=optionChoices(choiceId);
+        for(std::size_t i=0;i<values.size();++i) {
+            const auto* g=values[i].group;
+            if(mode==SideMode::values) {
+                if(choiceGroup.empty() || (g && choiceGroup==g)) choiceRows.push_back(choiceFirst+static_cast<int>(i));
+            } else if(g && (!i || !values[i-1].group || std::wcscmp(g,values[i-1].group)!=0))
+                choiceRows.push_back(groupFirst+static_cast<int>(i));
+        }
+    }
+    for(int i=0;i<count(side);++i) if(!addRow(side.hwnd,idAt(side,i))) { closeSide(true); return; }
+    side.scroll=0; place(side);
+    HWND target=GetDlgItem(side.hwnd,focus ? focus : idAt(side,0));
+    SetFocus(target);
+}
+void choiceBack() {
+    if(sideMode==SideMode::values && !choiceGroup.empty()) { changeChoiceView(SideMode::groups); return; }
+    changeChoiceView(SideMode::options,{},static_cast<int>(choiceId));
+}
+
 void paintExtras(Popup& pane, HDC dc, bool printing) {
     RECT r{};
     GetClientRect(pane.hwnd, &r);
     const bool material = pane.material && !printing;
     const float opacity = printing ? 1.0f : pane.motion.opacity();
     if (&pane == &root) {
+        const HWND category=GetDlgItem(pane.hwnd,firstPageId);
+        const RECT icon=categoryBounds(r.right);
         if (pinned) {
             const int y = px(pane.hwnd, 6) - pane.scroll;
             RECT grip{r.right / 2 - px(pane.hwnd, 9), y, r.right / 2 + px(pane.hwnd, 9), y + px(pane.hwnd, 2)};
             menu::paintRule(dc, grip, palette, material, opacity);
         }
         if (*status) {
-            const int y = px(pane.hwnd, inset + (pinned ? 10 : 0)) - pane.scroll;
-            RECT sr{px(pane.hwnd, inset), y, r.right - px(pane.hwnd, inset), y + px(pane.hwnd, 22)};
+            RECT sr{px(pane.hwnd,inset),icon.top,icon.left,icon.bottom};
             menu::drawStatusRow(dc, sr, pane.hwnd, palette, material, status, statusTone, pane.font, opacity);
         }
-        const int sepY = px(pane.hwnd, rowTop(pane, taskRows) - 4) - pane.scroll;
+        menu::drawCategoryIcon(dc,icon,pane.hwnd,palette,material,static_cast<int>(page),hot==category,
+                               keyboard && GetFocus()==category,opacity);
+        const int sepY = rowBounds(root,bodyCount(),r.right).top - px(pane.hwnd,4);
         RECT line{px(pane.hwnd, 10), sepY, r.right - px(pane.hwnd, 10), sepY + 1};
         menu::paintRule(dc, line, palette, material, opacity);
     } else if (*note(pane)) {
@@ -663,7 +800,9 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
 
     for (int i = 0; i < count(pane); ++i) {
         const RECT bounds = rowBounds(pane, i, client.right);
-        if (bounds.bottom <= 0 || bounds.top >= client.bottom) continue;
+        const bool body=&pane==&root && i<bodyCount();
+        const RECT viewport=body ? taskViewport(client) : client;
+        if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) continue;
         const int id = idAt(pane, i);
         HWND row = GetDlgItem(pane.hwnd, id);
         if (!row) continue;
@@ -682,14 +821,13 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
             ? std::min(1.0f, static_cast<float>(now - hotSince) / 80.0f) : 1.0f;
         look.keyboardFocus = keyboard && focused == row;
 
-        wchar_t number[16]{};
+        std::wstring value;
+        if(hasOptions(id)) {
+            look.split=true; look.splitHot=(hot==row && hotSplit) || (id==sideOwnerRow && side.hwnd);
+        }
         if (taskForRow(id)) {
             const int idx = id - dialogRow;
             look.mark = checked(id) ? menu::RowMark::boxOn : menu::RowMark::boxOff;
-            if (hasOptions(id)) {
-                look.split = true;
-                look.splitHot = (hot == row && hotSplit) || (id == sideOwnerRow && side.hwnd);
-            }
             if (anim && pops[idx].active) {
                 const ULONGLONG elapsed = now - pops[idx].started;
                 if (elapsed < 160) {
@@ -704,6 +842,10 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
                     pops[idx].active = false;
                 }
             }
+        } else if (isJob(id)) {
+            const int job=id-firstDailyId+1;
+            look.mark=commands.runningOneTime==job ? menu::RowMark::pause : menu::RowMark::play;
+            look.disabled=commands.runningOneTime && commands.runningOneTime!=job;
         } else if (id == kPanelPauseId || id == kPanelOverlayId) {
             const COLORREF amber = palette.light ? RGB(194, 124, 18) : RGB(242, 180, 90);
             const bool pauseRow = id == kPanelPauseId;
@@ -721,23 +863,49 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
             look.mark = pinned ? menu::RowMark::check : menu::RowMark::none;
         } else if (id == exitRow) {
             look.mark = menu::RowMark::none;
-        } else if (id == static_cast<int>(OptionId::CharacterLibrary)) {
+        } else if(id==sideBackId) {
+            look.mark=menu::RowMark::back;
+        } else if (const auto* spec=optionSpec(static_cast<OptionId>(id)); spec && spec->editor==EditorKind::command) {
             look.mark = menu::RowMark::none;
         } else if (const auto* spec = optionSpec(static_cast<OptionId>(id)); spec && !spec->isToggle()) {
-            std::swprintf(number, std::size(number), L"%d", options.get(spec->id));
-            look.trailing = number;
+            if(spec->editor==EditorKind::choice) value=optionChoiceLabel(spec->id,options.get(spec->id));
+            else if(spec->editor==EditorKind::text) {
+                const auto* text=options.text(spec->id);
+                value=text && !text->empty() ? L"已设置" : L"未设置";
+            } else value=optionNumberText(*spec,options.get(spec->id));
+            look.trailing = value.c_str();
             look.trailingFont = pane.smallFont;
         } else {
             look.mark = checked(id) ? menu::RowMark::check : menu::RowMark::none;
         }
 
+        const int saved=body ? SaveDC(dc) : 0;
+        if(saved) IntersectClipRect(dc,viewport.left,viewport.top,viewport.right,viewport.bottom);
         menu::drawMenuRow(item, palette, pane.material && !printing, look, pane.font, opacity);
+        if(saved) RestoreDC(dc,saved);
     }
     if (frame) pane.frame.present(target, client.right, client.bottom);
 }
 
 void choose(HWND w, int id) {
-    if (const auto* task = taskForRow(id)) {
+    if(id==firstPageId) { cyclePage(1); return; }
+    if(id==sideBackId) { choiceBack(); return; }
+    if(w==side.hwnd && id>=choiceFirst) {
+        const auto* c=choice(id);
+        if(!c) return;
+        if(id>=groupFirst) changeChoiceView(SideMode::values,c->group);
+        else if(SendMessageW(host,kPanelOption,static_cast<WPARAM>(choiceId),c->value))
+            changeChoiceView(SideMode::options,{},static_cast<int>(choiceId));
+        return;
+    }
+    if(const auto* entry=extraItem(id)) {
+        if(hasOptions(id) && (splitClick || id==kGeneralRow)) { openSide(id,true); return; }
+        if(isJob(id) && commands.runningOneTime && commands.runningOneTime!=id-firstDailyId+1) return;
+        const HWND owner=host;
+        hideTrayPanel();
+        if(isJob(id)) PostMessageW(owner,kRunOneTime,id-firstDailyId+1,0);
+        else PostMessageW(owner,id==kCharactersRow ? kOpenCharacters : kManageSettings,entry->id,0);
+    } else if (const auto* task = taskForRow(id)) {
         if (hasOptions(id) && splitClick) {
             openSide(id, true);
         } else {
@@ -754,18 +922,30 @@ void choose(HWND w, int id) {
     } else if (w == side.hwnd) {
         const auto* spec = optionSpec(static_cast<OptionId>(id));
         if (!spec || !spec->visibleInMenu()) return;
-        if (spec->id == OptionId::CharacterLibrary) {
+        if (spec->editor==EditorKind::command) {
+            const HWND owner=host;
             hideTrayPanel();
-            PostMessageW(host, kOpenCharacters, 0, 0);
+            PostMessageW(owner,spec->id==OptionId::CharacterLibrary ? kOpenCharacters : kManageSettings,id,0);
+        } else if(spec->editor==EditorKind::choice) {
+            choiceId=spec->id;
+            const auto values=optionChoices(choiceId);
+            if(!values.empty()) changeChoiceView(values[0].group ? SideMode::groups : SideMode::values);
         } else if (spec->isToggle()) SendMessageW(host, kPanelOption, id, !checked(id));
         else {
             editingNumber = true;
             stopLeaveTimer();
             cancelHelp();
             syncMenuWatch();
-            const auto value = editOptionNumber(w, *spec, options.get(spec->id));
+            if(spec->editor==EditorKind::text) {
+                if(const auto* current=options.text(spec->id)) {
+                    const auto value=editOptionText(w,*spec,*current,collectionRuleError);
+                    if(value && IsWindow(host)) sendTextOption(host,w,spec->id,*value);
+                }
+            } else {
+                const auto value=editOptionNumber(w,*spec,options.get(spec->id));
+                if(value && IsWindow(host)) SendMessageW(host,kPanelOption,id,*value);
+            }
             editingNumber = false;
-            if (value && IsWindow(host)) SendMessageW(host, kPanelOption, id, *value);
             syncMenuWatch();
         }
     }
@@ -782,9 +962,15 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     const bool primary = pane == &root;
     switch (msg) {
         case WM_CREATE:
+            if(primary && !addRow(w,firstPageId)) return -1;
             for (int i = 0; i < count(*pane); ++i) if (!addRow(w, idAt(*pane, i))) return -1;
             return 0;
         case WM_ERASEBKGND: return TRUE;
+        case WM_SIZE:
+            if(pane->viewportHeight && HIWORD(lp) && HIWORD(lp)!=pane->viewportHeight) {
+                pane->viewportHeight=HIWORD(lp); layout(*pane);
+            }
+            return 0;
         case WM_PRINT:
         case WM_PRINTCLIENT:
             paintFrame(*pane, reinterpret_cast<HDC>(wp), true);
@@ -973,9 +1159,12 @@ bool createPane(Popup& pane, POINT point) {
 void parseStatus(const wchar_t* title) {
     const wchar_t* message = title ? std::wcsstr(title, L" · ") : nullptr;
     message = message ? message + 3 : L"";
-    if (!*message || std::wcscmp(message, L"已连接") == 0) {
-        status[0] = 0;
+    if (!*message) {
+        lstrcpynW(status,L"待机",static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::muted;
+    } else if(std::wcscmp(message,L"已连接")==0) {
+        lstrcpynW(status,message,static_cast<int>(std::size(status)));
+        statusTone=menu::StatusTone::connected;
     } else if (std::wcscmp(message, L"等待游戏") == 0 || std::wcscmp(message, L"等待画面") == 0) {
         lstrcpynW(status, message, static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::muted;
@@ -1034,8 +1223,10 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
     if (!root.hwnd) return;
 
     bool sideRowsChanged = false;
-    if (side.hwnd) {
-        const auto next = optionsFor(taskForRow(sideOwnerRow)->group, options);
+    if (side.hwnd && sideMode==SideMode::options) {
+        if(HWND button=GetDlgItem(side.hwnd,static_cast<int>(OptionId::LaunchGame)))
+            SetWindowTextW(button,rowText(static_cast<int>(OptionId::LaunchGame)));
+        const auto next = optionsFor(groupFor(sideOwnerRow), options);
         if (!(next == sideItems)) {
             for (auto id : sideItems) {
                 if (next.contains(id)) continue;
@@ -1111,6 +1302,7 @@ bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wc
     updateTrayPanel(tasks, title, fixed, settings, current);
     if (!root.hwnd) {
         palette = menu::palette();
+        page=current.page;
         menuDensity = density;
         keyboard = false;
         if (!createPane(root, anchor)) return false;
@@ -1118,7 +1310,7 @@ bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wc
     SetForegroundWindow(root.hwnd);
     syncMenuWatch();
     SendMessageW(root.hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
-    if (inMenu(GetForegroundWindow())) SetFocus(GetDlgItem(root.hwnd, dialogRow));
+    if (inMenu(GetForegroundWindow())) SetFocus(GetDlgItem(root.hwnd, bodyId(0)));
     else if (observing && !outside.installed()) checkAfterFocusTransfer();
     return true;
 }

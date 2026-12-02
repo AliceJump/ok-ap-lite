@@ -1,4 +1,4 @@
-#include "frame.h"
+#include "scaled_frame.h"
 #include <cstdio>
 
 namespace {
@@ -12,8 +12,8 @@ void check(bool ok, const char* name, int index = 0) {
         throw std::runtime_error("mismatch");
     }
 }
-void checkHud(const std::filesystem::path& fixtures) {
-    Frame f;
+void checkHud(const std::filesystem::path& fixtures, int width) {
+    combat_test::ScaledFrame f(width);
     check(!battleVisible(f), "empty");
     for (int i = 0; i < 3; ++i) {
         f.clear();
@@ -39,7 +39,7 @@ void checkHud(const std::filesystem::path& fixtures) {
         f.clear();
         f.place(fixtures / "skills.png", 4, i, 1584, 938);
         for (int j = 0; j < 3; ++j)
-            check(skillReady(f, static_cast<Skill>(j)) == ready[i][j], "skill", 3 * i + j);
+            check(skillReady(f, static_cast<Skill>(j), width < 1920) == ready[i][j], "skill", 3 * i + j);
         f.clear();
         f.place(fixtures / "fan_states.png", 4, i, 1100, 650);
         auto fan = readFan(f);
@@ -60,7 +60,9 @@ void checkHud(const std::filesystem::path& fixtures) {
         f.place(fixtures / "element_marks.png", 10, i, 750, 943);
         check(readMarks(f) == marks[i], "marks", i);
     }
-    for (int i = 0; i < 8; ++i) {
+    // The help illustrations describe the nine source colors. Their crops
+    // are aligned to the reference HUD only at 1080p in the upstream test.
+    for (int i = 0; width == 1920 && i < 8; ++i) {
         f.clear();
         f.place(fixtures / "mark_colors.png", 9, i, 919, 943);
         Marks expected{};
@@ -80,7 +82,8 @@ int main(int argc, char** argv) {
         return 1;
     int status = 0;
     try {
-        checkHud(argc > 1 ? argv[1] : "tests/combat/fixtures");
+        for (int width : {1280, 1920, 2560})
+            checkHud(argc > 1 ? argv[1] : "tests/combat/fixtures", width);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
         status = 1;

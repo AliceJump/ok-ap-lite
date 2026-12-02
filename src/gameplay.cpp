@@ -1,25 +1,13 @@
 #include "gameplay.h"
+#include "realtime/wake.h"
 
 #include <algorithm>
 
 namespace lite {
 bool Gameplay::active() const { return session_ != Session::idle; }
+bool Gameplay::preciseTiming() const { return session_==Session::rhythm || session_==Session::jenga; }
 
-bool Gameplay::setNotes(GameKeys& keys, unsigned notes) {
-    for (unsigned bit : {1u, 2u}) {
-        if ((notes_ & bit) && !(notes & bit)) {
-            keys.setTaskKey(bit == 1 ? 'A' : 'D', false);
-            notes_ &= ~bit;
-        }
-    }
-    for (unsigned bit : {1u, 2u}) {
-        if (!(notes_ & bit) && (notes & bit)) {
-            if (!keys.setTaskKey(bit == 1 ? 'A' : 'D', true)) return false;
-            notes_ |= bit;
-        }
-    }
-    return true;
-}
+
 
 void Gameplay::releaseAction(GameKeys& keys) {
     if (held_) keys.setTaskKey(held_, false);
@@ -27,10 +15,18 @@ void Gameplay::releaseAction(GameKeys& keys) {
     releaseAt_ = 0;
 }
 
+unsigned Gameplay::releaseDue(GameKeys& keys,std::uint64_t now) {
+    if(!held_) return 0;
+    if(now<releaseAt_) return static_cast<unsigned>(releaseAt_-now);
+    releaseAction(keys);
+    return 0;
+}
+
 void Gameplay::setSession(GameKeys& keys, Session next) {
     if (session_ == next) return;
-    if (session_ == Session::rhythm) setNotes(keys, 0);
-    if (session_ == Session::combat) releaseAction(keys);
+    if (session_ == Session::rhythm) keys.endRhythm();
+    if (session_ == Session::combat || session_ == Session::jenga) releaseAction(keys);
+    if (session_ == Session::jenga) drop_.reset();
     if (session_ == Session::treasure) boxes_.clear();
     session_ = next;
     keys.setExclusive(active());
@@ -39,6 +35,8 @@ void Gameplay::setSession(GameKeys& keys, Session next) {
 void Gameplay::reset(GameKeys& keys) {
     setSession(keys, Session::idle);
     rhythm_.reset();
+    jenga_ = {};
+    drop_.reset();
     combat_.reset();
     treasure_ = {};
     boxes_.clear();
@@ -46,12 +44,13 @@ void Gameplay::reset(GameKeys& keys) {
 }
 
 GameplayStep Gameplay::step(HWND owner, ScreenReader& screen, GameKeys& keys, const TaskSwitches& tasks,
-                            const TaskOptions& options, combat::CharacterLibrary* library, std::uint64_t now) {
+                            const TaskOptions& options, combat::CharacterLibrary* library, std::uint64_t now, bool rhythmOnly) {
     GameplayStep result;
-    if (held_ && now >= releaseAt_) releaseAction(keys);
-    if (tasks.combat && library && (session_ == Session::idle || session_ == Session::combat) && now >= combatAt_) {
+    releaseDue(keys,now);
+    if(rhythmOnly && session_!=Session::idle && session_!=Session::rhythm) reset(keys);
+    if (!rhythmOnly && tasks.combat && library && (session_ == Session::idle || session_ == Session::combat) && now >= combatAt_) {
         const auto tick = combat_.step(screen, now, *library, screen.clientHeight() < 1080);
-        combatAt_ = GetTickCount64() + tick.nextMs;
+        combatAt_ = realtime::nowMs() + tick.nextMs;
         setSession(keys, tick.active ? Session::combat : Session::idle);
         if (tick.releaseAttack && held_ == VK_LBUTTON) releaseAction(keys);
         if (tick.action) {
@@ -60,29 +59,48 @@ GameplayStep Gameplay::step(HWND owner, ScreenReader& screen, GameKeys& keys, co
             combat_.acknowledge(sent);
             if (sent) {
                 held_ = vk;
-                releaseAt_ = GetTickCount64() + tick.action->holdMs;
+                releaseAt_ = realtime::nowMs() + tick.action->holdMs;
                 if (!tick.action->holdMs) releaseAction(keys);
             }
         }
     }
     const auto& games = options.minigames;
-    const bool minigameEnabled = tasks.minigame && (games.rhythm || games.treasure);
+    const bool minigameEnabled = tasks.minigame && (games.jenga || games.rhythm || games.treasure);
     if (minigameEnabled && session_ != Session::combat && now >= minigameAt_) {
         unsigned delay = 100;
-        if (games.rhythm && session_ != Session::treasure) {
-            const auto tick = rhythm_.step(screen, now, games.inputDelayMs);
+        if (!rhythmOnly && games.jenga && (session_ == Session::idle || session_ == Session::jenga)) {
+            const bool wasActive=jenga_.active();
+            if (auto offer=jengaStep(screen,jenga_,now,games.jengaOptions)) drop_=offer;
+            if (wasActive && !jenga_.active()) screen.releasePixels();
+            setSession(keys,jenga_.active() ? Session::jenga : Session::idle);
+            if (jenga_.active()) {
+                delay=8;
+                const auto at=realtime::nowMs();
+                if (drop_ && at>=drop_->atMs) {
+                    if (!held_ && screen.stillCurrent() && jengaDropValid(jenga_,at) && keys.setTaskKey('F',true)) {
+                        const auto sentAt=realtime::nowMs();
+                        jengaDropPosted(jenga_,sentAt);
+                        held_='F'; releaseAt_=sentAt+40;
+                    } else jengaDropCancelled(jenga_);
+                    drop_.reset();
+                }
+                if (drop_ && drop_->atMs>at) delay=static_cast<unsigned>(std::min<std::uint64_t>(delay,drop_->atMs-at));
+            }
+        }
+        if (games.rhythm && (session_ == Session::idle || session_ == Session::rhythm)) {
+            PhysicalReader raw(screen);
+            const auto tick = rhythm_.step(raw, now, games.inputDelayMs,screen.clientWidth(),screen.clientHeight());
             setSession(keys, tick.active ? Session::rhythm : Session::idle);
             if (tick.active) {
                 delay = tick.nextMs;
-                if (!screen.stillCurrent() || !setNotes(keys, tick.keys)) {
+                if (!screen.stillCurrent() || !keys.syncRhythm(tick.keys,rhythm_.lastFrameMs())) {
                     rhythm_.reset();
                     setSession(keys, Session::idle);
                 }
             }
         }
-        if (games.treasure && session_ != Session::rhythm) {
-            TreasureOptions settings;
-            settings.drawDebug = games.treasureDebug;
+        if (!rhythmOnly && games.treasure && (session_ == Session::idle || session_ == Session::treasure)) {
+            const auto& settings = games.treasureOptions;
             result.click = treasureStep(screen, treasure_, now, settings);
             setSession(keys, treasure_.active() ? Session::treasure : Session::idle);
             if (treasure_.active()) {
@@ -96,11 +114,11 @@ GameplayStep Gameplay::step(HWND owner, ScreenReader& screen, GameKeys& keys, co
                 } else boxes_.clear();
             }
         }
-        minigameAt_ = GetTickCount64() + delay;
+        minigameAt_ = realtime::nowMs() + delay;
     }
-    const auto end = GetTickCount64();
+    const auto end = realtime::nowMs();
     std::uint64_t due = end + 250;
-    if (tasks.combat && session_ != Session::treasure && session_ != Session::rhythm) due = std::min(due, combatAt_);
+    if (!rhythmOnly && tasks.combat && (session_ == Session::idle || session_ == Session::combat)) due = std::min(due, combatAt_);
     if (minigameEnabled && session_ != Session::combat) due = std::min(due, minigameAt_);
     if (releaseAt_) due = std::min(due, releaseAt_);
     result.nextMs = static_cast<unsigned>(due > end ? due - end : 1);

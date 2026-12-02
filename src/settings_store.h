@@ -16,6 +16,8 @@ bool saveAppSettings(const AppSettings& settings);
 StarOptions loadStarOptions();
 TaskSwitches loadTaskSwitches();
 bool loadTrayPinned();
+int loadMenuPage();
+bool saveMenuPage(int page);
 OverlayPreferences loadOverlayPreferences();
 bool saveOverlayPreferences(const OverlayPreferences& prefs);
 bool saveStarOptions(const StarOptions& options);

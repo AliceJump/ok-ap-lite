@@ -3,6 +3,16 @@
 #include "game_keys.h"
 #include "gameplay.h"
 #include "combat/characters_window.h"
+#include "command_line.h"
+#include "daily/accounts_window.h"
+#include "daily/controller.h"
+#include "device/launcher.h"
+#include "diagnostics/logs.h"
+#include "diagnostics/threads.h"
+#include "uid_overlay.h"
+#include "schedule/schedule.h"
+#include "local_files.h"
+#include "realtime/wake.h"
 #include "game_overlay.h"
 #include "pickup.h"
 #include "settings_store.h"
@@ -10,8 +20,11 @@
 #include "tray_panel.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <future>
 #include <string>
-#include <imm.h>
+#include <commdlg.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -23,13 +36,35 @@ constexpr UINT kForegroundChanged = WM_APP + 1;
 constexpr UINT kTrayCallback = WM_APP + 2;
 constexpr UINT kShowPanel = WM_APP + 3;
 constexpr UINT kLayerLayout = WM_APP + 27;
+constexpr UINT kCliRun = WM_APP + 90, kCliStatus = WM_APP + 91;
 constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11;
 constexpr UINT kTrayId = 1;
-constexpr int kLockHotkey = 1, kPauseHotkey = 2;
+constexpr int kLockHotkey = 1, kPauseHotkey = 2, kScreenshotHotkey=3, kDumpHotkey=4;
 enum class LayerMode { off, locked, editing };
+
+void logStarClick(const StarLinkState& state, Point point) {
+    const auto base=files::dataRoot();
+    if(base.empty()) return;
+    const auto dir=base/L"logs";
+    std::error_code error;
+    std::filesystem::create_directories(dir,error);
+    if(error) return;
+    SYSTEMTIME t{}; GetLocalTime(&t);
+    wchar_t file[64]{}, line[230]{};
+    std::swprintf(file,std::size(file),L"star-link-%04u-%02u-%02u.log",t.wYear,t.wMonth,t.wDay);
+    std::swprintf(line,std::size(line),L"%02u:%02u:%02u.%03u  %ls%ls  半径 %.0f px  残差 %.1f px  点击 (%d, %d)\r\n",
+        t.wHour,t.wMinute,t.wSecond,t.wMilliseconds,state.detectedColor==4 ? L"绿色" : state.detectedColor==2 ? L"黄色" : L"红色",
+        state.detectedArc ? L"光圈" : L"色块",state.radius,state.residual,point.x,point.y);
+    HANDLE output=CreateFileW((dir/file).c_str(),FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(output!=INVALID_HANDLE_VALUE) {
+        const auto bytes=files::utf8(line); DWORD written{};
+        WriteFile(output,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr); CloseHandle(output);
+    }
+}
 
 struct Overlay {
     HWND window{}, game{};
@@ -40,9 +75,13 @@ struct Overlay {
     LayerMode layerMode = LayerMode::off;
     OverlayPreferences overlayPrefs{};
     GameOverlay layer;
+    UidOverlay uid;
+    DebugBoxes starBoxes;
+    realtime::PreciseWake precise;
     HICON icon{};
     UINT taskbarCreated{}, trayRetries{};
     bool trayV4{}, pinned{}, trayReady{};
+    PanelPage menuPage = PanelPage::triggers;
     DWORD dismissedOnPress{};
     UINT touchPressButton{};
     DWORD touchPressTime{};
@@ -51,6 +90,21 @@ struct Overlay {
     GameKeys keys;
     Gameplay gameplay;
     std::unique_ptr<combat::CharacterLibrary> characters;
+    GameOcr ocr;
+    daily::Controller dailyRun;
+    device::LaunchController launcher;
+    std::unique_ptr<ScreenReader> launchCapture;
+    VisionModule launchVision;
+    HWND launchFocus{};
+    std::wstring launchStatus, notice;
+    std::future<diagnostics::ExportResult> exporting;
+    std::unique_ptr<daily::AccountStore> accounts;
+    CollectionLanguage language = CollectionLanguage::zhCN;
+    bool exitAfterJob{}, headless{}, debug{};
+    int requestedJob{}, exitCode{};
+    unsigned requestedHours{};
+    UINT jobSerial{}, lastSerial{};
+    int lastJobExit{};
     TaskOptions options;
     StarLinkState star{};
     DialogState dialog{};
@@ -63,14 +117,14 @@ struct Overlay {
 
     PanelCommands commands() const {
         return {layerMode != LayerMode::off, paused, layerMode == LayerMode::editing,
-                lockKeyReady, pauseKeyReady, settingsDirty};
+                lockKeyReady, pauseKeyReady, settingsDirty, menuPage, dailyRun.job(), debug,launcher.pending()};
     }
 
-    bool suspended() const { return paused || layerMode == LayerMode::editing || combat::charactersCapturing(); }
+    bool suspended() const { return paused || launcher.pending() || layerMode == LayerMode::editing || combat::charactersCapturing(); }
 
     bool scansNeeded() const {
-        return tasks.dialogs || tasks.star || tasks.pickup || tasks.combat ||
-               (tasks.minigame && (options.minigames.rhythm || options.minigames.treasure));
+        return dailyRun.job() || tasks.dialogs || tasks.star || tasks.pickup || tasks.combat ||
+               (tasks.minigame && (options.minigames.jenga || options.minigames.rhythm || options.minigames.treasure));
     }
 
     combat::CharacterLibrary& characterLibrary() {
@@ -78,10 +132,19 @@ struct Overlay {
         return *characters;
     }
 
+    daily::AccountStore& accountStore() {
+        if (!accounts) { accounts=std::make_unique<daily::AccountStore>(); accounts->load(); }
+        return *accounts;
+    }
+
     const wchar_t* displayTitle() const {
         if (settingsDirty) return L"ok-ap · 设置保存失败";
         if (overlayEnabledDirty) return L"ok-ap · 浮层偏好保存失败";
         if (layer.positionSaveFailed()) return L"ok-ap · 浮层位置保存失败";
+        if (launcher.pending() && !launchStatus.empty()) return launchStatus.c_str();
+        if (!notice.empty()) return notice.c_str();
+        if (!suspended() && !dailyRun.status().empty() && (game || !dailyRun.job()))
+            return dailyRun.status().c_str();
         return title;
     }
 
@@ -91,7 +154,7 @@ struct Overlay {
         updateTrayPanel(tasks, shown, pinned, options, commands());
         layer.setSettingsSaveFailed(settingsDirty);
         layer.setStatus(shown);
-        layer.update(tasks, options, paused, lockKeyReady, pauseKeyReady);
+        layer.update(tasks, options, paused, lockKeyReady, pauseKeyReady,commands());
     }
 
     void caption(const wchar_t* value) {
@@ -100,8 +163,26 @@ struct Overlay {
         updateControls();
     }
 
+    void notify(const std::wstring& text) {
+        notice=L"ok-ap · "+text;
+        SetTimer(window,kNoticeTimer,6000,nullptr);
+        updateControls();
+    }
+
+    bool target(HWND w) const {
+        return isGameWindow(w) && (options.gameExecutable.empty() ||
+            _wcsicmp(device::processPath(w).c_str(),options.gameExecutable.c_str())==0);
+    }
+
     void schedule(UINT ms) {
-        if (interval == ms) return;
+        if (ms && ms <= 100 && gameplay.preciseTiming() && precise.arm(ms)) {
+            if (interval) KillTimer(window,kScanTimer);
+            interval=ms;
+            return;
+        }
+        const bool previouslyPrecise=precise.armed();
+        precise.reset();
+        if (interval == ms && !previouslyPrecise) return;
         if (ms) SetTimer(window, kScanTimer, ms, nullptr);
         else KillTimer(window, kScanTimer);
         interval = ms;
@@ -109,8 +190,12 @@ struct Overlay {
 
     void detach() {
         schedule(0);
+        dailyRun.suspend(keys,screen,gameplay,ocr);
+        ocr.cancel();
         gameplay.reset(keys);
+        starBoxes.clear();
         keys.detach();
+        if (!combat::charactersWindow()) characters.reset();
         game = nullptr;
         screen.release();
         star = {};
@@ -137,12 +222,15 @@ struct Overlay {
         HWND foreground = GetForegroundWindow();
         if (game && game == foreground && !IsIconic(game)) return;
         detach();
-        if (!tasks.any()) {
+        if (!tasks.any() && !dailyRun.job()) {
             caption(L"ok-ap");
-        } else if (isGameWindow(foreground)) {
+        } else if (target(foreground)) {
             game = foreground;
-            if (tasks.pickup || tasks.sprint || tasks.combat || tasks.minigame) {
-                const bool ready = keys.bind(window,game,tasks.sprint);
+            screen.setCaptureMode(options.captureMode);
+            if (dailyRun.job()) KillTimer(window,kWaitGame);
+            language=gameLanguage(game,options.language);
+            if (dailyRun.job() || tasks.pickup || tasks.sprint || tasks.combat || tasks.minigame) {
+                const bool ready = keys.bind(window,game,tasks.sprint && !dailyRun.job());
                 keys.setSprintOptions(options.sprint);
                 sprintReady = !tasks.sprint || ready;
             }
@@ -159,7 +247,7 @@ struct Overlay {
         if (result == ClickResult::posted) {
             inputDenied = false;
             connectedCaption();
-            restoreAt = GetTickCount64() + 100;
+            restoreAt = realtime::nowMs() + 100;
             resumeAt = restoreAt + waitAfterRelease;
             schedule(100);
         } else {
@@ -176,7 +264,7 @@ struct Overlay {
             refresh();
             return;
         }
-        const auto now = GetTickCount64();
+        const auto now = realtime::nowMs();
         if (releaseAt) {
             if (now >= releaseAt) finishPress();
             else schedule(static_cast<UINT>(releaseAt - now));
@@ -196,8 +284,21 @@ struct Overlay {
             schedule(static_cast<UINT>(resumeAt - now));
             return;
         }
-        const auto binding = screen.bind(game);
-        if (binding != BindResult::ready) {
+        const bool permitRhythm=!dailyRun.job() && tasks.minigame && options.minigames.rhythm;
+        const auto binding = screen.bind(game,permitRhythm);
+        const bool rhythmOnly=binding==BindResult::rhythmOnly;
+        if(binding==BindResult::capturePending) {
+            // The device still owns this target and may be waiting for its next compositor frame.
+            // Release due physical input without discarding the asynchronous capture session.
+            auto delay=gameplay.preciseTiming() ? 5u : 25u;
+            for(auto next:{gameplay.releaseDue(keys,now),dailyRun.releaseDue(keys,screen,now)})
+                if(next) delay=std::min(delay,next);
+            schedule(delay);
+            return;
+        }
+        if (binding != BindResult::ready && !rhythmOnly) {
+            dailyRun.suspend(keys,screen,gameplay,ocr);
+            ocr.cancel();
             gameplay.reset(keys);
             star = {};
             dialog = {};
@@ -208,12 +309,36 @@ struct Overlay {
             return;
         }
         if (!inputDenied) connectedCaption();
+        if (dailyRun.job()) {
+            const auto prior=dailyRun.status();
+            const auto result=dailyRun.advance(window,game,screen,keys,gameplay,ocr,language,options,accountStore(),characterLibrary(),now);
+            if (prior!=dailyRun.status() || result.finished) updateControls();
+            if (result.finished) {
+                lastSerial=jobSerial; lastJobExit=result.failed ? 1 : 0;
+                KillTimer(window,kJobLimit);
+                if(exitAfterJob) exitCode=lastJobExit;
+                detach();
+                if (exitAfterJob) PostMessageW(window,WM_CLOSE,0,0);
+                else refresh();
+            } else schedule(result.nextMs);
+            return;
+        }
         const auto activity = gameplay.step(window, screen, keys, tasks, options,
-                                            tasks.combat ? &characterLibrary() : nullptr, now);
+                                            tasks.combat && !rhythmOnly ? &characterLibrary() : nullptr, now,rhythmOnly);
+        if (rhythmOnly) {
+            starBoxes.clear();
+            schedule(activity.nextMs);
+            return;
+        }
         std::optional<Point> action = activity.click;
         bool fromStar = false;
         if (!activity.exclusive && tasks.star && now >= nextStar) {
             action = starLinkStep(screen, star, now, options.star);
+            if(star.inScene && options.star.drawDebug) {
+                std::vector<DebugBox> boxes{{kStarRoi,RGB(45,120,255)}};
+                if(star.targetBox) boxes.push_back({*star.targetBox,RGB(40,220,100)});
+                starBoxes.show(window,screen,boxes);
+            } else starBoxes.clear();
             fromStar = action.has_value();
             nextStar = now + (star.inScene ? 65 : 250);
         }
@@ -221,13 +346,14 @@ struct Overlay {
             action = dialogStep(screen, dialog, now);
             nextDialog = now + 250;
         }
+        if(activity.exclusive) starBoxes.clear();
         // Mouse tasks get first choice on this scan. Pickup always rechecks
         // the selected game row before issuing another F.
         if (!activity.exclusive && !action && tasks.pickup && now >= nextPickup) {
-            const bool selected = canPickUp(screen);
+            const bool selected = canPickUp(screen,options.collection,ocr,language);
             const bool sent = selected && screen.stillCurrent() && keys.pickup();
             pickupWaitingForGap = selected && !sent && tasks.sprint;
-            nextPickup = GetTickCount64() + (selected ? 100 : 250);
+            nextPickup = realtime::nowMs() + (selected ? 100 : 250);
         }
         if (action) {
             const auto result = screen.press(*action);
@@ -235,12 +361,13 @@ struct Overlay {
                 inputDenied = true;
                 caption(L"ok-ap · 请以管理员运行");
             } else if (result == ClickResult::posted) {
-                if (activity.click) gameplay.clickPosted(GetTickCount64());
+                if (activity.click) gameplay.clickPosted(realtime::nowMs());
+                if (fromStar && options.star.clickLog) logStarClick(star,*action);
                 waitAfterRelease = fromStar ? options.star.afterMs : 0;
                 const auto hold = fromStar ? options.star.holdMs : 10;
                 if (!hold) finishPress();
                 else {
-                    releaseAt = GetTickCount64() + hold;
+                    releaseAt = realtime::nowMs() + hold;
                     schedule(static_cast<UINT>(hold));
                 }
                 return;
@@ -248,7 +375,7 @@ struct Overlay {
         }
         // Re-arm for the next due detector, so star-link bursts do not
         // increase the number of story scans or idle wake-ups.
-        const auto end = GetTickCount64();
+        const auto end = realtime::nowMs();
         std::uint64_t due = end + activity.nextMs;
         if (!activity.exclusive) {
             if (tasks.dialogs) due = std::min(due,nextDialog);
@@ -266,7 +393,7 @@ struct Overlay {
             // Let Windows deliver the Shift-up edge before checking its
             // logical state and taking a fresh picture of the selected row.
             pickupWaitingForGap = false;
-            const auto now = GetTickCount64();
+            const auto now = realtime::nowMs();
             nextPickup = now + 10;
             if (!releaseAt && !restoreAt && now >= resumeAt) schedule(10);
         }
@@ -401,7 +528,8 @@ void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG,
 }
 
 void syncForegroundHook() {
-    if ((app.paused || !app.tasks.any()) && app.layerMode == LayerMode::off && (app.pinned || !trayPanelVisible())) {
+    if ((app.paused || (!app.tasks.any() && !app.dailyRun.job())) && !app.options.uidBlur &&
+        app.layerMode == LayerMode::off && (app.pinned || !trayPanelVisible())) {
         KillTimer(app.window, kRetryHook);
         if (app.hook) UnhookWinEvent(app.hook);
         app.hook = nullptr;
@@ -445,15 +573,25 @@ void trackLayerGame(HWND game) {
 }
 
 void refreshLayer(bool settled = false) {
-    if (app.layerMode == LayerMode::off) return;
-    if (combat::charactersCapturing()) { app.layer.hide(); return; }
     HWND fg = GetForegroundWindow();
+    const bool capture=combat::charactersCapturing();
+    HWND target=(!app.headless && !capture && (app.options.uidBlur || app.layerMode!=LayerMode::off) &&
+                 (sameLayerGame(fg) || isGameWindow(fg))) ? fg : nullptr;
+    if(app.options.uidBlur && !app.headless) {
+        app.uid.update(target,true,app.options.uidAlgorithm==1,static_cast<unsigned>(app.options.uidIntervalMs),realtime::nowMs());
+        const auto delay=app.uid.nextDelay(realtime::nowMs());
+        if(delay) SetTimer(app.window,kUidTimer,delay,nullptr); else KillTimer(app.window,kUidTimer);
+    } else {
+        KillTimer(app.window,kUidTimer); app.uid.reset();
+    }
+    if (app.headless || app.layerMode == LayerMode::off) { trackLayerGame(target); return; }
+    if (capture) { app.layer.hide(); return; }
     if (!fg && !settled && sameLayerGame(app.layerGame)) {
         SetTimer(app.window,kSettleForeground,75,nullptr);
         return;
     }
     HWND game = nullptr;
-    if (sameLayerGame(fg) || isGameWindow(fg)) game = fg;
+    if (target) game = target;
     else if (fg && app.layer.owns(fg) && sameLayerGame(app.layerGame)) game = app.layerGame;
     if (!game) {
         app.layerFailed = false;
@@ -463,7 +601,7 @@ void refreshLayer(bool settled = false) {
     }
     trackLayerGame(game);
     app.layerFailed = !app.layer.show(app.window,game,app.layerMode==LayerMode::editing,app.tasks,app.options,
-                                     app.paused,app.lockKeyReady,app.pauseKeyReady);
+                                     app.paused,app.lockKeyReady,app.pauseKeyReady,app.commands());
     if (app.layerFailed) {
         // A closing or resizing game can temporarily have no usable client.
         app.layer.hide();
@@ -530,6 +668,7 @@ bool persistSettings(const TaskOptions& next) {
         }
     }
     app.options = next;
+    app.screen.setCaptureMode(next.captureMode);
     app.keys.setSprintOptions(next.sprint);
     return true;
 }
@@ -556,12 +695,188 @@ bool changeOption(OptionId id, int value) {
     TaskOptions next = loadTaskOptions();
     if (!next.set(id, value)) return false;
     const bool saved = persistSettings(next);
-    if (saved && (id == OptionId::Rhythm || id == OptionId::Treasure)) {
+    if (saved && (id == OptionId::Jenga || id == OptionId::Rhythm || id == OptionId::Treasure || id == OptionId::Language ||
+                  id == OptionId::CaptureMode)) {
         app.detach();
         app.refresh();
     }
+    if(saved && (id==OptionId::UidBlur || id==OptionId::UidInterval || id==OptionId::UidAlgorithm)) {
+        syncForegroundHook(); refreshLayer();
+    }
     app.updateControls();
     return saved;
+}
+
+bool changeOptionText(HWND sender, const COPYDATASTRUCT* data) {
+    DWORD pid{};
+    if (!sender || !GetWindowThreadProcessId(sender,&pid) || pid!=GetCurrentProcessId() || !data ||
+        (data->dwData & ~static_cast<ULONG_PTR>(0xffff))!=textOptionTag || !data->lpData ||
+        data->cbData<sizeof(wchar_t) || data->cbData%sizeof(wchar_t)) return false;
+    const auto id=static_cast<OptionId>(data->dwData & 0xffff);
+    const auto* spec=optionSpec(id);
+    if (!spec || spec->editor!=EditorKind::text || !spec->visibleInMenu()) return false;
+    const auto* text=static_cast<const wchar_t*>(data->lpData);
+    const auto length=data->cbData/sizeof(wchar_t)-1;
+    if (text[length] || std::find(text,text+length,L'\0')!=text+length) return false;
+    const std::wstring value(text,length);
+    auto settings=loadTaskOptions();
+    if(collectionRuleError(value) || !settings.setText(id,value)) return false;
+    const bool saved=persistSettings(settings);
+    if(saved) {app.ocr.cancel(); app.nextPickup=0;}
+    app.updateControls(); return saved;
+}
+
+void clearLaunch() {
+    KillTimer(app.window,kLaunchTimer);
+    app.launchCapture.reset();
+    app.launchVision.reset();
+    app.launchFocus=nullptr;
+    app.launchStatus.clear();
+}
+
+void stopJob(const wchar_t* reason,int code) {
+    if(!app.dailyRun.job()) return;
+    app.lastSerial=app.jobSerial; app.lastJobExit=code;
+    app.dailyRun.stop(app.keys,app.screen,app.gameplay,app.ocr);
+    if(app.launcher.pending()) { app.launcher.cancel(); clearLaunch(); }
+    KillTimer(app.window,kWaitGame); KillTimer(app.window,kJobLimit);
+    app.detach(); app.refresh(); syncForegroundHook();
+    if(reason && *reason) app.notify(reason); else app.updateControls();
+    if(app.exitAfterJob) { app.exitCode=code; PostMessageW(app.window,WM_CLOSE,0,0); }
+}
+
+bool beginLaunch(device::GameWindow running) {
+    if(app.launcher.pending()) return true;
+    if(!app.launcher.begin(realtime::nowMs(),running,app.options.gameExecutable,app.options.launchDX11)) {
+        app.notify(app.launcher.status());
+        return false;
+    }
+    app.detach(); app.notice.clear();
+    app.launchStatus=std::wstring(L"ok-ap · ")+app.launcher.status();
+    app.launchFocus=nullptr;
+    if(running) { app.launchFocus=running.hwnd; device::requestGameForeground(running); }
+    SetTimer(app.window,kLaunchTimer,100,nullptr);
+    KillTimer(app.window,kWaitGame); app.updateControls(); return true;
+}
+
+void launchTick() {
+    if(!app.launcher.pending()) { clearLaunch(); return; }
+    const auto game=device::findGameWindow(app.launcher.selected(),app.options.gameExecutable);
+    if(game && !app.launchFocus) {
+        app.launchFocus=game.hwnd;
+        device::requestGameForeground(game);
+    }
+    bool captured=false,login=false;
+    if(game && app.launcher.wantsFrame()) {
+        if(!app.launchCapture) app.launchCapture=std::make_unique<ScreenReader>();
+        auto& reader=*app.launchCapture;
+        reader.setCaptureMode(app.options.captureMode);
+        if(reader.bindForLaunch(game.hwnd)==BindResult::ready) {
+            if(app.launcher.stage()==device::LaunchStage::login) {
+                if(!app.launchVision.load()) {
+                    app.launcher.cancel(); clearLaunch();
+                    if(app.dailyRun.job()) stopJob(L"登录界面识别模块无法加载",1);
+                    else app.notify(L"登录界面识别模块无法加载");
+                    return;
+                }
+                auto geometry=app.launchVision.symbol<int(*)(const char*,Rect*)>("okap_daily_geometry");
+                Rect rect{};
+                if(geometry && geometry("login_out",&rect)) {
+                    const auto image=reader.read({rect.x-4,rect.y-2,rect.w+8,rect.h+4});
+                    captured=static_cast<bool>(image);
+                    auto match=app.launchVision.symbol<int(*)(const char*,const Image*,int,double,Rect*)>("okap_daily_match");
+                    login=captured && match && match("login_out",&image,static_cast<int>(daily::Filter::color),.8,&rect);
+                }
+            } else captured=static_cast<bool>(reader.read({960,540,1,1}));
+        }
+    }
+    const auto before=app.launcher.stage();
+    const auto stage=app.launcher.poll(realtime::nowMs(),game,captured,login);
+    if(stage!=before) {
+        app.launchStatus=std::wstring(L"ok-ap · ")+app.launcher.status();
+        app.updateControls();
+    }
+    if(app.launcher.pending()) return;
+    const std::wstring status=app.launcher.status();
+    clearLaunch();
+    if(stage!=device::LaunchStage::ready && app.dailyRun.job()) { stopJob(status.c_str(),1); return; }
+    app.refresh(); app.updateControls();
+    if(!app.dailyRun.job()) app.notify(status);
+}
+
+void manageDevice(OptionId id) {
+    if(id==OptionId::LaunchGame && app.launcher.pending()) {
+        app.launcher.cancel(); clearLaunch();
+        if(app.dailyRun.job()) stopJob(L"已取消启动",3); else { app.refresh(); app.notify(L"已取消启动"); }
+        return;
+    }
+    auto running=device::findGameWindow(app.game,app.options.gameExecutable);
+    if(id==OptionId::GameExecutable || (!running && app.options.gameExecutable.empty())) {
+        const auto path=device::chooseGameExecutable(app.window,app.options.gameExecutable);
+        if(!path) return;
+        auto next=loadTaskOptions();
+        if(!next.setText(OptionId::GameExecutable,*path) || !persistSettings(next)) {
+            app.notify(L"游戏程序路径未保存"); return;
+        }
+        app.detach(); app.refresh(); app.updateControls();
+        if(id==OptionId::GameExecutable) return;
+        running=device::findGameWindow(nullptr,app.options.gameExecutable);
+    }
+    beginLaunch(running);
+}
+
+UINT startJob(int job,bool menuToggle,unsigned hours=0) {
+    if (job<1 || job>8 || (menuToggle && job>4 && !app.debug)) return 0;
+    if (app.dailyRun.job()) {
+        if (!menuToggle || app.dailyRun.job()!=job) return 0;
+        stopJob(L"任务已停止",3);
+        return 0;
+    }
+    if (app.layerMode==LayerMode::editing) changeLayer(LayerMode::locked);
+    app.detach();
+    app.notice.clear();
+    app.dailyRun.start(job);
+    if (!++app.jobSerial) ++app.jobSerial;
+    if(hours) SetTimer(app.window,kJobLimit,std::min(hours,12u)*3600000u,nullptr);
+    auto game=device::findGameWindow(GetForegroundWindow(),app.options.gameExecutable);
+    if(game || !app.options.gameExecutable.empty()) {
+        if(!beginLaunch(game)) { stopJob(L"游戏启动失败",1); return app.jobSerial; }
+    } else SetTimer(app.window,kWaitGame,60000,nullptr);
+    syncForegroundHook(); app.refresh(); app.updateControls();
+    return app.jobSerial;
+}
+
+void exportDiagnostics() {
+    if(app.exporting.valid()) { app.notify(L"正在导出诊断日志"); return; }
+    const auto suggestion=diagnostics::defaultLogArchive().wstring();
+    std::vector<wchar_t> filename(32768,L'\0');
+    if(suggestion.size()>=filename.size()) return;
+    std::copy(suggestion.begin(),suggestion.end(),filename.begin());
+    HMODULE dialogs=LoadLibraryExW(L"comdlg32.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(!dialogs) return;
+    using Save=BOOL(WINAPI*)(LPOPENFILENAMEW);
+    Save save{}; const auto address=GetProcAddress(dialogs,"GetSaveFileNameW");
+    static_assert(sizeof(save)==sizeof(address)); std::memcpy(&save,&address,sizeof(save));
+    OPENFILENAMEW form{};
+    form.lStructSize=sizeof(form); form.hwndOwner=app.window; form.lpstrFile=filename.data();
+    form.nMaxFile=static_cast<DWORD>(filename.size()); form.lpstrDefExt=L"zip";
+    form.lpstrFilter=L"ZIP 压缩包 (*.zip)\0*.zip\0"; form.lpstrTitle=L"导出诊断日志";
+    form.Flags=OFN_EXPLORER|OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+    const bool selected=save && save(&form);
+    FreeLibrary(dialogs);
+    if(!selected) return;
+    const auto destination=std::filesystem::path(filename.data());
+    try {
+        app.exporting=std::async(std::launch::async,[destination] { return diagnostics::exportLogs(files::dataRoot(),destination); });
+        SetTimer(app.window,kExportTimer,150,nullptr);
+    } catch(const std::exception&) { app.notify(L"无法开始导出日志"); }
+}
+
+void enableDebugHotkeys() {
+    if(app.headless || !app.debug) return;
+    constexpr UINT mods=MOD_CONTROL|MOD_ALT|MOD_NOREPEAT;
+    RegisterHotKey(app.window,kScreenshotHotkey,mods,'S');
+    RegisterHotKey(app.window,kDumpHotkey,mods,'D');
 }
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
@@ -575,15 +890,25 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case WM_CREATE: {
             app.window = hwnd;
             constexpr UINT modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-            app.lockKeyReady = RegisterHotKey(hwnd,kLockHotkey,modifiers,VK_F10) != FALSE;
-            app.pauseKeyReady = RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
+            app.lockKeyReady = !app.headless && RegisterHotKey(hwnd,kLockHotkey,modifiers,VK_F10) != FALSE;
+            app.pauseKeyReady = !app.headless && RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
             const auto loaded = loadAppSettings();
             app.options = loaded.options;
+            app.screen.setCaptureMode(loaded.options.captureMode);
             app.tasks = loaded.tasks;
             app.pinned = loaded.pinned;
+            app.menuPage = static_cast<PanelPage>(loadMenuPage());
             app.overlayPrefs = loadOverlayPreferences();
-            app.layerMode = app.overlayPrefs.enabled ? LayerMode::locked : LayerMode::off;
+            app.layerMode = !app.headless && app.overlayPrefs.enabled ? LayerMode::locked : LayerMode::off;
             app.layer.setPosition(app.overlayPrefs.position);
+            SetPropW(hwnd,L"OkAp.NativeJobs",reinterpret_cast<HANDLE>(1));
+            if(app.requestedJob) PostMessageW(hwnd,kCliRun,static_cast<WPARAM>(app.requestedJob),app.requestedHours);
+            if(app.headless) {
+                syncForegroundHook();
+                if(!app.requestedJob && app.tasks.any()) PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
+                return 0;
+            }
+            enableDebugHotkeys();
             app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
             // The UI may be elevated to match the game, while Explorer is not.
             if (app.taskbarCreated) ChangeWindowMessageFilterEx(hwnd, app.taskbarCreated, MSGFLT_ALLOW, nullptr);
@@ -597,11 +922,13 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (!app.icon) return -1;
             publishIcon();
             syncForegroundHook();
-            if (app.layerMode != LayerMode::off || app.tasks.any())
+            if (app.layerMode != LayerMode::off || app.tasks.any() || app.options.uidBlur)
                 PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
             return 0;
         }
         case kShowPanel:
+            if(app.headless) return 0;
+            if(w==1 && !app.debug) { app.debug=true; enableDebugHotkeys(); }
             app.touchPressButton = 0;
             openPanel();
             return 0;
@@ -618,6 +945,27 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case kOpenCharacters:
             combat::showCharactersWindow(hwnd, app.characterLibrary(), app.layerGame);
             return 0;
+        case kManageSettings:
+            if(w==kScheduleRow) lite::schedule::showScheduleWindow(hwnd);
+            else if(w==kExportLogsRow) exportDiagnostics();
+            else if(w==static_cast<WPARAM>(OptionId::GameExecutable) || w==static_cast<WPARAM>(OptionId::LaunchGame))
+                manageDevice(static_cast<OptionId>(w));
+            else if(w==kAccountsRow || w==static_cast<WPARAM>(OptionId::AccountList) || w==static_cast<WPARAM>(OptionId::AccountOverrides))
+                daily::showAccountsWindow(hwnd,app.accountStore(),app.options.daily,app.options.commission,
+                                          app.options.claim,w==static_cast<WPARAM>(OptionId::AccountList));
+            return 0;
+        case kRunOneTime: return startJob(static_cast<int>(w),true);
+        case kCliRun: return l>=0 && l<=12 ? startJob(static_cast<int>(w),false,static_cast<unsigned>(l)) : 0;
+        case kCliStatus:
+            if(w==app.jobSerial && app.dailyRun.job()) return 0;
+            return w==app.lastSerial ? app.lastJobExit+1 : 4;
+        case WM_COPYDATA: return changeOptionText(reinterpret_cast<HWND>(w),reinterpret_cast<const COPYDATASTRUCT*>(l));
+        case kPanelPageChanged:
+            if (w <= static_cast<WPARAM>(PanelPage::manage)) {
+                app.menuPage = static_cast<PanelPage>(w);
+                return saveMenuPage(static_cast<int>(w));
+            }
+            return FALSE;
         case kPanelOption:
             return changeOption(static_cast<OptionId>(w), static_cast<int>(l));
         case kPanelPin: {
@@ -631,6 +979,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (w == kLockHotkey && app.lockKeyReady)
                 changeLayer(app.layerMode==LayerMode::editing ? LayerMode::locked : LayerMode::editing);
             else if (w == kPauseHotkey && app.pauseKeyReady) togglePause();
+            else if(w==kScreenshotHotkey && app.debug) startJob(5,false);
+            else if(w==kDumpHotkey && app.debug) app.notify(diagnostics::writeThreadDump(files::dataRoot()) ? L"线程诊断已保存" : L"线程诊断保存失败");
             return 0;
         case kPanelOverlay:
             changeLayer(app.layerMode==LayerMode::editing ? LayerMode::off : LayerMode::editing,true);
@@ -699,7 +1049,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (app.layerMode != LayerMode::off && reinterpret_cast<HWND>(w) != GetForegroundWindow())
                 SetTimer(hwnd,kSettleForeground,75,nullptr);
             if (app.suspended()) { app.refresh(); return 0; }
-            if (!app.tasks.any()) return 0;
+            if (!app.tasks.any() && !app.dailyRun.job()) return 0;
             // A rapid switch away and back still ends the previous attachment.
             if (app.game && app.game != reinterpret_cast<HWND>(w)) {
                 app.screen.cancelCursorMove();
@@ -715,7 +1065,25 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             return 0;
         case WM_TIMER:
-            if (w == kScanTimer && app.interval) app.scan();
+            if (w == kScanTimer && app.interval && !app.precise.armed()) app.scan();
+            else if(w==kUidTimer) refreshLayer(true);
+            else if(w==kLaunchTimer) launchTick();
+            else if(w==kJobLimit) { KillTimer(hwnd,kJobLimit); stopJob(L"任务已到达计划时限",1); }
+            else if(w==kNoticeTimer) { KillTimer(hwnd,kNoticeTimer); app.notice.clear(); app.updateControls(); }
+            else if(w==kExportTimer && app.exporting.valid() &&
+                    app.exporting.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+                KillTimer(hwnd,kExportTimer);
+                try {
+                    auto result=app.exporting.get();
+                    app.notify(result.ok ? L"诊断日志已导出" : std::wstring(L"导出失败：")+result.error);
+                } catch(const std::exception&) { app.notify(L"诊断日志导出失败"); }
+            }
+            else if(w==kWaitGame) {
+                KillTimer(hwnd,kWaitGame);
+                if(app.dailyRun.job() && !app.game && !app.paused) {
+                    stopJob(L"等待游戏超时",1);
+                }
+            }
             else if (w == kSprintTimer) app.keyTimer();
             else if (w == kRetryTray && !app.trayReady) publishIcon();
             else if (w == kSettleForeground || w == kRetryLayerHook) {
@@ -725,10 +1093,17 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 if (!app.hook) trayForegroundChanged(GetForegroundWindow(),GetTickCount());
                 syncForegroundHook();
                 refreshLayer();
-                if (app.tasks.any() || app.layerMode != LayerMode::off) app.refresh();
+                if (app.tasks.any() || app.dailyRun.job() || app.layerMode != LayerMode::off) app.refresh();
             }
             return 0;
         case WM_DESTROY: {
+            KillTimer(hwnd,kJobLimit); KillTimer(hwnd,kNoticeTimer); KillTimer(hwnd,kExportTimer);
+            app.launcher.cancel(); clearLaunch();
+            if(app.debug) { UnregisterHotKey(hwnd,kScreenshotHotkey); UnregisterHotKey(hwnd,kDumpHotkey); }
+            KillTimer(hwnd,kUidTimer); KillTimer(hwnd,kWaitGame);
+            app.uid.reset();
+            app.dailyRun.stop(app.keys,app.screen,app.gameplay,app.ocr);
+            RemovePropW(hwnd,L"OkAp.NativeJobs");
             if (app.lockKeyReady) UnregisterHotKey(hwnd,kLockHotkey);
             if (app.pauseKeyReady) UnregisterHotKey(hwnd,kPauseHotkey);
             app.layerMode = LayerMode::off;
@@ -749,7 +1124,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (app.icon) DestroyIcon(app.icon);
             RemovePropW(hwnd, L"OkAp.HasTray");
             RemovePropW(hwnd, L"OkAp.TaskOptions");
-            PostQuitMessage(0);
+            PostQuitMessage(app.exitCode);
             return 0;
         }
     }
@@ -757,29 +1132,51 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
 }
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
-    // Menu navigation is handled entirely by the native buttons.
-    ImmDisableIME(GetCurrentThreadId());
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR tail, int) {
+    const auto startup=lite::readCommandLine(tail);
+    if(!startup.valid || startup.help) { lite::showUsage(!startup.valid,startup.headless); return startup.valid ? 0 : 2; }
+    app.headless=startup.headless;
+    app.debug=startup.debug;
+    app.requestedJob=startup.job;
+    app.requestedHours=startup.timeoutHours;
+    app.exitAfterJob=startup.exitAfter;
+    // Menus use native buttons. Leave the IME available to text and account editors.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    HANDLE singleton = CreateMutexW(nullptr, FALSE, L"Local\\OkApNativeLiteOverlay");
+    const auto mutex=lite::desktopMutexName();
+    HANDLE singleton = CreateMutexW(nullptr, FALSE, mutex.c_str());
     if (!singleton) return 1;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        int code=0;
         if (HWND existing = FindWindowW(kClass, nullptr)) {
-            if (GetPropW(existing, L"OkAp.TaskOptions")) {
+            if(startup.job && GetPropW(existing,L"OkAp.NativeJobs")) {
+                DWORD_PTR serial{};
+                DWORD pid{}; GetWindowThreadProcessId(existing,&pid); AllowSetForegroundWindow(pid);
+                if(!SendMessageTimeoutW(existing,kCliRun,startup.job,startup.timeoutHours,SMTO_ABORTIFHUNG,5000,&serial) || !serial) code=3;
+                else if(startup.exitAfter) {
+                    HANDLE owner=OpenProcess(SYNCHRONIZE,FALSE,pid);
+                    while(owner && WaitForSingleObject(owner,200)==WAIT_TIMEOUT) {
+                        DWORD_PTR status{};
+                        if(!SendMessageTimeoutW(existing,kCliStatus,serial,0,SMTO_ABORTIFHUNG,2000,&status)) { code=1; break; }
+                        if(status) { code=static_cast<int>(status-1); break; }
+                    }
+                    if(owner) CloseHandle(owner); else code=1;
+                }
+            } else if (startup.job) code=3;
+            else if (GetPropW(existing, L"OkAp.TaskOptions")) {
                 DWORD pid{};
                 GetWindowThreadProcessId(existing, &pid);
                 AllowSetForegroundWindow(pid);
-                PostMessageW(existing, kShowPanel, 0, 0);
+                if(!startup.headless) PostMessageW(existing,kShowPanel,startup.debug ? 1 : 0,0);
             } else {
                 const wchar_t* notice = GetPropW(existing, L"OkAp.HasTray")
                     ? L"旧版正在运行。请在旧托盘图标上右键选择“退出 ok-ap”，再打开此版本。"
                     : L"旧版浮窗正在运行。请先点旧浮窗的 × 退出，再打开托盘版。";
-                MessageBoxW(nullptr, notice,
+                if(!startup.headless) MessageBoxW(nullptr, notice,
                             L"ok-ap", MB_OK | MB_ICONINFORMATION);
             }
-        }
+        } else code=1;
         CloseHandle(singleton);
-        return 0;
+        return code;
     }
     WNDCLASSW windowClass{};
     windowClass.lpfnWndProc = windowProc;
@@ -791,8 +1188,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     if (!hwnd) return 1;
     MSG msg{};
-    BOOL result;
-    while ((result = GetMessageW(&msg, nullptr, 0, 0)) > 0) {
+    for (;;) {
+        const auto wake=app.precise.wait(msg);
+        if(wake==lite::realtime::Wake::quit) break;
+        if(wake==lite::realtime::Wake::deadline) { app.interval=0; app.scan(); continue; }
+        if(wake==lite::realtime::Wake::waitFailed) {
+            if(app.interval) { SetTimer(hwnd,kScanTimer,app.interval,nullptr); continue; }
+            CloseHandle(singleton); return 1;
+        }
+        if (HWND accounts=lite::daily::accountsWindow(); accounts && (msg.hwnd==accounts || IsChild(accounts,msg.hwnd)) &&
+            IsDialogMessageW(accounts,&msg)) continue;
+        if (HWND scheduler=lite::schedule::scheduleWindow(); scheduler && (msg.hwnd==scheduler || IsChild(scheduler,msg.hwnd)) &&
+            IsDialogMessageW(scheduler,&msg)) continue;
         if (HWND chars = combat::charactersWindow(); chars && (msg.hwnd == chars || IsChild(chars, msg.hwnd)) &&
             IsDialogMessageW(chars, &msg)) continue;
         if (HWND editor = app.layer.editorWindow(); editor && (msg.hwnd==editor || IsChild(editor,msg.hwnd)) &&
@@ -802,5 +1209,5 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         DispatchMessageW(&msg);
     }
     CloseHandle(singleton);
-    return result == -1 ? 1 : static_cast<int>(msg.wParam);
+    return static_cast<int>(msg.wParam);
 }

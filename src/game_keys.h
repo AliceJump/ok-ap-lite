@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <array>
 #include <cstdint>
+#include "realtime/rhythm_guard.h"
 
 namespace lite {
 inline constexpr UINT_PTR kSprintTimer = 0x4151;
@@ -63,6 +64,8 @@ public:
     void setSprintOptions(SprintOptions options);
     // Visual tasks own only keys they successfully pressed on the attached game.
     bool setTaskKey(WORD vk, bool down);
+    bool syncRhythm(unsigned notes, std::uint64_t frameTime);
+    void endRhythm() { rhythmGuard_.stop(); }
     void setExclusive(bool active);
     bool pickup();
     bool inSprintGap() const { return sequence_.inSprintGap(); }
@@ -78,15 +81,18 @@ private:
     bool emitKey(WORD vk, bool down) override;
     void releaseKey(WORD vk) override;
     bool sendKey(WORD vk, bool down, bool sprintPulse);
+    bool installSprintHook();
+    void removeSprintHook();
     bool schedule();
 
     HWND owner_{}, game_{};
     DWORD pid_{}, thread_{};
     HHOOK hook_{};
     KeySequence sequence_{};
+    realtime::RhythmGuard rhythmGuard_;
     std::uint64_t armedAt_{};
     std::array<WORD, 256> ownedScans_{};
-    bool attackDown_{}, exclusive_{};
+    bool attackDown_{}, exclusive_{}, sprintWanted_{};
     POINT attackPoint_{};
 };
 } // namespace lite

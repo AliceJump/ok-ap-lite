@@ -164,3 +164,10 @@ if __name__ == "__main__":
     generated = generate()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(generated, encoding="ascii")
+    fixes = sorted(p for p in (TEMPLATES.parent / "ocr_fix").iterdir() if p.suffix.lower() in (".json", ".json5"))
+    sources = ["constexpr const char* bundledFixes[] = {"]
+    for path in fixes:
+        raw = path.read_bytes()
+        sources.append('    "' + "".join(f"\\x{byte:02x}" for byte in raw) + '",')
+    sources.append("};")
+    (output.parent / "ocr_fix.inc").write_text("\n".join(sources) + "\n", encoding="ascii")

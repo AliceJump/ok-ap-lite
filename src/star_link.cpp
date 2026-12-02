@@ -111,6 +111,7 @@ struct Detection {
     double score = 0;
     int color = 0;
     bool isArc = false;
+    double radius{}, residual{};
 };
 
 void fitComponent(const StarLinkState& state, const StarOptions& options, Detection& best) {
@@ -166,7 +167,7 @@ void fitComponent(const StarLinkState& state, const StarOptions& options, Detect
     const int color = green >= std::max(yellow, red) ? 4 : yellow >= red ? 2 : 1;
     const int side = static_cast<int>(std::nearbyint(2 * radius));
     best = {{roi.x + static_cast<int>(std::nearbyint(cx - radius)),
-             roi.y + static_cast<int>(std::nearbyint(cy - radius)), side, side}, score, color, arc};
+             roi.y + static_cast<int>(std::nearbyint(cy - radius)), side, side}, score, color, arc, radius, residual};
 }
 
 } // namespace
@@ -182,7 +183,7 @@ std::optional<Point> starLinkStep(Reader& reader, StarLinkState& state, std::uin
     }
     const bool cooling = state.lastClick && now - *state.lastClick < static_cast<std::uint64_t>(options.cooldownMs);
     // Multi-frame confirmation needs fresh observations even while cooling.
-    if (cooling && options.hitFrames == 1) return {};
+    if (cooling && options.hitFrames == 1 && !options.drawDebug) return {};
 
     Image image = reader.read(roi);
     if (!image.pixels || image.stride < roi.w || image.rect.x != roi.x || image.rect.y != roi.y ||
@@ -206,6 +207,7 @@ std::optional<Point> starLinkStep(Reader& reader, StarLinkState& state, std::uin
     state.targetBox = best.box;
     state.detectedColor = best.color;
     state.detectedArc = best.isArc;
+    state.radius = best.radius; state.residual = best.residual;
     if (state.streak < options.hitFrames) ++state.streak;
     if (cooling || state.streak < options.hitFrames) return {};
     state.lastClick = now;

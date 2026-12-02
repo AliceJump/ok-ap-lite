@@ -213,29 +213,51 @@ void GameKeys::setSprintOptions(SprintOptions options) {
     if (owner_) schedule();
 }
 
+bool GameKeys::syncRhythm(unsigned notes, std::uint64_t frameTime) {
+    if (!exclusive_ || !owner_ || !game_) return false;
+    return rhythmGuard_.apply({game_, pid_, thread_}, notes, frameTime);
+}
+
 void GameKeys::setExclusive(bool active) {
     if (exclusive_ == active) return;
     sequence_.clear(*this);
     exclusive_ = active;
-    if (hook_) sequence_.ignoreHeld((keyDown(VK_LSHIFT) ? left : 0) | (keyDown(VK_RSHIFT) ? right : 0));
+    // A low-level keyboard hook is delivered on the installing thread. Do
+    // not make the independent rhythm release path wait for this UI thread.
+    if (active) removeSprintHook();
+    else {
+        endRhythm();
+        if (sprintWanted_) installSprintHook();
+    }
     schedule();
 }
 
 bool GameKeys::bind(HWND timerOwner, HWND game, bool sprintEnabled) {
-    if (timerOwner != owner_ || game != game_ || sprintEnabled != (hook_ != nullptr)) {
+    if (timerOwner != owner_ || game != game_ || sprintEnabled != sprintWanted_) {
         detach();
         owner_ = timerOwner;
         game_ = game;
         thread_ = game ? GetWindowThreadProcessId(game, &pid_) : 0;
+        sprintWanted_ = sprintEnabled;
     }
     if (!owner_ || !thread_ || !matchesTarget()) { detach(); return false; }
-    if (!sprintEnabled || hook_) return true;
+    return !sprintEnabled || exclusive_ || installSprintHook();
+}
+
+bool GameKeys::installSprintHook() {
+    if (hook_) return true;
     if (listener && listener != this) return false;
     hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, keyboardEvent, GetModuleHandleW(nullptr), 0);
     if (!hook_) return false;
     listener = this;
     sequence_.ignoreHeld((keyDown(VK_LSHIFT) ? left : 0) | (keyDown(VK_RSHIFT) ? right : 0));
     return true;
+}
+
+void GameKeys::removeSprintHook() {
+    if (hook_) UnhookWindowsHookEx(hook_);
+    if (listener == this) listener = nullptr;
+    hook_ = nullptr;
 }
 
 bool GameKeys::pickup() {
@@ -290,14 +312,14 @@ LRESULT CALLBACK GameKeys::keyboardEvent(int code, WPARAM message, LPARAM data) 
 }
 
 void GameKeys::detach() {
+    endRhythm();
     sequence_.clear(*this);
     if (attackDown_) setTaskKey(VK_LBUTTON, false);
     for (WORD vk = 1; vk < ownedScans_.size(); ++vk)
         if (ownedScans_[vk]) releaseKey(vk);
-    if (hook_) UnhookWindowsHookEx(hook_);
-    if (listener == this) listener = nullptr;
+    removeSprintHook();
     if (owner_ && armedAt_) KillTimer(owner_, kSprintTimer);
-    hook_ = nullptr;
+    sprintWanted_ = false;
     exclusive_ = false;
     owner_ = game_ = nullptr;
     thread_ = pid_ = 0;

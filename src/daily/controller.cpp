@@ -1,0 +1,95 @@
+#include "controller.h"
+#include "realtime/wake.h"
+#include <algorithm>
+
+namespace lite::daily {
+void Controller::start(int task) {
+    session_=std::make_unique<Session>(task);
+    status_=L"ok-ap · 等待日常任务";
+    next_=0;
+}
+
+void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr) {
+    if (!session_) return;
+    if (held_) keys.setTaskKey(held_,false);
+    if (clicked_) screen.releaseButton();
+    screen.finishCursorMove();
+    gameplay.reset(keys);
+    keys.setExclusive(false);
+    ocr.cancel();
+    session_->suspend();
+    held_=0;
+    clicked_=fighting_=false;
+    releaseAt_=restoreAt_=next_=0;
+}
+void Controller::stop(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr) {
+    suspend(keys,screen,gameplay,ocr);
+    if (session_) session_->cancel();
+    session_.reset();
+    status_.clear();
+}
+
+unsigned Controller::releaseDue(GameKeys& keys,ScreenReader& screen,std::uint64_t now) {
+    if(releaseAt_) {
+        if(now<releaseAt_) return static_cast<unsigned>(releaseAt_-now);
+        if(held_) keys.setTaskKey(held_,false);
+        if(clicked_) { screen.releaseButton(); restoreAt_=now+100; }
+        held_=0; clicked_=false; releaseAt_=0;
+    }
+    if(restoreAt_) {
+        if(now<restoreAt_) return static_cast<unsigned>(restoreAt_-now);
+        screen.finishCursorMove(); restoreAt_=0;
+    }
+    return 0;
+}
+
+ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, GameKeys& keys, Gameplay& gameplay, GameOcr& ocr,
+                                  CollectionLanguage language, const TaskOptions& options, AccountStore& accounts,
+                                  combat::CharacterLibrary& library, std::uint64_t now) {
+    auto wait=[&](std::uint64_t at) -> ControllerTick {
+        const auto end=realtime::nowMs();
+        return {static_cast<unsigned>(std::clamp<std::uint64_t>(at>end ? at-end : 1,1,250))};
+    };
+    if (!session_) return {250,true};
+    keys.setExclusive(true);
+    if(const auto delay=releaseDue(keys,screen,now)) return {std::min(delay,250u)};
+    if (fighting_) {
+        TaskSwitches battle{};
+        battle.combat=true;
+        const auto activity=gameplay.step(owner,screen,keys,battle,options,&library,now);
+        if (activity.exclusive) return {activity.nextMs};
+        fighting_=false;
+        keys.setExclusive(true);
+    }
+    if (now<next_) return wait(next_);
+    const auto tick=session_->advance(game,screen,ocr,language,options.debug,options.daily,options.commission,options.claim,accounts,now);
+    if (tick.detail && *tick.detail) status_=std::wstring(L"ok-ap · ")+tick.detail;
+    if (tick.status!=Status::running) {
+        suspend(keys,screen,gameplay,ocr);
+        if (tick.status==Status::failed) session_->cancel();
+        session_.reset();
+        return {250,true,tick.status==Status::failed};
+    }
+    next_=realtime::nowMs()+tick.nextMs;
+    const auto& a=tick.action;
+    if (a.kind==Action::Kind::none) return wait(next_);
+    bool sent=false;
+    if (screen.stillCurrent()) switch (a.kind) {
+        case Action::Kind::key:
+            held_=static_cast<WORD>(a.value);
+            sent=keys.setTaskKey(held_,true);
+            if (!sent) held_=0;
+            break;
+        case Action::Kind::click:
+            if(session_->job()==6) sent=diagnostics::dispatchClick(game,a.position,options.debug.method);
+            else clicked_=sent=screen.press(a.position)==ClickResult::posted;
+            break;
+        case Action::Kind::scroll: sent=screen.scroll(a.position,a.value); break;
+        case Action::Kind::fight: fighting_=sent=true; break;
+        default: break;
+    }
+    session_->acknowledge(sent);
+    if (held_ || clicked_) { releaseAt_=realtime::nowMs()+a.holdMs; return wait(releaseAt_); }
+    return fighting_ ? ControllerTick{1} : wait(next_);
+}
+} // namespace lite::daily

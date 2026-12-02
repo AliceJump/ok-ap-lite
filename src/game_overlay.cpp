@@ -1,5 +1,7 @@
 #include "game_overlay.h"
 #include "option_editor.h"
+#include "overlay_items.h"
+#include "menu_tip.h"
 #include "menu_surface.h"
 #include "ui_canvas.h"
 
@@ -14,13 +16,15 @@
 namespace lite {
 namespace {
 constexpr wchar_t editorClass[] = L"OkApGameEditor", hudClass[] = L"OkApGameHud";
-constexpr int lockId = 401, pauseId = 402, closeId = 403, optionsId = 404, headerLockId = 405;
+constexpr int lockId = 401, pauseId = 402, closeId = 403, headerLockId = 405;
 constexpr int panelWidth = 172, headHeight = 28, rowHeight = 24, optHeight = 22, footerHeight = 34;
+constexpr int headerActionsWidth = 55;
 constexpr int capsuleHeight = 24;
 constexpr int taskCount = static_cast<int>(std::size(trayTasks));
 constexpr int panelCollapsedHeight = headHeight + 3 + taskCount * rowHeight + 3 + footerHeight;
 constexpr UINT repaint = WM_APP + 1, reflow = WM_APP + 2;
 constexpr UINT_PTR animTimerId = 7, idleTimerId = 8;
+constexpr UINT_PTR helpTimerId = 9, expireHelpTimerId = 10;
 constexpr ULONGLONG expandMs = 180, collapseMs = 150, widthMs = 160, nameInMs = 400;
 constexpr ULONGLONG pulseMs = 600, accMs = 160, hoverMs = 80, idleWaitMs = 4000, idleDimMs = 600;
 
@@ -41,16 +45,6 @@ bool gameArea(HWND game, RECT& r) {
 
 const TaskEntry* taskFor(int id) {
     for (const auto& t : trayTasks) if (t.id == id) return &t;
-    return nullptr;
-}
-
-int expanderId(const TaskEntry& task) {
-    return task.id == kStarId ? optionsId : 500 + task.id;
-}
-
-const TaskEntry* expanderTask(int id) {
-    for (const auto& task : trayTasks)
-        if (task.group != TaskGroup::none && id == expanderId(task)) return &task;
     return nullptr;
 }
 
@@ -154,9 +148,37 @@ struct GameOverlay::View {
     bool highContrast{};
     TaskSwitches tasks{};
     TaskOptions options{};
-    const TaskEntry* expandedTask{};
-    OptionList items;
-    int accordionHeight() const { return static_cast<int>(items.count) * optHeight; }
+    const overlay::Entry* expandedTask{};
+    std::vector<overlay::Entry> entries;
+    std::vector<int> items;
+    PanelPage page = PanelPage::triggers;
+    PanelCommands commands{};
+    overlay::Fields fields = overlay::Fields::normal;
+    OptionId choiceField{};
+    std::wstring choiceGroup;
+    std::wstring contextualHelp;
+    menu::HoverTip help;
+    int accordionHeight() const { return static_cast<int>(items.size()) * optHeight; }
+    int baseHeight() const {
+        return headHeight + 3 + static_cast<int>(entries.size()) * rowHeight + 3 + footerHeight;
+    }
+    const overlay::Entry* entryFor(int id, bool expander = false) const {
+        for (const auto& e : entries)
+            if (expander ? (e.group != TaskGroup::none && overlay::expanderId(e) == id) : e.id == id)
+                return &e;
+        return nullptr;
+    }
+    const wchar_t* subLabel(int id) const {
+        if (id == overlay::backId)
+            return fields == overlay::Fields::values && !choiceGroup.empty() ? choiceGroup.c_str()
+                                                                             : optionSpec(choiceField)->label;
+        if (id >= overlay::choiceFirst) {
+            const auto* choice = overlay::choice(id, choiceField);
+            return choice ? (id >= overlay::groupFirst ? choice->group : choice->label) : L"";
+        }
+        const auto* spec = optionSpec(static_cast<OptionId>(id));
+        return spec ? spec->label : L"";
+    }
     OverlayPosition* saved{};
     const bool* positionSaveFailed{};
     const bool* settingsSaveFailed{};
@@ -196,6 +218,10 @@ struct GameOverlay::View {
     BYTE idleAlpha{255};
 
     int px(int n) const { return MulDiv(n, dpi, 96); }
+    RECT headerAction(int right, int top, int id) const {
+        const int slot = id == closeId ? 0 : (id == headerLockId ? 1 : 2);
+        return {right - px(4 + 17 * (slot + 1)), top + px(3), right - px(4 + 17 * slot), top + px(25)};
+    }
     float scale() const { return dpi / 96.0f; }
 
     int selected() const {
@@ -203,15 +229,27 @@ struct GameOverlay::View {
         for (const auto& t : trayTasks) n += tasks.*t.enabled;
         return n;
     }
+    const wchar_t* runningName() const {
+        const int n = commands.runningOneTime;
+        return n > 0 && n <= static_cast<int>(std::size(panel::dailyItems)) ? panel::dailyItems[n - 1].name
+                                                                            : nullptr;
+    }
 
     bool checked(int id) const {
         if (const auto* t = taskFor(id)) return tasks.*t->enabled;
+        if (id >= overlay::choiceFirst && id < overlay::groupFirst) {
+            const auto* c = overlay::choice(id, choiceField);
+            return c && options.get(choiceField) == c->value;
+        }
+        if (id >= firstDailyId && id < firstDailyId + static_cast<int>(std::size(panel::dailyItems)))
+            return commands.runningOneTime == id - firstDailyId + 1;
         if (const auto* spec = optionSpec(static_cast<OptionId>(id)); spec && spec->visibleInMenu())
-            return options.get(spec->id) != 0;
+            return spec->isToggle() && options.get(spec->id) != 0;
         return false;
     }
 
     ~View() {
+        help.hide();
         if (window) {
             KillTimer(window, animTimerId);
             KillTimer(window, idleTimerId);
@@ -257,14 +295,24 @@ struct GameOverlay::View {
         if (!window) return;
         if (editing) {
             SetDlgItemTextW(window, pauseId, paused ? L"继续任务" : L"暂停任务");
-            for (const auto& task : trayTasks) {
+            const auto current = static_cast<int>(page);
+            const std::wstring name = std::wstring(overlay::categories[current]) + L"，切换到" +
+                                      overlay::categories[(current + 1) % 3];
+            SetDlgItemTextW(window, overlay::categoryId, name.c_str());
+            for (const auto& task : entries) {
+                if (task.kind == overlay::Kind::daily) {
+                    const auto label = std::wstring(task.name) + (checked(task.id) ? L"，停止" : L"");
+                    SetDlgItemTextW(window, task.id, label.c_str());
+                }
                 if (task.group == TaskGroup::none) continue;
                 const auto label = std::wstring(expanded && expandedTask == &task ? L"收起" : L"展开") + task.shortName + L"选项";
-                SetDlgItemTextW(window, expanderId(task), label.c_str());
+                SetDlgItemTextW(window, overlay::expanderId(task), label.c_str());
             }
         } else {
             std::wstring summary = L"ok-ap · ";
             if (paused) summary += L"已暂停";
+            else if (const auto* job = runningName())
+                summary += job;
             else if (!tasks.any()) summary += L"待机";
             else {
                 bool first = true;
@@ -283,7 +331,9 @@ struct GameOverlay::View {
         const int padX = px(10), gap = px(6), dotD = px(7);
         int contentW = 0;
         const int n = selected();
-        if (n > 0) {
+        if (const auto* job = runningName())
+            contentW = ui::textWidth(normal, job);
+        else if (n > 0) {
             const int sepW = ui::textWidth(normal, L" · ");
             bool first = true;
             for (const auto& t : trayTasks) {
@@ -344,7 +394,7 @@ struct GameOverlay::View {
     int desiredEditorHeight(int aw, int ah) const {
         (void)aw;
         const int accH = static_cast<int>(std::lround(px(accordionHeight()) * accProgress));
-        return std::min(px(panelCollapsedHeight) + accH, ah);
+        return std::min(px(baseHeight()) + std::min(accH, px(6 * optHeight)), ah);
     }
 
     RECT computeTargetRect(const RECT& area) const {
@@ -424,12 +474,11 @@ struct GameOverlay::View {
         highContrast = menu::palette().highContrast;
         if (editing) {
             if (!add(headerLockId, L"锁定浮层") || !add(closeId, L"关闭浮层")) return false;
-            for (const auto& t : trayTasks) {
-                if (!add(t.id, t.name)) return false;
-                if (t.group != TaskGroup::none && !add(expanderId(t), t.name)) return false;
-            }
+            if (!add(overlay::categoryId, L"切换分类") || !selectPage(page, commands.debug, false))
+                return false;
             if (!add(pauseId, L"暂停任务") || !add(lockId, L"锁定浮层")) return false;
-        }
+        } else if (morphSource)
+            entries = overlay::pageEntries(page, commands.debug);
         setFonts(GetDpiForWindow(window));
         setNames();
         for (int i = 0; i < taskCount; ++i) prevTaskOn[i] = tasks.*trayTasks[i].enabled;
@@ -446,7 +495,7 @@ struct GameOverlay::View {
             return false;
         const HWND fg = GetForegroundWindow();
         if (editing && (fg == game || fg == window) && SetForegroundWindow(window))
-            SetFocus(GetDlgItem(window, kDialogId));
+            SetFocus(GetDlgItem(window, entries.empty() ? overlay::categoryId : entries.front().id));
         syncAnimTimer();
         resetIdleTimer();
         return true;
@@ -466,7 +515,8 @@ struct GameOverlay::View {
             bounds.top = std::max<LONG>(area.top, bounds.top);
         }
         if (editing) {
-            const int fullContent = px(panelCollapsedHeight) + static_cast<int>(std::lround(px(accordionHeight()) * accProgress));
+            const int fullContent =
+                px(baseHeight()) + static_cast<int>(std::lround(px(accordionHeight()) * accProgress));
             maxScroll = std::max<int>(0, fullContent - (targetShape.bottom - targetShape.top));
             scroll = std::clamp(scroll, 0, maxScroll);
         } else {
@@ -491,35 +541,38 @@ struct GameOverlay::View {
             SetWindowPos(c, nullptr, ox + left, oy + y, std::max(1, right - left), std::max(1, h),
                          SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
         };
-        const int btnSz = px(22), marginR = px(6), btnTop = px(3) - scroll;
-        set(closeId, w - marginR - btnSz, btnTop, w - marginR, btnSz, true);
-        set(headerLockId, w - marginR - btnSz * 2 - px(2), btnTop, w - marginR - btnSz - px(2), btnSz, true);
-
-        const int pad = px(4), head = px(headHeight), row = px(rowHeight), optH = px(optHeight);
+        for (int id : {overlay::categoryId, headerLockId, closeId}) {
+            const auto r = headerAction(w, 0, id);
+            set(id, r.left, r.top, r.right, r.bottom - r.top, true);
+        }
+        const int pad = px(4), bodyStart = px(headHeight);
+        const int panelHeight =
+            morphActive ? targetShape.bottom - targetShape.top : windowBounds.bottom - windowBounds.top;
+        const int bodyBottom = std::max(bodyStart, panelHeight - px(footerHeight));
+        auto body = [&](int id, int x, int y, int right, int bottom, bool visible = true) {
+            const int top = std::max(y, bodyStart), last = std::min(bottom, bodyBottom);
+            set(id, x, top, right, last - top, visible && last > top);
+        };
+        const int row = px(rowHeight);
         const int accH = static_cast<int>(std::lround(px(accordionHeight()) * accProgress));
-        int y = head + px(3) - scroll;
-        for (int i = 0; i < taskCount; ++i) {
-            const auto& task = trayTasks[i];
-            const int right = task.group != TaskGroup::none ? w - pad - px(22) : w - pad;
-            set(trayTasks[i].id, pad, y, right, row, true);
-            if (task.group != TaskGroup::none) {
-                set(expanderId(task), w - pad - px(22), y, w - pad, row, true);
-                y += row;
-                if (expandedTask != &task) continue;
-                if (expanded) {
-                    for (int j = 0; j < static_cast<int>(items.count); ++j) {
-                        const int oyRow = y + j * optH;
-                        set(static_cast<int>(items[j]), pad, oyRow, w - pad, optH,
-                            accH > j * optH);
+        int y = bodyStart + px(3) - scroll;
+        for (const auto& e : entries) {
+            const int right = e.group != TaskGroup::none ? w - pad - px(22) : w - pad;
+            body(e.id, pad, y, right, y + row);
+            if (e.group != TaskGroup::none)
+                body(overlay::expanderId(e), right, y, w - pad, y + row);
+            y += row;
+            if (expandedTask == &e) {
+                if (expanded)
+                    for (std::size_t j = 0; j < items.size(); ++j) {
+                        const int top = y + px(static_cast<int>(j) * optHeight);
+                        const int bottom = y + px(static_cast<int>(j + 1) * optHeight);
+                        body(items[j], pad, top, w - pad, std::min(bottom, y + accH), top < y + accH);
                     }
-                }
                 y += accH;
-            } else {
-                y += row;
             }
         }
-        const int footY = y + px(3) + px(4);
-        const int mid = w / 2;
+        const int footY = panelHeight - px(footerHeight) + px(4), mid = w / 2;
         set(pauseId, px(6), footY, mid - px(2), px(24), true);
         set(lockId, mid + px(2), footY, w - px(6), px(24), true);
     }
@@ -536,83 +589,339 @@ struct GameOverlay::View {
     }
 
     void reveal(HWND child) {
-        if (!maxScroll) return;
-        RECT r{}, wr{};
-        GetWindowRect(child, &r);
-        GetWindowRect(window, &wr);
-        const int topBound = (morphActive ? (targetShape.top - wr.top) : 0) + px(headHeight);
-        const int botBound = morphActive ? (targetShape.bottom - wr.top) : (wr.bottom - wr.top);
-        MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&r), 2);
-        if (r.top < topBound) setScroll(scroll + r.top - topBound);
-        else if (r.bottom > botBound) setScroll(scroll + r.bottom - botBound);
-    }
-
-    bool syncOptionRows(const OptionList& next) {
-        for (auto id : items) {
-            if (next.contains(id)) continue;
-            if (HWND button = GetDlgItem(window, static_cast<int>(id))) {
-                if (button == hot) hot = nullptr;
-                if (button == GetFocus() && expandedTask) SetFocus(GetDlgItem(window, expanderId(*expandedTask)));
-                DestroyWindow(button);
+        if (!child || !maxScroll)
+            return;
+        const int id = GetDlgCtrlID(child), start = px(headHeight), row = px(rowHeight);
+        const int bottom = targetShape.bottom - targetShape.top - px(footerHeight);
+        int y = start + px(3), h = row;
+        bool found = false;
+        for (const auto& e : entries) {
+            if (id == e.id || (e.group != TaskGroup::none && id == overlay::expanderId(e))) {
+                found = true;
+                break;
+            }
+            y += row;
+            if (expandedTask == &e && expanded) {
+                auto it = std::find(items.begin(), items.end(), id);
+                if (it != items.end()) {
+                    const int j = static_cast<int>(it - items.begin());
+                    y += px(j * optHeight);
+                    h = px((j + 1) * optHeight) - px(j * optHeight);
+                    found = true;
+                    break;
+                }
+                y += px(static_cast<int>(items.size()) * optHeight);
             }
         }
-        for (auto id : next)
-            if (!GetDlgItem(window, static_cast<int>(id)) && !add(static_cast<int>(id), optionSpec(id)->label)) {
-                for (auto added : next)
-                    if (HWND button = GetDlgItem(window, static_cast<int>(added))) DestroyWindow(button);
-                items = {};
-                expanded = false;
-                return false;
-            }
-        items = next;
-        return true;
+        if (!found)
+            return;
+        if (y - scroll < start)
+            setScroll(y - start);
+        else if (y + h - scroll > bottom)
+            setScroll(y + h - bottom);
     }
 
-    void toggleOptions(const TaskEntry& task) {
+    void cancelHelp() {
+        if (window) {
+            KillTimer(window, helpTimerId);
+            KillTimer(window, expireHelpTimerId);
+        }
+        help.hide();
+    }
+    const wchar_t* helpFor(int id) {
+        if (id == static_cast<int>(OptionId::GameExecutable) && !options.gameExecutable.empty()) {
+            contextualHelp = std::wstring(optionSpec(OptionId::GameExecutable)->description) + L"\n" +
+                             options.gameExecutable;
+            return contextualHelp.c_str();
+        }
+        if (auto* e = entryFor(id))
+            return e->help;
+        if (auto* e = entryFor(id, true))
+            return e->help;
+        if (auto* spec = optionSpec(static_cast<OptionId>(id)))
+            return spec->description;
+        if (id == overlay::categoryId) {
+            constexpr const wchar_t* names[]{L"当前为常驻任务，点击切换到日常。",
+                                             L"当前为日常任务，点击切换到管理。",
+                                             L"当前为管理，点击切换到常驻任务。"};
+            return names[static_cast<int>(page)];
+        }
+        if (id == pauseId)
+            return L"暂停或继续全部任务。Ctrl+Alt+F11";
+        if (id == lockId || id == headerLockId)
+            return L"锁定面板并恢复操作游戏。Ctrl+Alt+F10";
+        if (id == closeId)
+            return L"关闭游戏内浮层。";
+        return nullptr;
+    }
+    void removeRow(int id) {
+        if (auto w = GetDlgItem(window, id)) {
+            if (w == hot) {
+                cancelHelp();
+                hot = nullptr;
+            }
+            if (GetFocus() == w)
+                SetFocus(GetDlgItem(window, overlay::categoryId));
+            DestroyWindow(w);
+        }
+    }
+    bool selectPage(PanelPage next, bool debug, bool focus) {
+        if (static_cast<unsigned>(next) > 2)
+            return false;
+        auto replacement = overlay::pageEntries(next, debug);
+        std::vector<int> added;
+        auto ensure = [&](int id, const wchar_t* name) {
+            if (GetDlgItem(window, id))
+                return true;
+            if (!add(id, name))
+                return false;
+            added.push_back(id);
+            return true;
+        };
+        for (const auto& e : replacement) {
+            if (!ensure(e.id, e.name) ||
+                (e.group != TaskGroup::none && !ensure(overlay::expanderId(e), e.name))) {
+                for (auto id : added)
+                    removeRow(id);
+                return false;
+            }
+        }
+        cancelHelp();
+        if (focus)
+            SetFocus(GetDlgItem(window, overlay::categoryId));
+        for (int id : items)
+            removeRow(id);
+        items.clear();
+        expanded = false;
+        expandedTask = nullptr;
+        fields = overlay::Fields::normal;
+        choiceGroup.clear();
+        accAnimating = false;
+        accProgress = accFrom = accTo = 0;
+        for (const auto& e : entries)
+            if (std::none_of(replacement.begin(), replacement.end(),
+                             [&](const auto& x) { return x.id == e.id; })) {
+                removeRow(e.id);
+                if (e.group != TaskGroup::none)
+                    removeRow(overlay::expanderId(e));
+            }
+        entries = std::move(replacement);
+        page = next;
+        scroll = 0;
+        setNames();
+        if (!IsRectEmpty(&work))
+            position(work, true);
+        if (focus && hot == GetDlgItem(window, overlay::categoryId))
+            SetTimer(window, helpTimerId, 500, nullptr);
+        return true;
+    }
+    bool syncOptionRows(const std::vector<int>& next) {
+        std::vector<int> added;
+        for (int id : next)
+            if (!GetDlgItem(window, id)) {
+                if (!add(id, subLabel(id))) {
+                    for (int created : added)
+                        removeRow(created);
+                    return false;
+                }
+                added.push_back(id);
+            }
+        for (int id : items)
+            if (std::find(next.begin(), next.end(), id) == next.end())
+                removeRow(id);
+        items = next;
+        for (int id : next)
+            SetDlgItemTextW(window, id, subLabel(id));
+        return true;
+    }
+    std::vector<int> nextFields() const {
+        return expandedTask ? overlay::subRows(*expandedTask, options, fields, choiceField, choiceGroup)
+                            : std::vector<int>{};
+    }
+    void toggleOptions(const overlay::Entry& task, bool animate = true) {
+        cancelHelp();
         const bool close = expanded && expandedTask == &task;
-        if (expandedTask != &task) accProgress = 0.0f;
+        if (expandedTask != &task)
+            accProgress = 0.f;
+        fields = overlay::Fields::normal;
+        choiceGroup.clear();
         if (close) {
-            const OptionList closingItems = items;
-            SetFocus(GetDlgItem(window, expanderId(task)));
+            auto previous = items;
             syncOptionRows({});
-            items = closingItems; // Keep the previous geometry for the collapse animation.
+            items = std::move(previous);
             expanded = false;
         } else {
+            const auto* previous = expandedTask;
             expandedTask = &task;
-            expanded = syncOptionRows(optionsFor(task.group, options));
+            if (!syncOptionRows(nextFields())) {
+                expandedTask = previous;
+                return;
+            }
+            expanded = true;
         }
         setNames();
         scroll = 0;
-        if (animationsAllowed(highContrast)) {
+        if (animate && animationsAllowed(highContrast)) {
             accFrom = accProgress;
-            accTo = expanded ? 1.0f : 0.0f;
+            accTo = expanded ? 1.f : 0.f;
             accStart = GetTickCount64();
             accAnimating = true;
             syncAnimTimer();
         } else {
-            accProgress = expanded ? 1.0f : 0.0f;
+            accProgress = expanded ? 1.f : 0.f;
             accAnimating = false;
         }
         position(work, true);
+        if (close)
+            SetFocus(GetDlgItem(window, overlay::expanderId(task)));
     }
-
+    void showFields(overlay::Fields mode, OptionId field, const wchar_t* group, int focus) {
+        if (!expanded || !expandedTask)
+            return;
+        cancelHelp();
+        const auto oldMode = fields;
+        const auto oldId = choiceField;
+        auto oldGroup = choiceGroup;
+        fields = mode;
+        choiceField = field;
+        choiceGroup = group ? group : L"";
+        if (!syncOptionRows(nextFields())) {
+            fields = oldMode;
+            choiceField = oldId;
+            choiceGroup = std::move(oldGroup);
+            return;
+        }
+        accAnimating = false;
+        accProgress = 1;
+        scroll = 0;
+        position(work, true);
+        if (auto button = GetDlgItem(window, focus)) {
+            reveal(button);
+            SetFocus(button);
+        }
+    }
+    void back() {
+        if (!expanded || !expandedTask)
+            return;
+        if (fields == overlay::Fields::values && !choiceGroup.empty()) {
+            const auto list = optionChoices(choiceField);
+            int focus = overlay::backId;
+            for (std::size_t i = 0; i < list.size(); ++i)
+                if (list[i].group && choiceGroup == list[i].group) {
+                    focus = overlay::groupFirst + static_cast<int>(i);
+                    break;
+                }
+            showFields(overlay::Fields::groups, choiceField, nullptr, focus);
+        } else if (fields != overlay::Fields::normal)
+            showFields(overlay::Fields::normal, choiceField, nullptr, static_cast<int>(choiceField));
+        else
+            toggleOptions(*expandedTask);
+    }
     void activate(int id) {
-        if (const auto* task = expanderTask(id)) { toggleOptions(*task); return; }
+        cancelHelp();
+        if (id == overlay::categoryId) {
+            const auto next = static_cast<PanelPage>((static_cast<int>(page) + 1) % 3);
+            if (selectPage(next, commands.debug, true))
+                SendMessageW(owner, kPanelPageChanged, static_cast<WPARAM>(next), 0);
+            return;
+        }
+        if (const auto* task = entryFor(id, true)) {
+            toggleOptions(*task);
+            return;
+        }
         if (id == lockId || id == headerLockId || id == closeId) {
             PostMessageW(owner, id == closeId ? kOverlayClose : kOverlayLock, 0, 0);
             return;
         }
-        if (id == pauseId) { SendMessageW(owner, kOverlayPause, 0, 0); return; }
-        if (taskFor(id)) { SendMessageW(owner, kPanelToggle, id, 0); return; }
-        if (const auto* s = optionSpec(static_cast<OptionId>(id)); s && s->visibleInMenu()) {
-            if (s->id == OptionId::CharacterLibrary) PostMessageW(owner, kOpenCharacters, 0, 0);
-            else if (s->isToggle()) SendMessageW(owner, kPanelOption, id, !checked(id));
+        if (id == pauseId) {
+            SendMessageW(owner, kOverlayPause, 0, 0);
+            return;
+        }
+        if (const auto* e = entryFor(id)) {
+            if (e->kind == overlay::Kind::trigger)
+                SendMessageW(owner, kPanelToggle, id, 0);
+            else if (e->kind == overlay::Kind::daily) {
+                const int job = id - firstDailyId + 1;
+                if (!commands.runningOneTime || commands.runningOneTime == job)
+                    PostMessageW(owner, kRunOneTime, job, 0);
+            } else if (id == kGeneralRow)
+                toggleOptions(*e);
+            else
+                PostMessageW(owner, id == kCharactersRow ? kOpenCharacters : kManageSettings, id, 0);
+            return;
+        }
+        if (!expanded || std::find(items.begin(), items.end(), id) == items.end())
+            return;
+        if (id == overlay::backId) {
+            back();
+            return;
+        }
+        if (id >= overlay::choiceFirst) {
+            const auto* c = overlay::choice(id, choiceField);
+            if (!c)
+                return;
+            if (id >= overlay::groupFirst)
+                showFields(overlay::Fields::values, choiceField, c->group, overlay::backId);
             else {
-                const HWND host = owner;
-                const auto value = editOptionNumber(window, *s, options.get(s->id));
-                if (value && IsWindow(host)) SendMessageW(host, kPanelOption, id, *value);
+                const HWND sender = window;
+                const auto field = choiceField;
+                if (SendMessageW(owner, kPanelOption, static_cast<WPARAM>(field), c->value) &&
+                    IsWindow(sender) &&
+                    GetWindowLongPtrW(sender, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(this))
+                    showFields(overlay::Fields::normal, field, nullptr, static_cast<int>(field));
+            }
+            return;
+        }
+        const auto* spec = optionSpec(static_cast<OptionId>(id));
+        if (!spec || !spec->visibleInMenu())
+            return;
+        if (spec->editor == EditorKind::command) {
+            PostMessageW(owner, spec->id == OptionId::CharacterLibrary ? kOpenCharacters : kManageSettings, id,
+                         0);
+        } else if (spec->editor == EditorKind::choice) {
+            const auto choices = optionChoices(spec->id);
+            if (!choices.empty())
+                showFields(choices[0].group ? overlay::Fields::groups : overlay::Fields::values, spec->id,
+                           nullptr, overlay::backId);
+        } else if (spec->isToggle())
+            SendMessageW(owner, kPanelOption, id, !checked(id));
+        else {
+            const HWND host = owner, sender = window;
+            if (spec->editor == EditorKind::text) {
+                if (const auto* current = options.text(spec->id)) {
+                    auto value = editOptionText(sender, *spec, *current);
+                    if (value && IsWindow(sender) && IsWindow(host))
+                        sendTextOption(host, sender, spec->id, *value);
+                }
+            } else {
+                auto value = editOptionNumber(sender, *spec, options.get(spec->id));
+                if (value && IsWindow(sender) && IsWindow(host))
+                    SendMessageW(host, kPanelOption, id, *value);
             }
         }
+    }
+    void moveFocus(int id, WPARAM key) {
+        std::vector<int> sequence{overlay::categoryId};
+        for (const auto& e : entries) {
+            sequence.push_back(e.id);
+            if (expanded && expandedTask == &e)
+                sequence.insert(sequence.end(), items.begin(), items.end());
+        }
+        sequence.push_back(pauseId);
+        sequence.push_back(lockId);
+        auto it = std::find(sequence.begin(), sequence.end(), id);
+        int i = it == sequence.end() ? 0 : static_cast<int>(it - sequence.begin());
+        const int n = static_cast<int>(sequence.size());
+        if (key == VK_HOME)
+            i = 0;
+        else if (key == VK_END)
+            i = n - 1;
+        else
+            i = (i + (key == VK_UP ? n - 1 : 1)) % n;
+        auto next = GetDlgItem(window, sequence[i]);
+        reveal(next);
+        if (next)
+            SetFocus(next);
     }
 
     void moved() {
@@ -663,14 +972,20 @@ struct GameOverlay::View {
         const float dotR = 3.5f * s;
         const float dotCx = box.left + 10.0f * s + dotR;
         const float dotCy = (box.top + box.bottom) * 0.5f;
-        const COLORREF dotCol = (paused || *statusText()) ? col.amber : (tasks.any() ? col.green : col.muted);
+        const COLORREF dotCol =
+            (paused || *statusText()) ? col.amber : (tasks.any() || runningName() ? col.green : col.muted);
         c.fillCircle(dotCx, dotCy, dotR, dotCol, contentAlpha);
         drawPulse(c, dotCx, dotCy, dotR, col, now);
 
         int x = box.left + px(10 + 7 + 6);
         const int y0 = box.top, y1 = box.bottom;
         const int n = selected();
-        if (n > 0) {
+        if (const auto* job = runningName()) {
+            const int w = ui::textWidth(normal, job);
+            c.text({x, y0, x + w + 2, y1}, job, normal, col.ink, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                   contentAlpha);
+            x += w;
+        } else if (n > 0) {
             const int sepW = ui::textWidth(normal, L" · ");
             const unsigned baseNameAlpha = paused ? (contentAlpha * 140u + 127u) / 255u : contentAlpha;
             bool first = true;
@@ -727,7 +1042,7 @@ struct GameOverlay::View {
         const float s = scale();
         const int w = box.right - box.left;
         const int head = px(headHeight);
-        const int hy0 = box.top - scroll;
+        const int hy0 = box.top;
         const int hy1 = hy0 + head;
 
         // Header
@@ -752,7 +1067,7 @@ struct GameOverlay::View {
             c.fillCircle(dotCx, headCy, dotR, dotCol, contentAlpha);
             drawPulse(c, dotCx, headCy, dotR, col, now);
 
-            const int btnAreaL = box.left + w - px(54);
+            const int btnAreaL = box.left + w - px(headerActionsWidth);
             if (hasWarn) {
                 const int stL = static_cast<int>(std::lround(dotCx + dotR + 5.0f * s));
                 if (stL < btnAreaL) {
@@ -761,44 +1076,45 @@ struct GameOverlay::View {
                 }
             }
 
-            // Header icon buttons: headerLockId (405) & closeId (403)
-            const int btnSz = px(22), marginR = px(6), btnTop = hy0 + px(3);
-            const RECT lockRect{box.left + w - marginR - btnSz * 2 - px(2), btnTop, box.left + w - marginR - btnSz - px(2), btnTop + btnSz};
-            const RECT closeRect{box.left + w - marginR - btnSz, btnTop, box.left + w - marginR, btnTop + btnSz};
-            HWND lockBtn = GetDlgItem(window, headerLockId);
-            HWND closeBtn = GetDlgItem(window, closeId);
-            HWND focused = GetFocus();
-            auto drawIconBtn = [&](RECT r, HWND btn, bool isClose) {
-                const bool hov = (btn && hot == btn) || (btn && focused == btn);
-                if (hov) c.fillRound(r, 5.0f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
-                const COLORREF ic = (col.highContrast && hov) ? col.onAccent : (hov ? col.ink : col.muted);
-                const float cx = (r.left + r.right) * 0.5f, cy = (r.top + r.bottom) * 0.5f;
-                if (isClose) {
-                    c.line(cx - 3.5f * s, cy - 3.5f * s, cx + 3.5f * s, cy + 3.5f * s, 1.3f * s, ic, contentAlpha);
-                    c.line(cx + 3.5f * s, cy - 3.5f * s, cx - 3.5f * s, cy + 3.5f * s, 1.3f * s, ic, contentAlpha);
-                } else {
-                    drawPadlock(c, cx, cy, s, ic, contentAlpha);
+            for (int id : {overlay::categoryId, headerLockId, closeId}) {
+                const RECT rect = headerAction(box.right, hy0, id);
+                const auto button = GetDlgItem(window, id);
+                const bool highlighted = button && (hot == button || GetFocus() == button);
+                if (highlighted)
+                    c.fillRound(rect, 4.f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
+                const auto ink = col.highContrast && highlighted ? col.onAccent : col.muted;
+                const float cx = (rect.left + rect.right) * .5f, cy = (rect.top + rect.bottom) * .5f;
+                if (id == closeId) {
+                    c.line(cx - 3.5f * s, cy - 3.5f * s, cx + 3.5f * s, cy + 3.5f * s, 1.3f * s, ink,
+                           contentAlpha);
+                    c.line(cx + 3.5f * s, cy - 3.5f * s, cx - 3.5f * s, cy + 3.5f * s, 1.3f * s, ink,
+                           contentAlpha);
+                } else if (id == headerLockId)
+                    drawPadlock(c, cx, cy, s, ink, contentAlpha);
+                else {
+                    const float thick = 1.2f * s;
+                    c.line(cx - 5 * s, cy - 2 * s, cx + 4 * s, cy - 2 * s, thick, ink, contentAlpha);
+                    c.line(cx + 1.5f * s, cy - 4.5f * s, cx + 4 * s, cy - 2 * s, thick, ink, contentAlpha);
+                    c.line(cx + 4 * s, cy + 2 * s, cx - 5 * s, cy + 2 * s, thick, ink, contentAlpha);
+                    c.line(cx - 5 * s, cy + 2 * s, cx - 2.5f * s, cy + 4.5f * s, thick, ink, contentAlpha);
                 }
-            };
-            drawIconBtn(lockRect, lockBtn, false);
-            drawIconBtn(closeRect, closeBtn, true);
+            }
 
             // Header bottom hairline
             c.fillRect({box.left + px(4), hy1 - 1, box.right - px(4), hy1}, col.edge,
                        (col.edgeAlpha * contentAlpha + 127u) / 255u);
         }
 
-        // Body clip below header
-        RECT bodyClip{box.left, std::max<LONG>(box.top, hy1), box.right, box.bottom};
+        const int bodyStart = hy1;
+        RECT bodyClip{box.left, std::max<LONG>(box.top, bodyStart), box.right, box.bottom - px(footerHeight)};
         c.setClip(bodyClip);
 
-        const int pad = px(4), row = px(rowHeight), optH = px(optHeight);
+        const int pad = px(4), row = px(rowHeight);
         const int accH = static_cast<int>(std::lround(px(accordionHeight()) * accProgress));
-        int y = hy1 + px(3);
+        int y = bodyStart + px(3) - scroll;
         HWND focused = GetFocus();
 
-        for (int i = 0; i < taskCount; ++i) {
-            const auto& t = trayTasks[i];
+        for (const auto& t : entries) {
             HWND rowWin = GetDlgItem(window, t.id);
             const int rowRight = (t.group != TaskGroup::none) ? box.right - pad - px(22) : box.right - pad;
             const RECT r{box.left + pad, y, rowRight, y + row};
@@ -811,13 +1127,32 @@ struct GameOverlay::View {
                             static_cast<unsigned>((col.hoverAlpha * contentAlpha * hAlpha) / 255.0f + 0.5f));
             }
             const float cy = (r.top + r.bottom) * 0.5f;
-            drawCheckbox(c, r.left + 11.5f * s, cy, s, checked(t.id), col, contentAlpha);
-            const COLORREF textCol = (col.highContrast && (hov || foc)) ? col.onAccent : col.ink;
-            c.text({r.left + px(22), r.top, r.right - px(4), r.bottom}, t.name, normal, textCol,
+            int labelOffset = 8, trail = 4;
+            COLORREF textCol = (col.highContrast && (hov || foc)) ? col.onAccent : col.ink;
+            if (t.kind == overlay::Kind::trigger) {
+                drawCheckbox(c, r.left + 11.5f * s, cy, s, checked(t.id), col, contentAlpha);
+                labelOffset = 22;
+            } else if (t.kind == overlay::Kind::daily) {
+                labelOffset = 22;
+                if (checked(t.id)) {
+                    c.fillRound({r.left + px(8), static_cast<LONG>(cy) - px(3), r.left + px(15),
+                                 static_cast<LONG>(cy) + px(4)},
+                                1.3f * s, col.amber, contentAlpha);
+                    trail = 29;
+                    c.text({r.right - px(trail), r.top, r.right - px(3), r.bottom}, L"停止", small, col.amber,
+                           DT_SINGLELINE | DT_VCENTER | DT_RIGHT, contentAlpha);
+                } else {
+                    if (commands.runningOneTime)
+                        textCol = col.muted;
+                    drawPlayTri(c, r.left + 11.f * s, cy, s, commands.runningOneTime ? col.muted : col.accent,
+                                contentAlpha);
+                }
+            }
+            c.text({r.left + px(labelOffset), r.top, r.right - px(trail), r.bottom}, t.name, normal, textCol,
                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
 
             if (t.group != TaskGroup::none) {
-                HWND optBtn = GetDlgItem(window, expanderId(t));
+                HWND optBtn = GetDlgItem(window, overlay::expanderId(t));
                 const RECT cr{box.right - pad - px(22), y, box.right - pad, y + row};
                 const bool chov = optBtn && hot == optBtn;
                 const bool cfoc = optBtn && focused == optBtn;
@@ -848,10 +1183,11 @@ struct GameOverlay::View {
                 if (accH > 0) {
                     RECT accClip{box.left, std::max<LONG>(bodyClip.top, y), box.right, std::min<LONG>(bodyClip.bottom, y + accH)};
                     c.setClip(accClip);
-                    for (int j = 0; j < static_cast<int>(items.count); ++j) {
-                        const auto oid = items[j];
-                        const auto* spec = optionSpec(oid);
-                        const RECT orow{box.left + pad, y + j * optH, box.right - pad, y + (j + 1) * optH};
+                    for (int j = 0; j < static_cast<int>(items.size()); ++j) {
+                        const int oid = items[j];
+                        const auto* spec = optionSpec(static_cast<OptionId>(oid));
+                        const RECT orow{box.left + pad, y + px(j * optHeight), box.right - pad,
+                                        y + px((j + 1) * optHeight)};
                         HWND ob = GetDlgItem(window, static_cast<int>(oid));
                         const bool ohov = ob && hot == ob;
                         const bool ofoc = ob && focused == ob;
@@ -859,20 +1195,45 @@ struct GameOverlay::View {
                             c.fillRound(orow, 5.0f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
                         }
                         const float ocy = (orow.top + orow.bottom) * 0.5f;
-                        if (spec->isToggle() && checked(static_cast<int>(oid))) {
+                        if (checked(oid)) {
                             const float ckX = orow.left + 12.0f * s;
                             c.line(ckX - 2.8f * s, ocy + 0.2f * s, ckX - 0.6f * s, ocy + 2.4f * s, 1.3f * s, col.accent, contentAlpha);
                             c.line(ckX - 0.6f * s, ocy + 2.4f * s, ckX + 3.0f * s, ocy - 2.2f * s, 1.3f * s, col.accent, contentAlpha);
                         }
                         const COLORREF oc = (col.highContrast && (ohov || ofoc)) ? col.onAccent : col.ink;
-                        const int trailing = spec->isToggle() || oid == OptionId::CharacterLibrary ? 0 : px(34);
+                        std::wstring value;
+                        if (oid == overlay::backId) {
+                            const float x = orow.left + 12 * s;
+                            c.line(x + s, ocy - 3 * s, x - 2 * s, ocy, s, col.accent, contentAlpha);
+                            c.line(x - 2 * s, ocy, x + s, ocy + 3 * s, s, col.accent, contentAlpha);
+                        } else if (oid >= overlay::groupFirst)
+                            value = L"›";
+                        else if (spec && !spec->isToggle()) {
+                            if (spec->editor == EditorKind::choice)
+                                value = optionChoiceLabel(spec->id, options.get(spec->id));
+                            else if (spec->editor == EditorKind::text) {
+                                const auto* current = options.text(spec->id);
+                                value = current && !current->empty() ? L"已设置" : L"编辑";
+                            } else if (spec->id == OptionId::GameExecutable &&
+                                       !options.gameExecutable.empty()) {
+                                const auto slash = options.gameExecutable.find_last_of(L"\\/");
+                                value =
+                                    options.gameExecutable.substr(slash == std::wstring::npos ? 0 : slash + 1);
+                            } else if (spec->editor == EditorKind::command)
+                                value = L"›";
+                            else
+                                value = optionNumberText(*spec, options.get(spec->id));
+                        }
+                        const int trailing =
+                            value.empty() ? 0 : std::min(px(55), ui::textWidth(small, value.c_str()) + px(8));
                         if (trailing) {
-                            const auto value = std::to_wstring(options.get(oid));
-                            c.text({orow.right - trailing, orow.top, orow.right - px(6), orow.bottom}, value.c_str(),
-                                   small, oc, DT_SINGLELINE | DT_VCENTER | DT_RIGHT, contentAlpha);
+                            c.text({orow.right - trailing, orow.top, orow.right - px(6), orow.bottom},
+                                   value.c_str(), small, oc,
+                                   DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS, contentAlpha);
                         }
                         c.text({orow.left + px(22), orow.top, orow.right - px(4) - trailing, orow.bottom},
-                               spec->label, normal, oc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
+                               subLabel(oid), normal, oc,
+                               DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
                     }
                     c.setClip(bodyClip);
                 }
@@ -883,7 +1244,8 @@ struct GameOverlay::View {
         }
 
         // Footer buttons
-        const int footY = y + px(3) + px(4);
+        c.setClip(box);
+        const int footY = box.bottom - px(footerHeight) + px(4);
         const int mid = box.left + w / 2;
         const RECT pRect{box.left + px(6), footY, mid - px(2), footY + px(24)};
         const RECT lRect{mid + px(2), footY, box.right - px(6), footY + px(24)};
@@ -933,10 +1295,10 @@ struct GameOverlay::View {
                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
 
         if (maxScroll > 0) {
-            const int areaH = box.bottom - hy1;
+            const int areaH = std::max<int>(1, bodyClip.bottom - bodyStart);
             const int contentH = areaH + maxScroll;
             const int thumb = std::max(px(6), areaH * areaH / std::max(1, contentH));
-            const int sy = hy1 + scroll * (areaH - thumb) / maxScroll;
+            const int sy = bodyStart + scroll * (areaH - thumb) / maxScroll;
             c.fillRect({box.right - px(2), sy, box.right, sy + thumb}, col.muted, (160u * contentAlpha + 127u) / 255u);
         }
         c.clearClip();
@@ -947,6 +1309,8 @@ struct GameOverlay::View {
             const ULONGLONG dur = editing ? expandMs : collapseMs;
             if (now - morphStart >= dur) {
                 morphActive = false;
+                if (!editing)
+                    std::vector<overlay::Entry>().swap(entries);
                 if (!dragging) position(work, true);
             }
         }
@@ -1077,14 +1441,23 @@ struct GameOverlay::View {
         if (msg == BM_GETCHECK) return self->checked(GetDlgCtrlID(row)) ? BST_CHECKED : BST_UNCHECKED;
         if (msg == BM_CLICK) { self->activate(GetDlgCtrlID(row)); return 0; }
         if (msg == WM_MOUSEMOVE && self->hot != row) {
+            self->cancelHelp();
             self->hot = row;
             self->hotSince = GetTickCount64();
             TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, row, 0};
             TrackMouseEvent(&t);
             self->syncAnimTimer();
             self->invalidate();
+            if (self->helpFor(GetDlgCtrlID(row)))
+                SetTimer(self->window, helpTimerId, 500, nullptr);
+        }
+        if (msg == WM_MOUSEMOVE && self->help.window()) {
+            POINT cursor{};
+            if (GetCursorPos(&cursor))
+                self->help.moveTo(cursor);
         }
         if (msg == WM_MOUSELEAVE && self->hot == row) {
+            self->cancelHelp();
             self->hot = nullptr;
             self->syncAnimTimer();
             self->invalidate();
@@ -1093,23 +1466,45 @@ struct GameOverlay::View {
         if (msg == WM_KILLFOCUS) self->invalidate();
         if (msg == WM_GETDLGCODE) {
             auto* key = reinterpret_cast<const MSG*>(lp);
-            if (key && (key->wParam == VK_ESCAPE || key->wParam == VK_RETURN || key->wParam == VK_LEFT || key->wParam == VK_RIGHT))
+            if (key && (key->wParam == VK_ESCAPE || key->wParam == VK_RETURN || key->wParam == VK_LEFT ||
+                        key->wParam == VK_RIGHT || key->wParam == VK_UP || key->wParam == VK_DOWN ||
+                        key->wParam == VK_HOME || key->wParam == VK_END))
                 return DLGC_WANTMESSAGE;
         }
         if (msg == WM_KEYDOWN) {
+            self->cancelHelp();
             const int id = GetDlgCtrlID(row);
             if (wp == VK_ESCAPE) { PostMessageW(self->owner, kOverlayLock, 0, 0); return 0; }
             if (wp == VK_RETURN) { if (!(lp & (1L << 30))) self->activate(id); return 0; }
             if (wp == VK_RIGHT) {
-                const auto* task = taskFor(id);
-                if (!task) task = expanderTask(id);
+                auto* task = self->entryFor(id);
+                if (!task)
+                    task = self->entryFor(id, true);
                 if (task && task->group != TaskGroup::none) {
-                    if (!self->expanded || self->expandedTask != task) self->toggleOptions(*task);
-                    if (self->items.count) SetFocus(GetDlgItem(self->window, static_cast<int>(self->items[0])));
+                    if (!self->expanded || self->expandedTask != task)
+                        self->toggleOptions(*task, false);
+                    if (!self->items.empty()) {
+                        const auto next = GetDlgItem(self->window, self->items.front());
+                        self->reveal(next);
+                        SetFocus(next);
+                    }
+                    return 0;
+                }
+                if ((id >= overlay::groupFirst) ||
+                    (optionSpec(static_cast<OptionId>(id)) &&
+                     optionSpec(static_cast<OptionId>(id))->editor == EditorKind::choice)) {
+                    self->activate(id);
                     return 0;
                 }
             }
-            if (wp == VK_LEFT && self->expanded) { self->toggleOptions(*self->expandedTask); return 0; }
+            if (wp == VK_LEFT && self->expanded) {
+                self->back();
+                return 0;
+            }
+            if (wp == VK_UP || wp == VK_DOWN || wp == VK_HOME || wp == VK_END) {
+                self->moveFocus(id, wp);
+                return 0;
+            }
         }
         return CallWindowProcW(self->standardButton, row, msg, wp, lp);
     }
@@ -1127,6 +1522,20 @@ struct GameOverlay::View {
                 self->paint();
                 return 0;
             case WM_TIMER:
+                if (wp == helpTimerId) {
+                    KillTimer(w, helpTimerId);
+                    POINT pt{};
+                    if (self->hot && GetCursorPos(&pt) && WindowFromPoint(pt) == self->hot) {
+                        if (auto* desc = self->helpFor(GetDlgCtrlID(self->hot));
+                            desc && self->help.show(self->hot, pt, desc, menu::palette()))
+                            SetTimer(w, expireHelpTimerId, 7000, nullptr);
+                    }
+                    return 0;
+                }
+                if (wp == expireHelpTimerId) {
+                    self->cancelHelp();
+                    return 0;
+                }
                 if (wp == animTimerId) {
                     self->stepAnimations(GetTickCount64());
                     self->dirty = false;
@@ -1176,8 +1585,9 @@ struct GameOverlay::View {
                            self->targetShape.right - wr.left, self->targetShape.bottom - wr.top}
                     : RECT{0, 0, wr.right - wr.left, wr.bottom - wr.top};
                 if (!PtInRect(&localShape, p)) return HTTRANSPARENT;
-                if (p.y >= localShape.top && p.y < localShape.top + self->px(headHeight) - self->scroll &&
-                    p.x < localShape.right - self->px(54)) return HTCAPTION;
+                if (p.y >= localShape.top && p.y < localShape.top + self->px(headHeight) &&
+                    p.x < localShape.right - self->px(headerActionsWidth))
+                    return HTCAPTION;
                 break;
             }
             case WM_COMMAND:
@@ -1194,6 +1604,7 @@ struct GameOverlay::View {
                 if (LOWORD(wp) == SB_TOP) self->setScroll(0);
                 return 0;
             case WM_ENTERSIZEMOVE: {
+                self->cancelHelp();
                 bool snap = false;
                 if (self->morphActive) {
                     self->morphActive = false;
@@ -1295,8 +1706,9 @@ void GameOverlay::setPosition(OverlayPosition position) {
     }
 }
 
-bool GameOverlay::show(HWND owner, HWND game, bool editing, const TaskSwitches& tasks, const TaskOptions& options,
-                       bool paused, bool lockKeyAvailable, bool pauseKeyAvailable) {
+bool GameOverlay::show(HWND owner, HWND game, bool editing, const TaskSwitches& tasks,
+                       const TaskOptions& options, bool paused, bool lockKeyAvailable, bool pauseKeyAvailable,
+                       PanelCommands commands) {
     RECT area{};
     if (!owner || !gameArea(game, area)) { hide(); return false; }
     bool fresh = !view_ || !view_->window || view_->owner != owner || view_->game != game || view_->editing != editing;
@@ -1321,17 +1733,23 @@ bool GameOverlay::show(HWND owner, HWND game, bool editing, const TaskSwitches& 
         view_->settingsSaveFailed = &settingsSaveFailed_;
         view_->status = &status_;
     }
-    update(tasks, options, paused, lockKeyAvailable, pauseKeyAvailable);
+    update(tasks, options, paused, lockKeyAvailable, pauseKeyAvailable, commands);
     if (fresh && !view_->create(area, hasMorph ? &morphRect : nullptr)) { hide(); return false; }
     if (!fresh) view_->position(area);
     return true;
 }
 
 void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, bool paused,
-                         bool lockKeyAvailable, bool pauseKeyAvailable) {
+                         bool lockKeyAvailable, bool pauseKeyAvailable, PanelCommands commands) {
     if (!view_) return;
     auto& v = *view_;
     bool changed = v.paused != paused || v.lockKey != lockKeyAvailable || v.pauseKey != pauseKeyAvailable;
+    changed |= v.commands.runningOneTime != commands.runningOneTime;
+    const bool hostPageChanged = commands.page != v.commands.page;
+    const bool debugChanged = commands.debug != v.commands.debug;
+    v.commands = commands;
+    if (!v.window && static_cast<unsigned>(commands.page) < 3)
+        v.page = commands.page;
     bool tasksChanged = false;
     const auto now = GetTickCount64();
     for (int i = 0; i < taskCount; ++i) {
@@ -1346,18 +1764,33 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
             }
         }
     }
-    if (v.expanded) {
-        const auto next = optionsFor(v.expandedTask->group, options);
-        if (!(v.items == next)) {
-            v.syncOptionRows(next);
-            v.position(v.work, true);
+    if (v.editing) {
+        if (v.expanded) {
+            for (int id : v.items)
+                if (const auto* spec = optionSpec(static_cast<OptionId>(id))) {
+                    changed |= v.options.get(spec->id) != options.get(spec->id);
+                    if (const auto* text = options.text(spec->id))
+                        changed |= *text != *v.options.text(spec->id);
+                }
+            if (v.fields != overlay::Fields::normal)
+                changed |= v.options.get(v.choiceField) != options.get(v.choiceField);
+        }
+        v.options = options;
+        if (v.window &&
+            ((hostPageChanged && v.page != commands.page) || (debugChanged && v.page == PanelPage::daily))) {
+            v.selectPage(hostPageChanged ? commands.page : v.page, commands.debug, false);
             changed = true;
         }
-        for (auto id : next) changed |= v.options.get(id) != options.get(id);
+        if (v.window && v.expanded) {
+            const auto next = v.nextFields();
+            if (next != v.items && v.syncOptionRows(next)) {
+                v.position(v.work, true);
+                changed = true;
+            }
+        }
     }
     const bool becamePaused = !v.paused && paused;
     v.tasks = tasks;
-    v.options = options;
     v.paused = paused;
     v.lockKey = lockKeyAvailable;
     v.pauseKey = pauseKeyAvailable;

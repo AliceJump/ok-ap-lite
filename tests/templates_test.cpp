@@ -181,7 +181,7 @@ int testPickupRows(const std::filesystem::path& fixtureDirectory) {
         }
         for (int width : {1280, 1536, 1920, 2560}) {
             ScaledFrame frame(scene, 1920, 1080, width);
-            if (!frame.ready || canPickUp(frame) != item.expected || frame.reads != 1) {
+            if (!frame.ready || hasPickupPrompt(frame) != item.expected || frame.reads != 1) {
                 std::fprintf(stderr, "pickup at width %d: key row %d, resource row %d, expected %d, reads %d\n",
                              width, item.keyRow, item.collectRow, int(item.expected), frame.reads);
                 return 1;
@@ -290,7 +290,7 @@ int main(int argc, char** argv) {
     Screen empty({0, 0, 1, 1});
     if (findTemplate(empty, "unknown") || empty.reads != 0) return fail("unknown", "captured pixels");
     if (findTemplate(empty, "skip_dialog")) return fail("skip_dialog", "unavailable capture");
-    if (canPickUp(empty)) return fail("pickup", "unavailable capture");
+    if (hasPickupPrompt(empty)) return fail("pickup", "unavailable capture");
     if (realScenes(fixtureDirectory)) return 1;
     std::puts("Matched eight native templates at four GDI client widths and rejected unselected pickup rows.");
     return 0;

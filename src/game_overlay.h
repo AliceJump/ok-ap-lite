@@ -17,7 +17,7 @@ public:
     GameOverlay& operator=(const GameOverlay&) = delete;
 
     bool show(HWND owner, HWND game, bool editing, const TaskSwitches& tasks, const TaskOptions& options,
-              bool paused, bool lockKeyAvailable, bool pauseKeyAvailable);
+              bool paused, bool lockKeyAvailable, bool pauseKeyAvailable, PanelCommands commands = {});
     void hide();
     void setPosition(OverlayPosition position);
     // Clear only after an overlay.ini write that includes the current position.
@@ -25,8 +25,8 @@ public:
     bool positionSaveFailed() const { return positionSaveFailed_; }
     void setSettingsSaveFailed(bool failed);
     void setStatus(const wchar_t* title);
-    void update(const TaskSwitches& tasks, const TaskOptions& options, bool paused,
-                bool lockKeyAvailable, bool pauseKeyAvailable);
+    void update(const TaskSwitches& tasks, const TaskOptions& options, bool paused, bool lockKeyAvailable,
+                bool pauseKeyAvailable, PanelCommands commands = {});
     bool owns(HWND window) const;
     HWND editorWindow() const;
 

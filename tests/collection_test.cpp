@@ -1,0 +1,260 @@
+#include "pickup.h"
+#include "collection/rules.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <stdexcept>
+#include <thread>
+#include <windows.h>
+#include <gdiplus.h>
+#undef min
+#undef max
+
+namespace {
+using namespace lite;
+using namespace std::chrono_literals;
+namespace fs = std::filesystem;
+void require(bool condition, const char* why) {
+    if (!condition)
+        throw std::runtime_error(why);
+}
+
+struct ImageFile {
+    int w{}, h{};
+    std::vector<std::uint32_t> pixels;
+    explicit ImageFile(const fs::path& path) {
+        Gdiplus::Bitmap b(path.c_str());
+        require(b.GetLastStatus() == Gdiplus::Ok, "image fixture not found");
+        w = static_cast<int>(b.GetWidth());
+        h = static_cast<int>(b.GetHeight());
+        Gdiplus::BitmapData bits{};
+        Gdiplus::Rect area(0, 0, w, h);
+        require(b.LockBits(&area, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bits) == Gdiplus::Ok,
+                "decode fixture");
+        pixels.resize(std::size_t(w) * h);
+        for (int y = 0; y < h; ++y) {
+            auto* row = static_cast<const unsigned char*>(bits.Scan0) + y * bits.Stride;
+            std::copy_n(reinterpret_cast<const std::uint32_t*>(row), w, pixels.data() + y * w);
+        }
+        b.UnlockBits(&bits);
+    }
+};
+class Frame : public Reader {
+public:
+    Frame() : pixels(1920 * 1080) {}
+    void paste(const ImageFile& shot, int atX = 1064, int atY = 541, int fromY = 0, int hh = -1) {
+        if (hh < 0)
+            hh = shot.h;
+        for (int y = 0; y < hh; ++y)
+            std::copy_n(shot.pixels.data() + (fromY + y) * shot.w, shot.w,
+                        pixels.data() + (atY + y) * 1920 + atX);
+    }
+    Image read(Rect r) override {
+        if (r.x < 0 || r.y < 0 || r.x + r.w > 1920 || r.y + r.h > 1080)
+            return {};
+        return {pixels.data() + r.y * 1920 + r.x, 1920, r};
+    }
+    void clear(Rect r) {
+        for (int y = r.y; y < r.y + r.h; ++y)
+            std::fill_n(pixels.begin() + y * 1920 + r.x, r.w, 0);
+    }
+    std::vector<std::uint32_t> pixels;
+};
+struct Mock : CollectionRecognizer {
+    int calls = 0;
+    OcrResult result{OcrStatus::ready, {{L"名称", .90, {}}}};
+    OcrResult read(Image img, CollectionLanguage, double) override {
+        require(img.rect.w == 285 && img.rect.h == 40, "name ROI size");
+        ++calls;
+        return result;
+    }
+};
+
+void ruleTests() {
+    require(!collectionRuleError(L"^尘.{1,2}$、[木,石]，foo\\,bar、(甲,(乙，丙))、(?#注,释)^商店$"),
+            "regex syntax punctuation got split");
+    require(!collectionRuleError(L"(?P<name>石)(?P=name)"), "Python named group");
+    auto error = collectionRuleError(L"正常，(");
+    require(error && error->find(L"2") != std::wstring::npos && error->find(L"(") != std::wstring::npos,
+            "invalid expression lacks rule details");
+    struct Case {
+        CollectionLanguage lang;
+        const wchar_t* name;
+    };
+    const Case languages[]{{CollectionLanguage::zhCN, L"城镇商 店"}, {CollectionLanguage::zhTW, L"城鎮商店"},
+                           {CollectionLanguage::enUS, L"Town Shop"}, {CollectionLanguage::jaJP, L"採掘場"},
+                           {CollectionLanguage::koKR, L"채석장"},    {CollectionLanguage::esES, L"CANtera"}};
+    for (const auto& c : languages) {
+        require(!collection::acceptsName(c.name, L"", c.lang, true), "localized built-in rule missing");
+        require(collection::acceptsName(c.name, L"", c.lang, false), "pickup rules applied to mining/logging");
+    }
+    require(!collection::acceptsName(L" ＡＢ　１２ ", L"^AB12$", CollectionLanguage::enUS, false),
+            "NFKC or whitespace normalization");
+    require(!collection::acceptsName(L"foo,bar", L"foo\\,bar，^木$", CollectionLanguage::enUS, false),
+            "escaped comma");
+    require(!collection::acceptsName(L"尘石", L"^\\u5c18\\u77f3$", CollectionLanguage::zhCN, false),
+            "Python Unicode literal escapes");
+    require(collectionRuleError(L"\\R").has_value(), "invalid Python regex accepted a PCRE-only escape");
+    require(
+        !collectionRuleError(L"^\\N{LATIN CAPITAL LETTER A}$") &&
+            !collection::acceptsName(L"A", L"^\\N{LATIN CAPITAL LETTER A}$", CollectionLanguage::enUS, false) &&
+            collection::acceptsName(L"B", L"^\\N{LATIN CAPITAL LETTER A}$", CollectionLanguage::enUS, false) &&
+            !collectionRuleError(L"(?#escaped \\R in comment)A"),
+        "Python named Unicode or comment syntax");
+    collection::releaseRules();
+    require(!GetModuleHandleW(L"libpcre2-16-0.dll"), "regex library stayed resident after releasing rules");
+}
+void selectionTests(const fs::path& dir) {
+    ImageFile ore(dir / "two_dust_ore.png"), tree(dir / "red_fruit.png"), pickup(dir / "ordinary-pickup.png"),
+        sequence(dir / "dust_ore_transition.png");
+    Mock ocr;
+    constexpr auto lang = CollectionLanguage::zhCN;
+    for (int part = 0; part < 3; ++part) {
+        Frame frame;
+        frame.paste(sequence, 1064, 541, 105 * part, 105);
+        CollectionOptions opts;
+        opts.pickup = false;
+        opts.mining = true;
+        require(canPickUp(frame, opts, ocr, lang), "single/double/single recorded ore transition");
+        opts.mining = false;
+        opts.logging = true;
+        require(!canPickUp(frame, opts, ocr, lang), "wrong tool category");
+    }
+    require(!ocr.calls, "mining without rules ran OCR");
+    Frame world;
+    world.paste(pickup);
+    CollectionOptions opts;
+    ocr.result = {OcrStatus::ready, {{L"低木", .8, {}}}};
+    require(canPickUp(world, opts, ocr, lang), "exact threshold .80 must count");
+    ocr.result.lines[0].confidence = .79999;
+    require(!canPickUp(world, opts, ocr, lang), "uncertain OCR allowed");
+    ocr.result = {OcrStatus::ready, {{L"低木", .95, {}}, {L"石", .90, {}}}};
+    require(!canPickUp(world, opts, ocr, lang), "ambiguous OCR lines allowed");
+    ocr.result = {OcrStatus::pending, {}};
+    require(!canPickUp(world, opts, ocr, lang), "pending recognition allowed");
+    ocr.result = {OcrStatus::ready, {{L"城镇商店", .98, {}}}};
+    require(!canPickUp(world, opts, ocr, lang), "built-in store exclusion ignored");
+    ocr.result = {OcrStatus::ready, {{L"低木", .99, {}}}};
+    opts.pickupBlacklist = L"^低.{1,2}$";
+    require(!canPickUp(world, opts, ocr, lang), "user pickup exclusion ignored");
+    opts.pickupBlacklist = L"(";
+    const int before = ocr.calls;
+    require(!canPickUp(world, opts, ocr, lang) && before == ocr.calls, "invalid rule did not fail closed");
+    Frame mixed;
+    mixed.paste(ore);
+    mixed.paste(tree, 1064, 595, 0, 54);
+    opts = {};
+    opts.pickup = false;
+    opts.mining = opts.logging = true;
+    require(!canPickUp(mixed, opts, ocr, lang), "two F prompts accepted");
+    mixed.clear({1064, 541, 56, 54});
+    opts.mining = false;
+    opts.logging = true;
+    require(canPickUp(mixed, opts, ocr, lang), "lower tree not selected");
+    opts.logging = false;
+    opts.mining = true;
+    require(!canPickUp(mixed, opts, ocr, lang), "unselected ore accepted");
+    Frame noF;
+    noF.paste(tree);
+    noF.clear({1075, 545, 35, 335});
+    require(!canPickUp(noF, opts, ocr, lang), "missing F accepted");
+}
+
+OcrResult await(GameOcr& ocr, Image im, CollectionLanguage language = CollectionLanguage::zhCN) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+    do {
+        auto result = ocr.read(im, language);
+        if (result.status != OcrStatus::pending)
+            return result;
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < end);
+    throw std::runtime_error("timed out waiting for offline OCR");
+}
+void modelTests(const fs::path& dir) {
+    ImageFile ore(dir / "two_dust_ore.png"), tree(dir / "red_fruit.png"), ordinary(dir / "ordinary-pickup.png");
+    Frame frame;
+    constexpr Rect name{1197, 550, 285, 40};
+    GameOcr service;
+    require(!GetModuleHandleW(L"onnxruntime.dll"), "OCR DLL was already loaded at idle");
+    auto begin = std::chrono::steady_clock::now();
+    frame.paste(ore);
+    auto pending = service.read(frame.read(name), CollectionLanguage::zhCN);
+    require(pending.status == OcrStatus::pending && std::chrono::steady_clock::now() - begin < 0.5s,
+            "first request blocked the caller");
+    for (const auto& item : std::vector<std::pair<ImageFile*, const wchar_t*>>{
+             {&ore, L"尘石"}, {&tree, L"红果"}, {&ordinary, L"低木"}}) {
+        frame.paste(*item.first);
+        auto detected = await(service, frame.read(name));
+        if (detected.status != OcrStatus::ready || detected.lines.size() != 1 ||
+            detected.lines[0].text != item.second || detected.lines[0].confidence < .8) {
+            std::fwprintf(stderr, L"Expected %ls; got status %d (%ls)", item.second, int(detected.status),
+                          detected.reason.c_str());
+            for (const auto& l : detected.lines)
+                std::fwprintf(stderr, L" [%ls %.4f]", l.text.c_str(), l.confidence);
+            std::fputc('\n', stderr);
+            throw std::runtime_error("native OCR real text/confidence");
+        }
+        const auto box = detected.lines[0].box;
+        require(box.x >= name.x && box.y >= name.y && box.w > 25 && box.h > 16 &&
+                    box.x + box.w <= name.x + name.w && box.y + box.h <= name.y + name.h,
+                "OCR returned invalid absolute bounding box");
+    }
+    frame.paste(ordinary, 1064, 645);
+    auto other = frame.read({1197, 654, 285, 40});
+    require(service.read(other, CollectionLanguage::jaJP).status == OcrStatus::pending,
+            "distinct crop or language cached as same request");
+    service.cancel();
+    frame.paste(ore);
+    require(await(service, frame.read(name)).lines.at(0).text == L"尘石",
+            "cancel published the previous region's result");
+    struct Locale {
+        const char* file;
+        CollectionLanguage language;
+        const wchar_t* text;
+    };
+    for (const auto& example : std::array<Locale, 5>{{{"zh-tw", CollectionLanguage::zhTW, L"伐木場"},
+                                                      {"en", CollectionLanguage::enUS, L"townshop"},
+                                                      {"ja", CollectionLanguage::jaJP, L"採掘場"},
+                                                      {"ko", CollectionLanguage::koKR, L"마을상점"},
+                                                      {"es", CollectionLanguage::esES, L"cantera"}}}) {
+        ImageFile label(dir / (std::string("label-") + example.file + ".png"));
+        auto found =
+            await(service, {label.pixels.data(), label.w, {320, 180, label.w, label.h}}, example.language);
+        if (found.status != OcrStatus::ready || found.lines.size() != 1)
+            throw std::runtime_error(std::string("missing localized OCR ") + example.file);
+        auto text = found.lines.front().text;
+        text.erase(std::remove(text.begin(), text.end(), L' '), text.end());
+        for (auto& c : text)
+            if (c >= L'A' && c <= L'Z')
+                c += L'a' - L'A';
+        if (text != example.text || found.lines.front().confidence < .8)
+            throw std::runtime_error(std::string("incorrect localized OCR ") + example.file);
+    }
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while (GetModuleHandleW(L"onnxruntime.dll") && std::chrono::steady_clock::now() < end)
+        std::this_thread::sleep_for(30ms);
+    require(!GetModuleHandleW(L"onnxruntime.dll"), "unused native model runtime remained mapped");
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    Gdiplus::GdiplusStartupInput init;
+    ULONG_PTR token{};
+    if (argc != 2 || Gdiplus::GdiplusStartup(&token, &init, nullptr) != Gdiplus::Ok)
+        return 1;
+    int rc = 0;
+    try {
+        ruleTests();
+        selectionTests(argv[1]);
+        modelTests(argv[1]);
+        std::puts("Collection grid, multilingual rules and offline PP-OCRv6 recognition passed.");
+    } catch (const std::exception& ex) {
+        std::fprintf(stderr, "Collection regression: %s\n", ex.what());
+        rc = 1;
+    }
+    Gdiplus::GdiplusShutdown(token);
+    return rc;
+}

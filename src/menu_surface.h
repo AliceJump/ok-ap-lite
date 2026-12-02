@@ -38,7 +38,7 @@ private:
     std::unique_ptr<ui::Dib> tile_;
 };
 
-enum class RowMark { none, check, boxOff, boxOn, pause, play, overlay };
+enum class RowMark { none, check, boxOff, boxOn, pause, play, overlay, back };
 
 struct RowLook {
     const wchar_t* label{};
@@ -49,12 +49,19 @@ struct RowLook {
     bool selected{};
     float selectedAlpha{1.0f};
     bool keyboardFocus{}, disabled{};
+    bool centerLabel{};
+    bool flushLabel{};
+    unsigned labelLines{1};
+    const wchar_t* detail{};
     float markScale{1.0f}, markFill{1.0f};
     HFONT trailingFont{};
     COLORREF trailingColor{CLR_INVALID};
 };
 
-enum class StatusTone { muted, warn, accent };
+enum class StatusTone { muted, warn, accent, connected };
+
+void drawCategoryIcon(HDC dc, const RECT& bounds, HWND window, const Palette& colors, bool material,
+                      int page, bool hot, bool focused, float opacity=1.f);
 
 Palette palette();
 bool applyMaterial(HWND window, const Palette& colors);

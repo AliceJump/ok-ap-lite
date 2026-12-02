@@ -1,10 +1,28 @@
 #include "capture.h"
+#include "collection/collection_options.h"
+#include "realtime/wake.h"
 
 #include <algorithm>
 #include <cwchar>
 #include <cstdlib>
 
 namespace lite {
+
+CollectionLanguage gameLanguage(HWND game, int configured) {
+    if (configured >= 1 && configured <= 6) return static_cast<CollectionLanguage>(configured-1);
+    DWORD pid{};
+    GetWindowThreadProcessId(game,&pid);
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+    if (process) {
+        wchar_t path[1024]{};
+        DWORD size=1024;
+        const bool found=QueryFullProcessImageNameW(process,0,path,&size)!=FALSE;
+        CloseHandle(process);
+        const auto* leaf=wcsrchr(path,L'\\');
+        if (found && _wcsicmp(leaf ? leaf+1 : path,L"AzurPromiliaJP.exe")==0) return CollectionLanguage::jaJP;
+    }
+    return CollectionLanguage::zhCN;
+}
 
 bool isGameWindow(HWND window) {
     if (!window || !IsWindowVisible(window) || IsIconic(window)) return false;
@@ -24,26 +42,67 @@ bool isGameWindow(HWND window) {
     return _wcsicmp(name, L"AzurPromilia.exe") == 0 || _wcsicmp(name, L"AzurPromiliaJP.exe") == 0;
 }
 
-BindResult ScreenReader::bind(HWND game) {
+BindResult ScreenReader::bind(HWND game, bool allowRhythmOnly) {
+    return bindImpl(game,allowRhythmOnly,false,false);
+}
+BindResult ScreenReader::bindForLaunch(HWND game) {
+    return bindImpl(game,false,true,true);
+}
+BindResult ScreenReader::bindForScreenshot(HWND game) {
+    const auto result=bindImpl(game,true,true,false);
+    return result==BindResult::rhythmOnly?BindResult::ready:result;
+}
+BindResult ScreenReader::bindImpl(HWND game,bool allowRhythmOnly,bool preview,bool allowBackground) {
+    game_ = nullptr;
+    referenceAspect_ = false;
+    frameReady_ = false;
+    previewOnly_ = preview;
+    allowBackground_ = allowBackground;
+    captureTime_.reset();
     RECT bounds{};
     POINT origin{};
-    if (!game || game != GetForegroundWindow() || IsIconic(game) ||
+    const bool foregroundRequired = !allowBackground_ || requestedMode_ == device::CaptureMode::foreground;
+    if (!game || (foregroundRequired && game != GetForegroundWindow()) || IsIconic(game) || !IsWindowVisible(game) ||
         !GetClientRect(game, &bounds) || !ClientToScreen(game, &origin) ||
         bounds.right < 1 || bounds.bottom < 1) return BindResult::unavailable;
-    if (std::abs(bounds.right * 9 - bounds.bottom * 16) > 32) return BindResult::wrongAspectRatio;
+    const bool ratio = std::abs(std::int64_t(bounds.right) * 9 - std::int64_t(bounds.bottom) * 16) <= 32;
+    if (!ratio && !allowRhythmOnly) return BindResult::wrongAspectRatio;
+    thread_ = GetWindowThreadProcessId(game, &pid_);
+    if (!thread_ || !pid_) return BindResult::unavailable;
     if (!screen_) screen_ = GetDC(nullptr);
     if (screen_ && !memory_) memory_ = CreateCompatibleDC(screen_);
     if (!memory_) return BindResult::unavailable;
     game_ = game;
+    referenceAspect_ = ratio;
     origin_ = origin;
     client_ = {bounds.right, bounds.bottom};
-    return BindResult::ready;
+    if (requestedMode_ != device::CaptureMode::foreground) {
+        const auto frame = backends_.prepare(requestedMode_, game_, pid_, thread_, client_, origin_, realtime::nowMs(),
+                                             foregroundRequired);
+        if (!stillCurrent()) { game_ = nullptr; backends_.reset(); return BindResult::unavailable; }
+        if (frame == device::FrameState::pending) return BindResult::capturePending;
+        if (frame == device::FrameState::failed) return BindResult::unavailable;
+    }
+    if (!stillCurrent()) { game_ = nullptr; return BindResult::unavailable; }
+    frameReady_ = true;
+    return ratio ? BindResult::ready : BindResult::rhythmOnly;
+}
+
+void ScreenReader::setCaptureMode(device::CaptureMode mode) {
+    if (requestedMode_ == mode) return;
+    backends_.reset();
+    captureTime_.reset();
+    requestedMode_ = mode;
+    frameReady_ = false;
 }
 
 bool ScreenReader::stillCurrent() const {
     RECT bounds{};
     POINT origin{};
-    return game_ && GetForegroundWindow() == game_ && !IsIconic(game_) &&
+    DWORD pid{};
+    const bool windowPreview = allowBackground_ && backends_.active() != device::CaptureMode::foreground;
+    return game_ && (windowPreview || GetForegroundWindow() == game_) && IsWindowVisible(game_) && !IsIconic(game_) &&
+        GetWindowThreadProcessId(game_, &pid) == thread_ && pid == pid_ &&
         GetClientRect(game_, &bounds) && ClientToScreen(game_, &origin) &&
         bounds.right == client_.cx && bounds.bottom == client_.cy &&
         origin.x == origin_.x && origin.y == origin_.y;
@@ -78,28 +137,79 @@ bool ScreenReader::reserve(int w, int h) {
 }
 
 Image ScreenReader::read(Rect r) {
-    if (!memory_ || r.w <= 0 || r.h <= 0 || r.x < 0 || r.y < 0 ||
-        r.x + r.w > 1920 || r.y + r.h > 1080 || !reserve(r.w, r.h)) return {};
+    captureTime_.reset();
+    if (!referenceAspect_ || r.w <= 0 || r.h <= 0 || r.x < 0 || r.y < 0 ||
+        std::int64_t(r.x) + r.w > 1920 || std::int64_t(r.y) + r.h > 1080) return {};
     const int x = MulDiv(r.x, client_.cx, 1920);
     const int y = MulDiv(r.y, client_.cy, 1080);
     const int w = MulDiv(r.x + r.w, client_.cx, 1920) - x;
     const int h = MulDiv(r.y + r.h, client_.cy, 1080) - y;
-    const int sx = x + origin_.x;
-    const int sy = y + origin_.y;
+    return copy(r, {x, y, w, h});
+}
+
+Image ScreenReader::readPhysical(Rect r) {
+    captureTime_.reset();
+    return copy(r, r);
+}
+
+Image ScreenReader::copy(Rect r, Rect physical) {
+    const int w = physical.w, h = physical.h;
+    if (!frameReady_ || !memory_ || w <= 0 || h <= 0 || physical.x < 0 || physical.y < 0 ||
+        std::int64_t(physical.x) + w > client_.cx || std::int64_t(physical.y) + h > client_.cy ||
+        !stillCurrent() || !reserve(r.w, r.h)) return {};
+    if (!transfer(r,physical,memory_,pixels_,capacityW_)) return {};
+    captureTime_ = backends_.timestampSeconds();
+    return {pixels_, capacityW_, r};
+}
+
+bool ScreenReader::transfer(Rect r,Rect physical,HDC destination,std::uint32_t* pixels,int stride) {
+    if (!frameReady_ || !stillCurrent()) return false;
+    if (backends_.active() != device::CaptureMode::foreground) {
+        const bool copied = backends_.copy(physical, destination, pixels, stride, r);
+        if (!stillCurrent()) return false;
+        if (!copied || !GdiFlush()) { backends_.reject(); return false; }
+        return stillCurrent();
+    }
+    const int w=physical.w,h=physical.h;
+    const int sx = physical.x + origin_.x;
+    const int sy = physical.y + origin_.y;
     POINT first{sx, sy};
     POINT last{sx + w - 1, sy + h - 1};
-    if (w <= 0 || h <= 0 || !MonitorFromPoint(first, MONITOR_DEFAULTTONULL) ||
+    if (!MonitorFromPoint(first, MONITOR_DEFAULTTONULL) ||
         !MonitorFromPoint(last, MONITOR_DEFAULTTONULL)) return {};
     BOOL copied;
     if (w == r.w && h == r.h) {
-        copied = BitBlt(memory_, 0, 0, r.w, r.h, screen_, sx, sy, SRCCOPY);
+        copied = BitBlt(destination, 0, 0, r.w, r.h, screen_, sx, sy, SRCCOPY);
     } else {
-        SetStretchBltMode(memory_, HALFTONE);
-        SetBrushOrgEx(memory_, 0, 0, nullptr);
-        copied = StretchBlt(memory_, 0, 0, r.w, r.h, screen_, sx, sy, w, h, SRCCOPY);
+        SetStretchBltMode(destination, HALFTONE);
+        SetBrushOrgEx(destination, 0, 0, nullptr);
+        copied = StretchBlt(destination, 0, 0, r.w, r.h, screen_, sx, sy, w, h, SRCCOPY);
     }
-    if (!copied || !GdiFlush()) return {};
-    return {pixels_, capacityW_, r};
+    if (!stillCurrent()) return {};
+    if (!copied || !GdiFlush()) { backends_.reject(); return {}; }
+    if (!stillCurrent()) return {};
+    return true;
+}
+
+bool ScreenReader::snapshotPhysical(const Snapshot& save) {
+    if (!save || !frameReady_ || GetForegroundWindow()!=game_ || !stillCurrent()) return false;
+    // A diagnostic may run in the middle of a recognition step. Preserve
+    // the caller's normalized DIB and its existing Image views.
+    struct Surface {
+        HDC dc{}; HBITMAP bitmap{}; HGDIOBJ previous{};
+        ~Surface(){if(previous && previous!=HGDI_ERROR) SelectObject(dc,previous);
+                   if(bitmap)DeleteObject(bitmap);if(dc)DeleteDC(dc);}
+    } image;
+    const Rect full{0,0,static_cast<int>(client_.cx),static_cast<int>(client_.cy)};
+    image.dc=CreateCompatibleDC(screen_);
+    BITMAPINFO info{};auto& h=info.bmiHeader;h.biSize=sizeof(h);h.biWidth=full.w;h.biHeight=-full.h;
+    h.biPlanes=1;h.biBitCount=32;h.biCompression=BI_RGB;
+    void* bits{};
+    if (!image.dc || !(image.bitmap=CreateDIBSection(image.dc,&info,DIB_RGB_COLORS,&bits,nullptr,0)) || !bits) return false;
+    image.previous=SelectObject(image.dc,image.bitmap);
+    if (!image.previous || image.previous==HGDI_ERROR || GetForegroundWindow()!=game_ ||
+        !transfer(full,full,image.dc,static_cast<std::uint32_t*>(bits),full.w) || GetForegroundWindow()!=game_) return false;
+    return save({static_cast<const std::uint32_t*>(bits),full.w,full});
 }
 
 RECT ScreenReader::screenRect(Rect r) const {
@@ -108,7 +218,8 @@ RECT ScreenReader::screenRect(Rect r) const {
 }
 
 ClickResult ScreenReader::press(Point p) {
-    if (pressed_ || originalCursor_ || !stillCurrent() || p.x < 0 || p.x >= 1920 || p.y < 0 || p.y >= 1080)
+    if (pressed_ || originalCursor_ || previewOnly_ || !referenceAspect_ || !stillCurrent() || p.x < 0 ||
+        p.x >= 1920 || p.y < 0 || p.y >= 1080)
         return ClickResult::skipped;
     const int x = MulDiv(p.x, client_.cx, 1920);
     const int y = MulDiv(p.y, client_.cy, 1080);
@@ -148,6 +259,15 @@ ClickResult ScreenReader::releaseButton() {
     return GetLastError() == ERROR_ACCESS_DENIED ? ClickResult::accessDenied : ClickResult::skipped;
 }
 
+bool ScreenReader::scroll(Point p, int notches) {
+    if (!notches || previewOnly_ || !referenceAspect_ || !stillCurrent() || p.x < 0 || p.x >= 1920 ||
+        p.y < 0 || p.y >= 1080) return false;
+    const POINT location{origin_.x + MulDiv(p.x, client_.cx, 1920), origin_.y + MulDiv(p.y, client_.cy, 1080)};
+    if (GetAncestor(WindowFromPoint(location), GA_ROOT) != game_) return false;
+    return PostMessageW(game_, WM_MOUSEWHEEL, MAKEWPARAM(0, std::clamp(notches, -100, 100) * WHEEL_DELTA),
+                        MAKELPARAM(location.x, location.y)) != FALSE;
+}
+
 void ScreenReader::finishCursorMove() {
     if (!originalCursor_) return;
     const POINT previous = *originalCursor_;
@@ -157,19 +277,30 @@ void ScreenReader::finishCursorMove() {
         SetCursorPos(previous.x, previous.y);
 }
 
+void ScreenReader::releasePixels() {
+    if (original_) SelectObject(memory_, original_);
+    if (bitmap_) DeleteObject(bitmap_);
+    bitmap_ = nullptr;
+    original_ = nullptr;
+    pixels_ = nullptr;
+    capacityW_ = capacityH_ = 0;
+}
+
 void ScreenReader::release() {
     releaseButton();
     finishCursorMove();
-    if (original_) SelectObject(memory_, original_);
-    if (bitmap_) DeleteObject(bitmap_);
+    releasePixels();
+    backends_.reset();
+    captureTime_.reset();
     if (memory_) DeleteDC(memory_);
     if (screen_) ReleaseDC(nullptr, screen_);
-    bitmap_ = nullptr;
-    original_ = nullptr;
     memory_ = screen_ = nullptr;
-    pixels_ = nullptr;
     game_ = nullptr;
-    capacityW_ = capacityH_ = 0;
+    pid_ = thread_ = 0;
+    referenceAspect_ = false;
+    frameReady_ = false;
+    previewOnly_ = false;
+    allowBackground_ = false;
 }
 
 } // namespace lite

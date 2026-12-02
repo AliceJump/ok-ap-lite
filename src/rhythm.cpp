@@ -25,7 +25,10 @@ public:
     Image read(Rect region) override {
         const double begin=time();
         auto image=source_.read(region);
-        captured=(begin+time())*.5;
+        const double end=time();
+        const auto generated=source_.captureTimeSeconds();
+        captured=image && generated && std::isfinite(*generated) && std::abs(*generated-end)<=.2
+            ? *generated : (begin+end)*.5;
         return image;
     }
     double captured{};
@@ -42,6 +45,7 @@ struct RhythmSession::State {
     std::vector<std::uint32_t> band, previous;
     double changed{}, lastFrame{}, horizon{}, deadline{infinity}, gapUntil{}, pollAt{};
     unsigned sent{}, waiting{}, wanted{};
+    std::uint64_t capturedMs{};
     bool live{}, stalled{};
 
     void apply(const rhythm::Input& input,double now) {
@@ -74,6 +78,9 @@ struct RhythmSession::State {
 
 RhythmSession::RhythmSession()=default;
 RhythmSession::~RhythmSession()=default;
+std::uint64_t RhythmSession::lastFrameMs() const {
+    return state_ && state_->live ? state_->capturedMs : 0;
+}
 void RhythmSession::reset() { state_.reset(); nextProbe_=0; }
 
 RhythmTick RhythmSession::step(Reader& reader,std::uint64_t nowMs,int delay,int captureWidth,int captureHeight) {
@@ -108,6 +115,7 @@ RhythmTick RhythmSession::step(Reader& reader,std::uint64_t nowMs,int delay,int 
         return {};
     }
     s.live=true; s.lastFrame=now;
+    s.capturedMs = static_cast<std::uint64_t>(timed.captured * 1000);
     s.apply(s.player.update(notes,now,lead,timed.captured),now);
     s.horizon=now+std::clamp(now-entered+.010,.035,.250);
     return s.schedule(now,lead);

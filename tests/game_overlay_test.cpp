@@ -1,4 +1,5 @@
 #include "game_overlay.h"
+#include "overlay_items.h"
 #include "settings_store.h"
 
 #include <cstdlib>
@@ -48,22 +49,71 @@ void testPreferences() {
     auto prefs = loadOverlayPreferences();
     require(prefs.enabled && !prefs.position.placed(), "first launch should enable the left bar");
     require(!loadTaskSwitches().any() && !loadTrayPinned(), "first launch should disable all tasks and unpin the tray");
-    require(loadStarOptions().requireArc, "first launch should require an arc");
+    const auto first = loadStarOptions();
+    require(first.requireArc && first.clickLog && first.drawDebug, "first launch Star Link defaults");
     StarOptions options;
     options.cooldownMs = 417;
     require(saveStarOptions(options), "could not save the existing task settings");
     const auto settingsPath = profile.root + L"\\ok-ap-lite\\settings.ini";
-    require(WritePrivateProfileStringW(L"StarLink", L"ClickLog", L"1", settingsPath.c_str()) &&
-            WritePrivateProfileStringW(L"StarLink", L"DebugBoxes", L"1", settingsPath.c_str()),
+    require(WritePrivateProfileStringW(L"StarLink", L"ClickLog", L"0", settingsPath.c_str()) &&
+                WritePrivateProfileStringW(L"StarLink", L"DebugBoxes", L"0", settingsPath.c_str()) &&
+                WritePrivateProfileStringW(L"Custom", L"Untouched", L"kept", settingsPath.c_str()),
             "could not stage legacy diagnostic settings");
     const auto migrated = loadAppSettings();
-    require(migrated.options.star.requireArc && migrated.options.star.cooldownMs == 417 && saveAppSettings(migrated),
-            "legacy diagnostic keys changed retained settings");
-    for (const auto* key : {L"ClickLog", L"DebugBoxes"}) {
-        wchar_t value[8]{};
-        require(GetPrivateProfileStringW(L"StarLink", key, L"", value, 8, settingsPath.c_str()) == 0,
-                "saving retained a removed diagnostic key");
-    }
+    require(migrated.options.star.requireArc && !migrated.options.star.clickLog &&
+                !migrated.options.star.drawDebug && migrated.options.star.cooldownMs == 417 &&
+                saveAppSettings(migrated),
+            "legacy Star Link settings were lost");
+    wchar_t custom[8]{};
+    require(GetPrivateProfileStringW(L"Custom", L"Untouched", L"", custom, 8, settingsPath.c_str()) == 4 &&
+                std::wcscmp(custom, L"kept") == 0,
+            "unrelated INI entries were lost");
+    auto edited = migrated;
+    const std::wstring multiline = L"  ^红.{1,2}果$  \r\n\\d+，[^木,枝]\n\t🌿\r  ";
+    const std::wstring large = multiline + std::wstring(80000, L'矿') + L"\r\n末尾  ";
+    require(edited.options.setText(OptionId::PickupRules, large) &&
+                edited.options.setText(OptionId::GameExecutable, L"D:\\蓝色星原\\AzurPromilia.exe") &&
+                edited.options.setText(OptionId::MiningRules, L"\\s+  ") &&
+                edited.options.setText(OptionId::LoggingRules, L"\n伐木\r") &&
+                !edited.options.setText(OptionId::Language, large),
+            "text option routing");
+    for (auto update : std::initializer_list<std::pair<OptionId, int>>{{OptionId::CollectMining, 1},
+                                                                       {OptionId::Language, 4},
+                                                                       {OptionId::UidBlur, 1},
+                                                                       {OptionId::UidAlgorithm, 0},
+                                                                       {OptionId::UidInterval, 420},
+                                                                       {OptionId::CaptureMode, 4},
+                                                                       {OptionId::LaunchDX11, 1},
+                                                                       {OptionId::Jenga, 1},
+                                                                       {OptionId::JengaLead, 73},
+                                                                       {OptionId::TreasureStable, 9},
+                                                                       {OptionId::TreasurePresence, 180125},
+                                                                       {OptionId::DailyCommission, 1},
+                                                                       {OptionId::CommissionStage, 8},
+                                                                       {OptionId::ClaimDeleteMail, 0},
+                                                                       {OptionId::DebugMethod, 3},
+                                                                       {OptionId::DebugAspect, 2250}})
+        require(edited.options.set(update.first, update.second), "set numeric/choice option");
+    require(saveAppSettings(edited), "save rich UTF-16 options");
+    const auto full = loadTaskOptions();
+    require(
+        full.collection.pickupBlacklist == large && full.collection.miningBlacklist == L"\\s+  " &&
+            full.collection.loggingBlacklist == L"\n伐木\r" && full.collection.mining && full.language == 4 &&
+            full.uidBlur && !full.uidAlgorithm && full.uidIntervalMs == 420 &&
+            full.captureMode == device::CaptureMode::renderFull && full.launchDX11 &&
+            full.gameExecutable == L"D:\\蓝色星原\\AzurPromilia.exe" && full.minigames.jenga &&
+            full.minigames.jengaOptions.inputLeadMs == 73 && full.minigames.treasureOptions.stableFrames == 9 &&
+            full.get(OptionId::TreasurePresence) == 180125 && full.daily.commission &&
+            full.commission.stage == daily::commissionStages[8].name && !full.claim.deleteReadMail &&
+            full.debug.method == diagnostics::Method::pydirect && full.debug.bandThresholds.minAspect == 2.25,
+        "typed options failed lossless round trip");
+    auto mini = optionsFor(TaskGroup::minigame, full);
+    for (const auto& spec : minigameOptionSpecs)
+        if (!spec.visibleInMenu())
+            require(!mini.contains(spec.id), "underscore minigame setting leaked into the menu");
+    require(optionsFor(TaskGroup::general, full).contains(OptionId::UidAlgorithm) &&
+                !optionsFor(TaskGroup::general, TaskOptions{}).contains(OptionId::UidAlgorithm),
+            "UID dependencies");
     prefs.enabled = false;
     prefs.position = {1362, 4873};
     require(saveOverlayPreferences(prefs), "could not save bar position");
@@ -87,7 +137,8 @@ void testPreferences() {
             "saving StarLink settings overwrote task switches or pinned state");
 
     const std::wstring blockTmp = profile.root + L"\\ok-ap-lite\\settings.ini.tmp";
-    AppSettings cur{{options}, TaskSwitches{}, false};
+    AppSettings cur{};
+    cur.options.star = options;
     require(saveAppSettings(cur), "could not write initial AppSettings");
 
     require(CreateDirectoryW(blockTmp.c_str(), nullptr) != FALSE, "could not stage settings save failure");
@@ -119,9 +170,11 @@ struct Host {
     GameOverlay overlay;
     TaskSwitches tasks;
     TaskOptions options;
+    PanelCommands commands;
     OverlayPosition position;
     bool paused{}, failOptionSave{}, failPositionSave{};
     unsigned locks{}, closes{}, moves{};
+    int lastManage{}, dailyActions{}, characterActions{}, textSaves{};
 };
 
 LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
@@ -144,7 +197,25 @@ LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
             }
             if (!state->options.set(static_cast<OptionId>(w), static_cast<int>(l))) return FALSE;
             state->overlay.setSettingsSaveFailed(false);
-        } else if (msg == kOverlayPause) state->paused = !state->paused;
+        } else if (msg == kPanelPageChanged) {
+            state->commands.page = static_cast<PanelPage>(w);
+        } else if (msg == kRunOneTime) {
+            ++state->dailyActions;
+            state->commands.runningOneTime = state->commands.runningOneTime == int(w) ? 0 : static_cast<int>(w);
+        } else if (msg == kManageSettings)
+            state->lastManage = static_cast<int>(w);
+        else if (msg == kOpenCharacters)
+            ++state->characterActions;
+        else if (msg == WM_COPYDATA) {
+            const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(l);
+            if (!data || !state->overlay.owns(reinterpret_cast<HWND>(w)) || !data->lpData)
+                return FALSE;
+            auto id = static_cast<OptionId>(data->dwData & 0xffffu);
+            if (!state->options.setText(id, static_cast<const wchar_t*>(data->lpData)))
+                return FALSE;
+            ++state->textSaves;
+        } else if (msg == kOverlayPause)
+            state->paused = !state->paused;
         else if (msg == kOverlayLock) { ++state->locks; return 0; }
         else if (msg == kOverlayClose) { ++state->closes; return 0; }
         else if (msg == kOverlayMoved) {
@@ -154,7 +225,7 @@ LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
             state->overlay.setPositionSaveFailed(!saved);
             return saved;
         } else return DefWindowProcW(window, msg, w, l);
-        state->overlay.update(state->tasks, state->options, state->paused, true, true);
+        state->overlay.update(state->tasks, state->options, state->paused, true, true, state->commands);
         return TRUE;
     }
     return DefWindowProcW(window, msg, w, l);
@@ -222,13 +293,14 @@ void expectCompact(HWND game, HWND window) {
     require(!FindWindowW(L"OkApGameScrim", nullptr), "background scrim covers the game");
 }
 
-// Inspect the existing rendered header; do not expose private error flags just
-// for tests. The task row marks its lower boundary, independent of DPI.
+// Inspect the grip, title, dot and status. The three independent icon buttons
+// have their own focus feedback, which is unrelated to save-state feedback.
 std::vector<std::uint32_t> headerPixels(HWND panel) {
     RECT client{}, row{};
-    require(GetClientRect(panel, &client) && GetWindowRect(GetDlgItem(panel, kDialogId), &row),
-            "header bounds unavailable");
-    MapWindowPoints(nullptr, panel, reinterpret_cast<POINT*>(&row), 2);
+    require(GetClientRect(panel, &client), "header bounds unavailable");
+    const auto dpi = GetDpiForWindow(panel);
+    row.top = MulDiv(28, dpi, 96);
+    client.right -= MulDiv(55, dpi, 96);
     require(client.right > 0 && row.top > 0, "empty header bounds");
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
@@ -409,6 +481,128 @@ HWND testPositionSavePersistence(Host& state, HWND owner, HWND game, const Priva
     return state.overlay.editorWindow();
 }
 
+thread_local const wchar_t* modalTitle{};
+thread_local const wchar_t* modalValue{};
+thread_local bool modalSubmitted{};
+VOID CALLBACK editField(HWND, UINT, UINT_PTR timer, DWORD) {
+    HWND dialog = FindWindowW(L"#32770", modalTitle);
+    if (!dialog)
+        return;
+    KillTimer(nullptr, timer);
+    modalSubmitted = true;
+    SetDlgItemTextW(dialog, 10, modalValue);
+    SendMessageW(dialog, WM_COMMAND, IDOK, 0);
+    if (IsWindowVisible(dialog) && GetWindowTextLengthW(GetDlgItem(dialog, 11)) > 0)
+        SendMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
+}
+void editOnPanel(HWND panel, OptionId id, const wchar_t* value) {
+    modalTitle = optionSpec(id)->label;
+    modalValue = value;
+    modalSubmitted = false;
+    const auto timer = SetTimer(nullptr, 0, 25, editField);
+    require(timer != 0, "could not drive the private modal editor");
+    click(panel, static_cast<int>(id));
+    KillTimer(nullptr, timer);
+    require(modalSubmitted, "overlay did not open the native field editor");
+}
+void testPages(Host& state, HWND panel) {
+    auto field = [&](OptionId id) { return GetDlgItem(panel, static_cast<int>(id)); };
+    auto select = [&](OptionId id) { click(panel, static_cast<int>(id)); };
+    constexpr int tab = overlay::categoryId;
+    require(GetDlgItem(panel, tab) && !GetDlgItem(panel, tab + 1) && !GetDlgItem(panel, tab + 2),
+            "editor should have exactly one category button");
+    const auto area = bounds(panel), category = bounds(GetDlgItem(panel, tab)),
+               first = bounds(GetDlgItem(panel, kDialogId));
+    const auto lock = bounds(GetDlgItem(panel, 405)), close = bounds(GetDlgItem(panel, 403));
+    const auto dpi = GetDpiForWindow(panel);
+    require(category.right - category.left >= MulDiv(15, dpi, 96) &&
+                category.right - category.left <= MulDiv(20, dpi, 96) && category.top == lock.top &&
+                category.bottom == lock.bottom && category.right <= lock.left && lock.right <= close.left &&
+                first.top - area.top == MulDiv(28, dpi, 96) + MulDiv(3, dpi, 96),
+            "category icon changed the original status row or task height");
+    click(panel, tab);
+    require(state.commands.page == PanelPage::daily && !GetDlgItem(panel, kDialogId) &&
+                GetDlgItem(panel, firstDailyId + 3) && !GetDlgItem(panel, firstDailyId + 4),
+            "daily category or debug gate");
+    click(panel, firstDailyId + 1);
+    require(state.commands.runningOneTime == 2 && state.dailyActions == 1 &&
+                SendDlgItemMessageW(panel, firstDailyId + 1, BM_GETCHECK, 0, 0) == BST_CHECKED,
+            "daily run");
+    click(panel, firstDailyId);
+    require(state.dailyActions == 1, "running job switched without stopping");
+    click(panel, firstDailyId + 1);
+    require(!state.commands.runningOneTime && state.dailyActions == 2, "daily stop");
+    SendDlgItemMessageW(panel, firstDailyId + 2, WM_KEYDOWN, VK_RIGHT, 0);
+    select(OptionId::CommissionStage);
+    require(GetDlgItem(panel, overlay::groupFirst + 3) && GetDlgItem(panel, overlay::backId),
+            "commission groups");
+    click(panel, overlay::groupFirst + 3);
+    require(GetDlgItem(panel, overlay::choiceFirst + 3), "commission choices");
+    click(panel, overlay::backId);
+    require(GetDlgItem(panel, overlay::groupFirst + 3), "return to groups");
+    click(panel, overlay::groupFirst + 3);
+    click(panel, overlay::choiceFirst + 3);
+    require(state.options.commission.stage == daily::commissionStages[3].name &&
+                field(OptionId::CommissionStage),
+            "commission value was not applied to its original accordion");
+    SendDlgItemMessageW(panel, firstDailyId, WM_KEYDOWN, VK_RIGHT, 0);
+    select(OptionId::DailyMulti);
+    require(field(OptionId::AccountList), "missing account list");
+    select(OptionId::AccountList);
+    require(state.lastManage == static_cast<int>(OptionId::AccountList), "account list routing");
+    select(OptionId::DailyIndependent);
+    require(field(OptionId::AccountOverrides), "missing account overrides");
+    click(panel, tab);
+    require(state.commands.page == PanelPage::manage && !GetDlgItem(panel, firstDailyId),
+            "management category");
+    click(panel, kCharactersRow);
+    click(panel, kAccountsRow);
+    require(state.characterActions == 1 && state.lastManage == kAccountsRow, "management commands");
+    click(panel, kGeneralRow);
+    select(OptionId::Language);
+    const auto footer = bounds(GetDlgItem(panel, 402));
+    SendMessageW(panel, WM_VSCROLL, SB_BOTTOM, 0);
+    const auto fixedFooter = bounds(GetDlgItem(panel, 402));
+    require(EqualRect(&footer, &fixedFooter) && IsWindowVisible(GetDlgItem(panel, overlay::choiceFirst + 6)),
+            "scrolling nested choices hid or moved the existing footer");
+    click(panel, overlay::choiceFirst + 4);
+    require(state.options.language == 4 && field(OptionId::Language), "game language selection");
+    select(OptionId::CaptureMode);
+    click(panel, overlay::choiceFirst + 4);
+    require(state.options.captureMode == device::CaptureMode::renderFull, "capture mode selection");
+    select(OptionId::GameExecutable);
+    require(state.lastManage == static_cast<int>(OptionId::GameExecutable), "game picker routing");
+    select(OptionId::LaunchGame);
+    require(state.lastManage == static_cast<int>(OptionId::LaunchGame), "launch/cancel routing");
+    require(!field(OptionId::UidAlgorithm), "disabled UID settings visible");
+    select(OptionId::UidBlur);
+    select(OptionId::UidAlgorithm);
+    click(panel, overlay::choiceFirst);
+    require(state.options.uidBlur && !state.options.uidAlgorithm, "dependent UID choice");
+    editOnPanel(panel, OptionId::UidInterval, L"0.42");
+    require(state.options.uidIntervalMs == 420, "numeric editor");
+    click(panel, tab);
+    require(state.commands.page == PanelPage::triggers && GetDlgItem(panel, kStarId), "category cycle");
+    SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_RIGHT, 0);
+    editOnPanel(panel, OptionId::MiningRules, L"  ^尘石$  \r\n\\d+");
+    require(state.textSaves == 1 && state.options.collection.miningBlacklist == L"  ^尘石$  \n\\d+",
+            "WM_COPYDATA multiline editing");
+    SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_LEFT, 0);
+    state.commands.debug = true;
+    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
+    click(panel, tab);
+    require(GetDlgItem(panel, firstDailyId + 7), "debug tools not reachable in debug mode");
+    SendDlgItemMessageW(panel, firstDailyId + 6, WM_KEYDOWN, VK_RIGHT, 0);
+    require(field(OptionId::DebugV) && !field(OptionId::DebugBandDuration), "hidden diagnostic fields exposed");
+    state.commands.debug = false;
+    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
+    require(!GetDlgItem(panel, firstDailyId + 7) && !field(OptionId::DebugV),
+            "debug controls survived leaving debug mode");
+    click(panel, tab);
+    click(panel, tab);
+    require(GetDlgItem(panel, kDialogId) && !field(OptionId::MiningRules), "return to original tasks");
+}
+
 void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
     auto show = [&](bool edit) {
         require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true),
@@ -442,6 +636,7 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     require(GetDlgItem(panel, 405) != nullptr, "header lock button missing");
     require(state.overlay.owns(panel) && state.overlay.owns(GetDlgItem(panel, kStarId)) &&
             !state.overlay.owns(game), "invalid overlay ownership");
+    testPages(state, panel);
     for (auto id : visibleStarOptions) require(!GetDlgItem(panel, static_cast<int>(id)), "settings open before requested");
     for (const auto& task : trayTasks) {
         bool old = state.tasks.*task.enabled;
