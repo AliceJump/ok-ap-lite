@@ -564,6 +564,78 @@ void hotRemoval(Scenario& c, bool advanced) {
           "restore isolated test locations");
 }
 
+void cancelForwardedJob(Scenario& c) {
+    constexpr UINT statusMessage=WM_APP+91, prepareMessage=WM_APP+123;
+    const auto area=c.profile.parent_path()/L"hot-headless-client";
+    const auto profile=area/L"profile", store=area/L"components";
+    fs::create_directories(profile);
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA",profile.c_str()) &&
+          SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",store.c_str()),"private CLI cancellation profile");
+    Child installer(c.exe,L"--headless --install-component runtime --package-dir \""+c.packs.wstring()+L"\"",c.name);
+    check(installer.finish()==0,"install the runtime for a forwarded CLI job");
+    fs::path library;
+    for(const auto& entry:fs::recursive_directory_iterator(store/L"runtime"))
+        if(entry.path().filename()==L"okap-runtime.dll")library=entry.path();
+    check(!library.empty() && onDisk(library),"missing forwarded-job runtime");
+
+    Child tray(c.exe,L"",c.name);
+    LiveHosts hosts(c);
+    auto starter=hosts.await([](HWND w){return GetPropW(w,L"OkAp.JobProtocol")!=nullptr;},"private tray must accept CLI forwarding");
+    check(windowPid(starter)==tray.pi.dwProcessId && !FindWindowW(L"UnityWndClass",nullptr),"existing tray or empty game desktop missing");
+    post(starter,lite::kPanelToggle,lite::kStarId);
+    post(starter,lite::kPanelPin);
+    post(starter,WM_APP+3);
+    const auto initialPause=caption(GetDlgItem(ownedPane(starter,L"OkApTaskFlyout"),lite::kPanelPauseId));
+    check(!initialPause.empty(),"capture initial pause control");
+
+    // This is the public CLI. Do not issue a Run message from the test: the
+    // client must obtain a serial from the existing tray and wait on that host.
+    Child cli(c.exe,L"--headless -t 6",c.name);
+    DWORD_PTR serial{};
+    auto running=hosts.await([&](HWND w) {
+        if(windowPid(w)!=tray.pi.dwProcessId || !Child::runtimeLoaded(tray.pi.dwProcessId))return false;
+        // This fresh profile has never run a job. Query the real status protocol
+        // to identify the serial the client is waiting on, without scheduling work.
+        for(DWORD_PTR n=1;n<=4;++n)if(commandResult(w,statusMessage,n)==0){serial=n;return true;}
+        return false;
+    },"CLI failed to start a waiting task 6 on the original tray PID");
+    const auto basic=static_cast<WPARAM>(-static_cast<INT_PTR>(lite::kStarId));
+    check(cli.pi.dwProcessId!=tray.pi.dwProcessId && serial &&
+          WaitForSingleObject(cli.pi.hProcess,200)==WAIT_TIMEOUT && commandResult(running,statusMessage,serial)==0 &&
+          commandResult(running,prepareMessage,basic)==3 && !FindWindowW(L"UnityWndClass",nullptr),
+          "CLI returned before the existing host entered its exclusive game wait");
+
+    clickAction(showRuntimeActions(running),lite::PanelComponentAction::remove);
+    const DWORD result=cli.finish();
+    check(result==3,"the waiting headless CLI did not receive cancellation exit code 3");
+    auto fresh=hosts.await([&](HWND w){
+        if(windowPid(w)==tray.pi.dwProcessId || onDisk(library))return false;
+        auto actions=currentRuntimeActions(w);
+        return actions && GetDlgItem(actions,actionId(lite::PanelComponentAction::install)) &&
+               !Child::runtimeLoaded(windowPid(w));
+    },"hot cancellation did not return to a live compact replacement tray with the runtime removed");
+    check(WaitForSingleObject(tray.pi.hProcess,0)==WAIT_OBJECT_0,"old job host is still alive");
+    check(commandResult(fresh,statusMessage,serial)!=0 && commandResult(fresh,prepareMessage,basic)==1,
+          "the successor still owns the old serial or has started another job");
+    checkNativeState(fresh,initialPause);
+
+    // Restore the package so a replay would actually be possible. A successful
+    // preparation for Star Link confirms that no one-time task or launcher is busy.
+    clickAction(showRuntimeActions(fresh),lite::PanelComponentAction::install);
+    fresh=hosts.await([&](HWND w){
+        auto actions=currentRuntimeActions(w);
+        return onDisk(library) && actions && GetDlgItem(actions,actionId(lite::PanelComponentAction::remove));
+    },"replacement tray could not reinstall the removed package");
+    check(commandResult(fresh,statusMessage,serial)!=0 && commandResult(fresh,prepareMessage,basic)==1 &&
+          !Child::runtimeLoaded(windowPid(fresh)) && !FindWindowW(L"UnityWndClass",nullptr),
+          "installing the runtime replayed a cancelled job without an explicit start");
+    checkNativeState(fresh,initialPause);
+    std::printf("Forwarded --headless -t 6: serial %llu, CLI exit %lu; tray %lu -> %lu; no job replay after reinstall.\n",
+                static_cast<unsigned long long>(serial),result,tray.pi.dwProcessId,windowPid(fresh));
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.profile.c_str()) &&
+          SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",c.store.c_str()),"restore original isolated profile");
+}
+
 DWORD WINAPI run(void* ptr) {
     auto& c = *static_cast<Scenario*>(ptr);
     try {
@@ -670,6 +742,7 @@ DWORD WINAPI run(void* ptr) {
         startupAndExit(c);
         hotRemoval(c, false);
         hotRemoval(c, true);
+        cancelForwardedJob(c);
         std::puts("Private desktop starter, compact role/account/schedule actions, offline install, same-PID "
                   "handoff, live languages, tamper rejection and game lifecycle passed.");
         return 0;
