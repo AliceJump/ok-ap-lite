@@ -5,10 +5,12 @@
 #define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <oleacc.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <iterator>
 #include <stdexcept>
@@ -42,12 +44,17 @@ struct Child {
         check(WaitForSingleObject(pi.hProcess,timeout)==WAIT_OBJECT_0,"test child did not exit");
         DWORD code{}; check(GetExitCodeProcess(pi.hProcess,&code)!=FALSE,"exit code missing"); return code;
     }
+    HWND currentWindow(const wchar_t* cls) const {
+        for(HWND w=FindWindowExW(nullptr,nullptr,cls,nullptr);w;w=FindWindowExW(nullptr,w,cls,nullptr)){
+            DWORD pid{};
+            if(GetWindowThreadProcessId(w,&pid) && pid==pi.dwProcessId)return w;
+        }
+        return nullptr;
+    }
     HWND window(const wchar_t* cls) const {
         auto end=GetTickCount64()+6000;
         do {
-            HWND w=FindWindowW(cls,nullptr);
-            DWORD pid{};
-            if(w && GetWindowThreadProcessId(w,&pid) && pid==pi.dwProcessId) return w;
+            if(auto w=currentWindow(cls))return w;
             if(WaitForSingleObject(pi.hProcess,20)!=WAIT_TIMEOUT) break;
         } while(GetTickCount64()<end);
         throw std::runtime_error("expected HWND missing on isolated desktop");
@@ -60,11 +67,21 @@ struct Child {
                     double(counters.PrivateUsage)/1048576.,double(counters.WorkingSetSize)/1048576.);
     }
 };
-LRESULT send(HWND w,UINT msg,WPARAM a=0,LPARAM b=0) {
+LRESULT sendFrom(int line,HWND w,UINT msg,WPARAM a=0,LPARAM b=0) {
     DWORD_PTR result{};
-    check(w && SendMessageTimeoutW(w,msg,a,b,SMTO_ABORTIFHUNG|SMTO_BLOCK,3000,&result),"window message timed out");
+    DWORD pid{};const auto tid=w?GetWindowThreadProcessId(w,&pid):0;
+    wchar_t cls[64]{};if(tid)GetClassNameW(w,cls,static_cast<int>(std::size(cls)));
+    const int id=tid?GetDlgCtrlID(w):-1;
+    SetLastError(ERROR_SUCCESS);
+    if(!w || !SendMessageTimeoutW(w,msg,a,b,SMTO_ABORTIFHUNG|SMTO_BLOCK,3000,&result)) {
+        const auto error=w?GetLastError():ERROR_INVALID_WINDOW_HANDLE;
+        std::fprintf(stderr,"standalone_test.cpp:%d: message 0x%X, wParam %llu, HWND %p, PID %lu, TID %lu, class %ls, control %d, Win32 %lu\n",
+                     line,msg,static_cast<unsigned long long>(a),static_cast<void*>(w),pid,tid,cls,id,error);
+        SetLastError(error);throw std::runtime_error("window message was not delivered");
+    }
     return static_cast<LRESULT>(result);
 }
+#define send(...) sendFrom(__LINE__,__VA_ARGS__)
 struct Context { HDESK desktop; std::wstring name; fs::path exe; fs::path data; fs::path packages; };
 // Explorer's right-click notification is idempotent. Each shell protocol accepts
 // exactly its matching message. Neither requires a real cursor or taskbar here.
@@ -95,6 +112,36 @@ bool menuClass(HWND w){
     return !wcscmp(cls,L"OkApTaskFlyout") || !wcscmp(cls,L"OkApTaskOptions") ||
            !wcscmp(cls,L"OkApTaskChoices") || !wcscmp(cls,L"OkApTaskChoiceGroup");
 }
+void closeMenu(const Child& app, HWND expectedRoot, HWND expectedSide=nullptr) {
+    // A sidepane can close on focus/leave before the caller begins cleanup. The
+    // root owns that pane; only close the verified, still-live root and wait for both.
+    if(auto root=app.currentWindow(L"OkApTaskFlyout")) {
+        check(root==expectedRoot && PostMessageW(root,WM_CLOSE,0,0),"could not close the expected tray menu");
+    }
+    check(until([&]{
+        return !IsWindow(expectedRoot) && (!expectedSide || !IsWindow(expectedSide)) &&
+               !app.currentWindow(L"OkApTaskFlyout") && !app.currentWindow(L"OkApTaskOptions");
+    },3000),"tray menu or owned options survived close");
+}
+HWND activeJobWindow(const Child& app,WPARAM serial,HWND retiring=nullptr) {
+    HWND result{};
+    check(until([&]{
+        if(WaitForSingleObject(app.pi.hProcess,0)!=WAIT_TIMEOUT)return true;
+        auto window=app.currentWindow(L"OkApLiteOverlay");
+        if(!window || window==retiring || !GetPropW(window,L"OkAp.NativeJobs") ||
+           reinterpret_cast<INT_PTR>(GetPropW(window,L"OkAp.JobProtocol"))!=3)return false;
+        constexpr UINT status=WM_APP+91,prepare=WM_APP+123;
+        constexpr UINT flags=SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT;
+        DWORD_PTR state{},exclusive{};
+        const auto basic=static_cast<WPARAM>(-static_cast<INT_PTR>(kStarId));
+        if(!SendMessageTimeoutW(window,status,serial,0,flags,350,&state) || state!=0 ||
+           !SendMessageTimeoutW(window,prepare,basic,0,flags,350,&exclusive) || exclusive!=3 ||
+           window!=app.currentWindow(L"OkApLiteOverlay"))return false;
+        result=window;return true;
+    },10000) && result,"live job serial never reached its current protocol owner");
+    return result;
+}
+
 // Observe the specific process before resuming its first thread. This catches
 // a menu that was shown and hidden between two visibility polls.
 struct MenuEvents {
@@ -228,7 +275,7 @@ void silentLaunch(const Context& c,Boot mode) {
               watch.destroys==destroyed && !watch.focusChanges && !watch.foregroundChanges,
               "repeat launch changed the open menu's visibility, identity or focus");
         watch.expectedFocus=nullptr;
-        send(root,WM_CLOSE);until([]{return false;},80);
+        closeMenu(app,root,side);until([]{return false;},80);
         const auto previouslyShown=watch.shows;
         ordinaryLaunch(c,L"--debug");
         watch.quiet(previouslyShown,"secondary debug launch displayed a menu");
@@ -236,15 +283,159 @@ void silentLaunch(const Context& c,Boot mode) {
         for(int i=0;i<3&&!GetDlgItem(root,firstDailyId);++i)send(GetDlgItem(root,firstPageId),BM_CLICK);
         check(GetDlgItem(root,debugRow)!=nullptr,"secondary --debug did not enable diagnostic tasks");
     }
-    send(owner,WM_CLOSE);check(app.finish()==0,"silent tray fixture did not exit");
+    check(PostMessageW(owner,WM_CLOSE,0,0) && app.finish()==0,"silent tray fixture did not exit");
     check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.data.c_str())!=FALSE,"restore private default profile");
 }
+HWND visibleDialog(DWORD pid) {
+    for (HWND w = FindWindowExW(nullptr, nullptr, L"#32770", nullptr); w;
+         w = FindWindowExW(nullptr, w, L"#32770", nullptr)) {
+        DWORD candidate{};
+        if (GetWindowThreadProcessId(w, &candidate) && candidate == pid && IsWindowVisible(w))
+            return w;
+    }
+    return nullptr;
+}
+
+// A receiver on this test's private desktop only. Exercise the real shell32
+// exchange, accepting an add and a version request from the fixture owner.
+struct TestTaskbar {
+    HWND owner{}, window{};
+    bool accepting{}, icon{};
+    unsigned adds{}, versions{}, deletes{};
+    static LRESULT CALLBACK proc(HWND w, UINT message, WPARAM from, LPARAM param) {
+        if (message == WM_NCCREATE)
+            SetWindowLongPtrW(
+                w, GWLP_USERDATA,
+                reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(param)->lpCreateParams));
+        auto* bar = reinterpret_cast<TestTaskbar*>(GetWindowLongPtrW(w, GWLP_USERDATA));
+        if (message != WM_COPYDATA || !bar || reinterpret_cast<HWND>(from) != bar->owner)
+            return DefWindowProcW(w, message, from, param);
+        const auto* copy = reinterpret_cast<const COPYDATASTRUCT*>(param);
+        DWORD header[7]{};
+        if (!copy || copy->dwData != 1 || !copy->lpData || copy->cbData < sizeof(header))
+            return FALSE;
+        std::memcpy(header, copy->lpData, sizeof(header));
+        if (header[0] != 0x34753423 || header[4] != 1)
+            return FALSE; // shell signature and notification ID
+        switch (header[1]) {
+        case NIM_ADD:
+            if ((header[5] & (NIF_MESSAGE | NIF_ICON)) != (NIF_MESSAGE | NIF_ICON) || header[6] != WM_APP + 2)
+                return FALSE;
+            ++bar->adds;
+            bar->icon = bar->accepting;
+            return bar->icon;
+        case NIM_MODIFY:
+            return bar->icon;
+        case NIM_SETVERSION: {
+            // COPYDATA uses a 32-bit notification descriptor. uVersion follows
+            // six header DWORDs, szTip[128], two state DWORDs and szInfo[256].
+            constexpr size_t at = 2 * sizeof(DWORD) + 8 * sizeof(DWORD) + (128 + 256) * sizeof(wchar_t);
+            DWORD version{};
+            if (!bar->icon || copy->cbData < at + sizeof(version))
+                return FALSE;
+            std::memcpy(&version, static_cast<const BYTE*>(copy->lpData) + at, sizeof(version));
+            if (version != NOTIFYICON_VERSION_4)
+                return FALSE;
+            ++bar->versions;
+            return TRUE;
+        }
+        case NIM_DELETE:
+            if (bar->icon) {
+                bar->icon = false;
+                ++bar->deletes;
+                return TRUE;
+            }
+            return FALSE;
+        default:
+            return FALSE;
+        }
+    }
+    explicit TestTaskbar(HWND controller) : owner(controller) {
+        WNDCLASSW cls{};
+        cls.hInstance = GetModuleHandleW(nullptr);
+        cls.lpszClassName = L"Shell_TrayWnd";
+        cls.lpfnWndProc = proc;
+        check(RegisterClassW(&cls) != 0, "register private taskbar receiver");
+        window = CreateWindowExW(WS_EX_TOOLWINDOW, cls.lpszClassName, L"Private tray receiver", WS_POPUP, 0, 0,
+                                 1, 1, nullptr, nullptr, cls.hInstance, this);
+        check(window != nullptr, "create private taskbar receiver");
+    }
+    ~TestTaskbar() {
+        if (window)
+            DestroyWindow(window);
+        UnregisterClassW(L"Shell_TrayWnd", GetModuleHandleW(nullptr));
+    }
+};
+
+void shellRecovery(const Context& c) {
+    check(!FindWindowW(L"Shell_TrayWnd", nullptr), "private recovery desktop must start without a shell");
+    const auto profile = c.data.parent_path() / L"taskbar-recovery";
+    fs::create_directories(profile);
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA", profile.c_str()) != FALSE, "private taskbar profile");
+    Child app(c.exe, L"", c.name);
+    const auto owner = app.window(L"OkApLiteOverlay");
+    constexpr UINT_PTR retry = 3;
+    // Deliver the five real retry-timer messages without waiting ten seconds in CI.
+    // The following posted page preference is a FIFO acknowledgement from the GUI loop.
+    for (int i = 0; i < 6; ++i)
+        check(PostMessageW(owner, WM_TIMER, retry, 0) != FALSE, "post retry");
+    check(PostMessageW(owner, kPanelPageChanged, static_cast<WPARAM>(PanelPage::manage), 0) != FALSE,
+          "post barrier");
+    const auto ini = profile / L"ok-ap-lite" / L"menu.ini";
+    check(until(
+              [&] {
+                  return visibleDialog(app.pi.dwProcessId) ||
+                         WaitForSingleObject(app.pi.hProcess, 0) == WAIT_OBJECT_0 ||
+                         GetPrivateProfileIntW(L"Menu", L"Page", 0, ini.c_str()) ==
+                             static_cast<unsigned>(PanelPage::manage);
+              },
+              3000),
+          "retry burst never returned to its message loop");
+    check(!visibleDialog(app.pi.dwProcessId) && WaitForSingleObject(app.pi.hProcess, 0) == WAIT_TIMEOUT,
+          "losing the taskbar opened an error dialog or exited the resident");
+    TestTaskbar bar(owner);
+    check(!until([&] { return bar.adds != 0; }, 2200),
+          "fast retry timer kept polling after the no-shell burst");
+    const auto taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    check(taskbarCreated && PostMessageW(owner, taskbarCreated, 0, 0), "notify only the isolated owner");
+    check(until([&] { return bar.adds > 0; }, 2000),
+          "TaskbarCreated did not retry the actual notification icon");
+    bar.accepting = true; // Explorer can announce itself before its notification area is ready.
+    check(until([&] { return bar.versions > 0; }, 4500) && bar.icon && bar.adds >= 2,
+          "new taskbar never acquired a versioned icon");
+    const auto adds = bar.adds;
+    check(PostMessageW(owner, WM_TIMER, retry, 0) != FALSE, "deliver a stale queued retry");
+    check(!until([&] { return bar.adds != adds || visibleDialog(app.pi.dwProcessId); }, 2200),
+          "healthy tray kept retrying or prompted");
+    // Only a successful NIM_SETVERSION lets this v4-only select through.
+    check(PostMessageW(owner, WM_APP + 2, MAKEWPARAM(320, 240), MAKELPARAM(NIN_KEYSELECT, 1)) != FALSE,
+          "v4 select");
+    check(until(
+              [&] {
+                  auto menu = FindWindowW(L"OkApTaskFlyout", nullptr);
+                  DWORD pid{};
+                  return menu && GetWindowThreadProcessId(menu, &pid) && pid == app.pi.dwProcessId &&
+                         IsWindowVisible(menu);
+              },
+              2500),
+          "recovered icon could not open the tray menu");
+    check(PostMessageW(owner, WM_CLOSE, 0, 0) != FALSE, "close private resident");
+    check(until([&] { return WaitForSingleObject(app.pi.hProcess, 0) == WAIT_OBJECT_0; }, 4000) &&
+              app.finish() == 0 && bar.deletes == 1,
+          "recovered icon or resident did not shut down cleanly");
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA", c.data.c_str()) != FALSE, "restore private default profile");
+    std::printf("No-shell retry exhaustion stayed silent; TaskbarCreated and real shell32 receipts: %u adds, "
+                "%u version-4 acknowledgements, %u deletes.\n",
+                bar.adds, bar.versions, bar.deletes);
+}
+
 DWORD WINAPI work(void* argument) {
     auto& c=*static_cast<Context*>(argument);
     try {
         check(SetThreadDesktop(c.desktop)!=FALSE,"could not attach private desktop");
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         check(!FindWindowW(L"UnityWndClass",nullptr),"the private desktop must have no game");
+        shellRecovery(c);
         silentLaunch(c,Boot::ordinary);
         silentLaunch(c,Boot::debug);
         silentLaunch(c,Boot::legacyDebug);
@@ -284,8 +475,7 @@ DWORD WINAPI work(void* argument) {
             auto ini=c.data/L"ok-ap-lite"/L"settings.ini";
             check(GetPrivateProfileIntW(L"StarLink",L"Green",1,ini.c_str())==0,"normal menu did not save the color option");
             app.memory("tray and task options open");
-            send(sub,WM_CLOSE);
-            send(root,WM_CLOSE);
+            closeMenu(app,root,sub);
             send(owner,kPanelToggle,kDialogId);
             {
                 Child trigger(c.exe,L"-h --task AutoSprintTask",c.name);
@@ -297,11 +487,11 @@ DWORD WINAPI work(void* argument) {
                       "named trigger did not isolate its temporary task selection");
                 check(GetPrivateProfileIntW(L"Tasks",L"Dialogs",0,ini.c_str())==1 &&
                       GetPrivateProfileIntW(L"Tasks",L"Sprint",0,ini.c_str())==0,"CLI overwrote persisted GUI switches");
-                send(root,WM_CLOSE);
+                closeMenu(app,root);
             }
             for(int i=0;i<100 && send(owner,WM_APP+91,1)==0;++i)Sleep(20);
             check(send(owner,WM_APP+91,1)==1,"caller exit did not release the named trigger");
-            send(owner,WM_CLOSE); check(app.finish()==0,"tray did not close cleanly");
+            check(PostMessageW(owner,WM_CLOSE,0,0) && app.finish()==0,"tray did not close cleanly");
         }
         for(const wchar_t* id:{L"runtime",L"vision"}) {
             Child install(c.exe,L"-h --install-component "+std::wstring(id)+L" --package-dir \""+c.packages.wstring()+L"\"",c.name);
@@ -309,8 +499,7 @@ DWORD WINAPI work(void* argument) {
         }
         for(const auto* args:{L"-h -t 2 -e",L"-h -t 2"}) {
             Child job(c.exe,args,c.name);
-            HWND owner=job.window(L"OkApLiteOverlay");
-            Sleep(200);
+            HWND owner=activeJobWindow(job,1);
             check(!GetPropW(owner,L"OkAp.HasTray") && !FindWindowW(L"OkApTaskFlyout",nullptr),"headless job created UI");
             check(send(owner,WM_APP+91,1)==0 && send(owner,WM_APP+90,3)==0,"headless job was not exclusive");
             send(owner,kPanelPause);
@@ -322,23 +511,13 @@ DWORD WINAPI work(void* argument) {
         }
         for(const auto* args:{L"--headless --task HomeDailyTask --exit",L"--headless --task HomeDailyTask"}) {
             Child app(c.exe,L"",c.name);
-            HWND owner=app.window(L"OkApLiteOverlay");send(owner,WM_NULL);
+            const HWND starter=app.window(L"OkApLiteOverlay");
+            check(until([&]{return reinterpret_cast<INT_PTR>(GetPropW(starter,L"OkAp.JobProtocol"))==3;},3000),
+                  "starter did not publish its forwarding protocol");
             Child forwarded(c.exe,args,c.name);
-            const auto limit=GetTickCount64()+9000;
-            bool active=false;
-            while(GetTickCount64()<limit && WaitForSingleObject(forwarded.pi.hProcess,25)==WAIT_TIMEOUT) {
-                owner=FindWindowW(L"OkApLiteOverlay",nullptr);DWORD pid{};
-                if(!owner || !GetWindowThreadProcessId(owner,&pid) || pid!=app.pi.dwProcessId)continue;
-                DWORD_PTR state{};
-                active=SendMessageTimeoutW(owner,WM_APP+91,1,0,SMTO_ABORTIFHUNG,250,&state) && state==0;
-                if(active)break;
-            }
-            if(!active) {
-                DWORD code{};GetExitCodeProcess(forwarded.pi.hProcess,&code);
-                std::fprintf(stderr,"forwarded job exit code %lu, host alive %d\n",code,WaitForSingleObject(app.pi.hProcess,0)==WAIT_TIMEOUT);
-                throw std::runtime_error("a forwarded job was not accepted after in-process runtime handoff");
-            }
-            send(owner,WM_CLOSE);check(app.finish()==0,"host did not shut down");
+            auto owner=activeJobWindow(app,1,starter);
+            check(WaitForSingleObject(forwarded.pi.hProcess,0)==WAIT_TIMEOUT,"headless caller did not wait for the actual job");
+            check(PostMessageW(owner,WM_CLOSE,0,0) && app.finish()==0,"host did not shut down");
             check(forwarded.finish()!=0,"waiting headless caller reported success after its host vanished");
         }
         return 0;

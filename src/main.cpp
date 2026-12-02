@@ -646,12 +646,18 @@ void publishIcon() {
         app.trayV4 = shell.notify(NIM_SETVERSION, &data) != FALSE;
         app.trayRetries = 0;
         KillTimer(app.window, kRetryTray);
-    } else if (++app.trayRetries <= 5) {
-        SetTimer(app.window, kRetryTray, 2000, nullptr);
     } else {
-        KillTimer(app.window, kRetryTray);
-        MessageBoxW(nullptr, L"无法显示托盘图标。请在任务栏恢复后重新启动。", L"ok-ap", MB_OK | MB_ICONERROR);
-        PostMessageW(app.window, WM_CLOSE, 0, 0);
+        app.trayV4 = false;
+        if (app.trayRetries < 5) {
+            ++app.trayRetries;
+            SetTimer(app.window, kRetryTray, 2000, nullptr);
+        } else if (!app.taskbarCreated || FindWindowW(L"Shell_TrayWnd", nullptr)) {
+            // A shell can be present before its notification area accepts icons.
+            SetTimer(app.window, kRetryTray, 60000, nullptr);
+        } else {
+            // With no taskbar, stay idle until Explorer announces TaskbarCreated.
+            KillTimer(app.window, kRetryTray);
+        }
     }
 }
 
