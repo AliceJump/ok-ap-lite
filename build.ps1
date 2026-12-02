@@ -39,6 +39,36 @@ if ($Zig) {
     $Zig = Get-Command $Zig -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source
 }
 
+$rhythmFiles = @('src/rhythm.cpp', 'src/rhythm_player.cpp', 'src/rhythm_vision.cpp', 'src/rhythm_match.cpp')
+$treasureFiles = @('src/treasure.cpp', 'src/treasure_bands.cpp', 'src/treasure_match.cpp')
+$jengaFiles = @('src/jenga/hud.cpp','src/jenga/jenga.cpp','src/jenga/vision_module.cpp')
+$realtimeFiles = @('src/realtime/wake.cpp','src/realtime/rhythm_guard.cpp')
+$windowCapture = @('src/device/backends.cpp','src/device/wgc.cpp','src/realtime/wake.cpp')
+$deviceFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'device') -Filter '*.cpp' -File |
+    Sort-Object Name | ForEach-Object { 'src/device/' + $_.Name })
+$componentStore = @('src/components/catalog.cpp','src/components/verified_file.cpp','src/components/install.cpp','src/local_files.cpp')
+$packageManager = $componentStore + @('src/components/download.cpp','src/components/manager.cpp','src/components/features.cpp','src/components/cli.cpp')
+$rulesFiles = @('src/collection/rules.cpp','src/collection/resources.cpp','src/collection/ocr_fix.cpp') + $componentStore
+$ocrFiles = $rulesFiles + @('src/collection/ocr.cpp','src/collection/ocr_model.cpp','src/collection/ocr_boxes.cpp')
+$dataFiles = @('src/local_files.cpp','src/native_png.cpp')
+$dailyCore = @('src/daily/home.cpp','src/daily/navigation.cpp','src/daily/claim.cpp','src/daily/commission.cpp')
+$runnerFiles = $dailyCore + @('src/daily/accounts.cpp','src/daily/json.cpp','src/daily/account_login.cpp',
+    'src/daily/runner.cpp','src/game_screenshot.cpp')
+$diagnosticFiles = @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/interaction.cpp',
+    'src/diagnostics/logs.cpp','src/diagnostics/threads.cpp','src/diagnostics/manual_analysis.cpp')
+$scheduleFiles = @('src/schedule/schedule.cpp','src/schedule/window.cpp')
+$combatFiles = @('src/combat/combat.cpp','src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp',
+                 'src/combat/characters.cpp','src/combat/portraits_store.cpp','src/combat/characters_window.cpp')
+$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp',
+        'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
+        'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/accounts_window.cpp',
+        'src/daily/controller.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
+        'src/command_line.cpp','src/i18n/text.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
+        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager
+
+$productionInputs = @('src/main.cpp','src/base/runtime.cpp') + $runtimeFiles
+$productionInputs | Select-Object -Unique | Set-Content -LiteralPath (Join-Path $include 'runtime_sources.txt') -Encoding ascii
+
 & (Join-Path $root 'scripts/build_native_vision.ps1') -Python $pythonExe -Zig $Zig -OutputDirectory $out
 if (!$OcrCache) { $OcrCache = Join-Path $out 'ocr-downloads' }
 & $pythonExe (Join-Path $root 'scripts/prepare_ocr.py') --output (Join-Path $out 'ocr') --cache $OcrCache
@@ -51,6 +81,7 @@ $runtimeInput = Join-Path $out 'component-input/runtime'
 $runtimeNotices = Join-Path $runtimeInput 'licenses'
 New-Item -ItemType Directory -Path $runtimeNotices -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $runtimeNotices 'ok-ap-lite.txt') -Force
+Copy-Item -LiteralPath (Join-Path $root 'third_party/notices/ok-script-3.0.14.txt') -Destination $runtimeNotices -Force
 Get-ChildItem -LiteralPath (Join-Path $root 'third_party/notices/toolchains') -File |
     Copy-Item -Destination $runtimeNotices -Force
 & $pythonExe (Join-Path $root 'scripts/build_host.py') --variant runtime @hostArgs --output (Join-Path $runtimeInput 'okap-runtime.dll')
@@ -122,32 +153,6 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
     }
 }
 
-$rhythmFiles = @('src/rhythm.cpp', 'src/rhythm_player.cpp', 'src/rhythm_vision.cpp', 'src/rhythm_match.cpp')
-$treasureFiles = @('src/treasure.cpp', 'src/treasure_bands.cpp', 'src/treasure_match.cpp')
-$jengaFiles = @('src/jenga/hud.cpp','src/jenga/jenga.cpp','src/jenga/vision_module.cpp')
-$realtimeFiles = @('src/realtime/wake.cpp','src/realtime/rhythm_guard.cpp')
-$windowCapture = @('src/device/backends.cpp','src/device/wgc.cpp','src/realtime/wake.cpp')
-$deviceFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'device') -Filter '*.cpp' -File |
-    Sort-Object Name | ForEach-Object { 'src/device/' + $_.Name })
-$componentStore = @('src/components/catalog.cpp','src/components/verified_file.cpp','src/components/install.cpp','src/local_files.cpp')
-$packageManager = $componentStore + @('src/components/download.cpp','src/components/manager.cpp','src/components/features.cpp','src/components/cli.cpp')
-$rulesFiles = @('src/collection/rules.cpp','src/collection/resources.cpp','src/collection/ocr_fix.cpp') + $componentStore
-$ocrFiles = $rulesFiles + @('src/collection/ocr.cpp','src/collection/ocr_model.cpp','src/collection/ocr_boxes.cpp')
-$dataFiles = @('src/local_files.cpp','src/native_png.cpp')
-$dailyCore = @('src/daily/home.cpp','src/daily/navigation.cpp','src/daily/claim.cpp','src/daily/commission.cpp')
-$runnerFiles = $dailyCore + @('src/daily/accounts.cpp','src/daily/json.cpp','src/daily/account_login.cpp',
-    'src/daily/runner.cpp','src/game_screenshot.cpp')
-$diagnosticFiles = @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/interaction.cpp',
-    'src/diagnostics/logs.cpp','src/diagnostics/threads.cpp','src/diagnostics/manual_analysis.cpp')
-$scheduleFiles = @('src/schedule/schedule.cpp','src/schedule/window.cpp')
-$combatFiles = @('src/combat/combat.cpp','src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp',
-                 'src/combat/characters.cpp','src/combat/portraits_store.cpp','src/combat/characters_window.cpp')
-$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp',
-        'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
-        'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/accounts_window.cpp',
-        'src/daily/controller.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
-        'src/command_line.cpp','src/i18n/text.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
-        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager
 
 Push-Location $out
 $originalComponentHome = $env:OKAP_COMPONENT_HOME

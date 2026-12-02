@@ -1245,7 +1245,9 @@ void hideTrayPanel() {
 
 void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed, const TaskOptions& settings,
                      PanelCommands current) {
-    const bool languageChanged=options.uiLanguage!=settings.uiLanguage;
+    static unsigned generation{};
+    const bool languageChanged=options.uiLanguage!=settings.uiLanguage || generation!=i18n::generation;
+    generation=i18n::generation;
     const bool hadNote = *note(side) != 0, priorPinned = pinned, hadStatus = *status != 0;
     const bool overlayChanged = commands.overlayEnabled != current.overlayEnabled ||
         commands.overlayEditing != current.overlayEditing || commands.lockKeyAvailable != current.lockKeyAvailable;

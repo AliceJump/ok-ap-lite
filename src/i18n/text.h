@@ -8,6 +8,7 @@ namespace lite::i18n {
 // Presenters remain usable without a catalog, including isolated native UI tests.
 using Lookup = const wchar_t* (*)(const wchar_t*);
 inline Lookup lookup{};
+inline unsigned generation{};
 using Compose = std::wstring (*)(std::wstring_view);
 inline Compose compose{};
 inline const wchar_t* tr(const wchar_t* source) {
@@ -33,7 +34,8 @@ class Label {
 public:
     explicit Label(const wchar_t* source) : direct_(tr(source)) {
         if(source && direct_==source && compose &&
-           (std::wcschr(source,L'\n') || std::wcsstr(source,L" · "))) combined_=compose(source);
+           (std::wcschr(source,L'\n') || std::wcschr(source,L'：') || std::wcsstr(source,L" · ")))
+            combined_=compose(source);
     }
     const wchar_t* get() const {return combined_.empty()?direct_:combined_.c_str();}
 private:

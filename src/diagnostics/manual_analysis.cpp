@@ -9,6 +9,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cwctype>
 #include <fstream>
 #include <mutex>
 #include <set>

@@ -155,6 +155,11 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
     case OptionId::LaunchDX11:
         visit(o.launchDX11);
         return true;
+    case OptionId::AutoStartGame:visit(o.autoStartGame);return true;
+    case OptionId::ExitWhenGameExits:visit(o.exitWhenGameExits);return true;
+    case OptionId::MuteWhenBackground:visit(o.muteWhenBackground);return true;
+    case OptionId::StartStopKey:visit(o.startStopKey);return true;
+    case OptionId::TriggerInterval:visit(o.triggerIntervalMs);return true;
     case OptionId::DailyHome:
         visit(o.daily.home);
         return true;
@@ -307,6 +312,72 @@ bool TaskOptions::setText(OptionId id, const std::wstring& value) {
     if (!field)
         return false;
     *field = value;
+    return true;
+}
+
+namespace {
+TaskGroup debugGroup(OptionId id) {
+    if(id==OptionId::DebugShotDelay)return TaskGroup::debugScreenshot;
+    if(id==OptionId::DebugMethod)return TaskGroup::debugInteraction;
+    if(id>=OptionId::DebugV && id<=OptionId::DebugBandInterval)return TaskGroup::debugBands;
+    if(id>=OptionId::DebugPage && id<=OptionId::DebugSettle)return TaskGroup::debugNavigation;
+    return TaskGroup::none;
+}
+template<class Visit> void groupFields(TaskGroup group,Visit visit) {
+    auto scan=[&](const auto& specs){for(const auto& spec:specs)if(*spec.key)visit(spec);};
+    switch(group) {
+    case TaskGroup::starLink: scan(starOptionSpecs);break;
+    case TaskGroup::sprint: scan(sprintOptionSpecs);break;
+    case TaskGroup::minigame: scan(minigameOptionSpecs);break;
+    case TaskGroup::collection: scan(collectionOptionSpecs);break;
+    case TaskGroup::general: scan(generalOptionSpecs);break;
+    case TaskGroup::daily: scan(dailyOptionSpecs);break;
+    case TaskGroup::commission: scan(commissionOptionSpecs);break;
+    case TaskGroup::claim: scan(claimOptionSpecs);break;
+    case TaskGroup::debugScreenshot:case TaskGroup::debugInteraction:case TaskGroup::debugBands:case TaskGroup::debugNavigation:
+        for(const auto& spec:diagnosticSpecs)if(debugGroup(spec.id)==group)visit(spec);
+        break;
+    default:break;
+    }
+}
+} // namespace
+TaskGroup optionGroup(OptionId id) {
+    if(id==OptionId::CharacterLibrary)return TaskGroup::combat;
+    if(id==OptionId::AccountList || id==OptionId::AccountOverrides)return TaskGroup::daily;
+    if(id==OptionId::LaunchGame)return TaskGroup::general;
+    if(const auto g=debugGroup(id);g!=TaskGroup::none)return g;
+    for(auto group:{TaskGroup::starLink,TaskGroup::sprint,TaskGroup::minigame,TaskGroup::collection,
+                     TaskGroup::general,TaskGroup::daily,TaskGroup::commission,TaskGroup::claim}) {
+        bool found=false;groupFields(group,[&](const OptionSpec& s){found|=s.id==id;});
+        if(found)return group;
+    }
+    return TaskGroup::none;
+}
+bool groupModified(const TaskOptions& options,TaskGroup group) {
+    const TaskOptions defaults;
+    if(group==TaskGroup::commission && options.commission.stage!=defaults.commission.stage)return true;
+    if(group==TaskGroup::minigame && options.minigames.treasureOptions.presenceThreshold!=defaults.minigames.treasureOptions.presenceThreshold)return true;
+    if(group==TaskGroup::debugBands && (options.debug.bandThresholds.minAspect!=defaults.debug.bandThresholds.minAspect ||
+       options.debug.bandThresholds.minArea!=defaults.debug.bandThresholds.minArea ||
+       options.debug.bandThresholds.edgeMargin!=defaults.debug.bandThresholds.edgeMargin))return true;
+    bool changed=false;
+    groupFields(group,[&](const OptionSpec& spec){
+        if(auto* s=options.text(spec.id))changed|=*s!=*defaults.text(spec.id);
+        else changed|=options.get(spec.id)!=defaults.get(spec.id);
+    });
+    return changed;
+}
+bool resetGroup(TaskOptions& options,TaskGroup group) {
+    if(!groupModified(options,group))return false;
+    const TaskOptions defaults;
+    // AccountStore and the character library have separate ownership. A task
+    // reset applies only to its declared values, including hidden tuning.
+    groupFields(group,[&](const OptionSpec& spec){
+        if(auto* s=defaults.text(spec.id))options.setText(spec.id,*s);
+        else options.set(spec.id,defaults.get(spec.id));
+    });
+    if(group==TaskGroup::minigame)options.minigames.treasureOptions=defaults.minigames.treasureOptions;
+    if(group==TaskGroup::debugBands)options.debug.bandThresholds=defaults.debug.bandThresholds;
     return true;
 }
 
@@ -640,6 +711,7 @@ bool savedFlag(const SettingsDocument& doc, const wchar_t* section, const wchar_
     return raw && numberValue(*raw).value_or(0) != 0;
 }
 std::wstring optionValue(const TaskOptions& options, const OptionSpec& spec) {
+    if(spec.id==OptionId::StartStopKey)return options.startStopKey?optionChoiceLabel(spec.id,options.startStopKey):L"None";
     if (spec.id == OptionId::CommissionStage)
         return options.commission.stage;
     if (spec.id == OptionId::TreasurePresence) {
@@ -725,7 +797,14 @@ AppSettings loadAppSettings() {
             }
             if (!raw)
                 continue;
-            if (options.text(spec.id))
+            if(spec.id==OptionId::StartStopKey) {
+                const auto selected=trim(*raw);
+                if(selected==L"None" || selected==L"无")options.startStopKey=0;
+                else {
+                    for(auto c:startStopChoices)if(selected==c.label){options.startStopKey=c.value;break;}
+                    if(auto v=numberValue(*raw))options.set(spec.id,*v);
+                }
+            } else if (options.text(spec.id))
                 options.setText(spec.id, decodeText(*raw));
             else if (spec.id == OptionId::TreasurePresence) {
                 const std::wstring input(trim(*raw));

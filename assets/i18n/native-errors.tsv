@@ -1,0 +1,43 @@
+source	en	ja	ko	es	zh-TW
+主程序的组件目录中没有此项	Component missing from app catalog	このコンポーネントは一覧にありません	앱 목록에 구성 요소가 없음	El componente no figura en el catálogo	主程式元件目錄沒有此項
+已取消安装	Installation cancelled	インストールを取り消しました	설치 취소됨	Instalación cancelada	已取消安裝
+文件与此版本不匹配，或下载不完整	Wrong package version or incomplete download	バージョンの不一致、または不完全なダウンロードです	패키지 버전이 다르거나 다운로드가 불완전합니다	Versión incorrecta o descarga incompleta	檔案與此版本不符或下載不完整
+无法创建组件目录	Could not create component folder	コンポーネントフォルダーを作成できません	구성 요소 폴더 생성 실패	No se pudo crear la carpeta del componente	無法建立元件目錄
+无法打开安装锁	Could not open installation lock	インストール用ロックを開けません	설치 잠금을 열 수 없음	No se pudo abrir el bloqueo de instalación	無法開啟安裝鎖
+无法获取组件安装锁	Could not lock the component for installation	インストール用にロックできません	설치를 위해 구성 요소를 잠글 수 없음	No se pudo bloquear el componente para instalarlo	無法取得元件安裝鎖
+无法打开组件使用标记	Could not open the component use marker	コンポーネントの使用マーカーを開けません	구성 요소 사용 표시를 열 수 없음	No se pudo abrir la marca de uso del componente	無法開啟元件使用標記
+组件正在使用，暂时无法修复	Component in use. Stop its tasks before repair.	使用中です。関連タスクを停止してから修復してください。	사용 중입니다. 관련 작업을 중지한 뒤 복구하세요.	Componente en uso. Detén sus tareas para repararlo.	元件正在使用，暫時無法修復
+无法建立独立的安装目录	Could not create an installation folder	インストール用フォルダーを作成できません	설치 폴더를 만들 수 없음	No se pudo crear una carpeta de instalación	無法建立獨立的安裝目錄
+组件格式不匹配	Invalid package format	パッケージ形式が違います	패키지 형식이 맞지 않음	Formato de paquete no válido	元件格式不符
+无法创建组件子目录	Could not create component subfolder	サブフォルダーを作成できません	구성 요소 하위 폴더 생성 실패	No se pudo crear la subcarpeta	無法建立元件子目錄
+写入或校验组件文件失败	Could not write or verify component files	ファイルの書き込みまたは検証に失敗しました	구성 요소 파일 쓰기 또는 확인 실패	No se pudieron escribir o verificar los archivos	寫入或驗證元件檔案失敗
+组件文件长度不正确	Incorrect component file size	ファイルサイズが正しくありません	구성 요소 파일 크기가 다름	Tamaño de archivo incorrecto	元件檔案長度不正確
+无法完成组件校验标记	Could not record component verification	検証結果を記録できません	검증 결과를 기록할 수 없음	No se pudo registrar la verificación	無法寫入元件驗證標記
+组件安装路径无效	Invalid installation path	インストール先が無効です	설치 경로가 올바르지 않음	Ruta de instalación no válida	元件安裝路徑無效
+已有组件正在使用，暂时无法修复	Installed component is in use	既存のコンポーネントが使用中です	설치된 구성 요소가 사용 중입니다	El componente instalado está en uso	現有元件正在使用，暫時無法修復
+无法启用已校验的组件	Could not activate the verified component	検証済みのコンポーネントを有効にできません	검증된 구성 요소를 활성화할 수 없음	No se pudo activar el componente verificado	無法啟用已驗證的元件
+当前版本的组件目录中没有此项	Component unavailable for this version	このバージョンの一覧にはありません	현재 버전의 구성 요소 목록에 없음	Componente no disponible para esta versión	目前版本的元件目錄沒有此項
+无法获取组件锁	Could not lock component	コンポーネントをロックできません	구성 요소를 잠글 수 없음	No se pudo bloquear el componente	無法取得元件鎖
+组件正在安装或更新	Component is being installed or updated	インストールまたは更新中です	구성 요소 설치 또는 업데이트 중	El componente se está instalando o actualizando	元件正在安裝或更新
+组件正在使用，请先停止使用它的任务	Stop tasks using this component first	このコンポーネントを使用しているタスクを停止してください	이 구성 요소를 사용하는 작업을 먼저 중지하세요	Detén las tareas que estén usando el componente	元件正在使用，請先停止相關任務
+无法创建卸载目录	Could not create removal folder	削除用フォルダーを作成できません	제거용 폴더를 만들 수 없음	No se pudo crear la carpeta de desinstalación	無法建立解除安裝目錄
+组件仍在使用	Component still in use	コンポーネントはまだ使用中です	구성 요소가 아직 사용 중임	El componente sigue en uso	元件仍在使用
+组件已停用，部分文件仍被其他程序占用	Component disabled. Other apps still hold some files.	無効にしました。一部のファイルは別のアプリが使用中です。	구성 요소가 비활성화되었습니다. 일부 파일은 다른 앱이 사용 중입니다.	Componente desactivado. Otras aplicaciones siguen usando algunos archivos.	元件已停用，部分檔案仍由其他程式使用
+当前构建使用本地组件包	This build uses offline packages	このビルドはローカルパッケージを使用します	현재 빌드는 로컬 패키지를 사용합니다	Esta versión usa paquetes locales	此版本使用本機元件套件
+无法下载匹配此版本的组件，也可以选择本地组件包	Download unavailable. Choose a local package for this version.	ダウンロードできません。このバージョン用のローカルパッケージを選択してください。	다운로드할 수 없습니다. 이 버전용 로컬 패키지를 선택하세요.	No se puede descargar. Elige un paquete local para esta versión.	無法下載符合此版本的元件，可選擇本機套件
+无法创建临时下载文件	Could not create download file	ダウンロード用の一時ファイルを作成できません	임시 다운로드 파일 생성 실패	No se pudo crear el archivo temporal de descarga	無法建立暫存下載檔
+下载未完成，请重试	Download incomplete. Try again.	ダウンロードが不完全です。再試行してください。	다운로드가 완료되지 않았습니다. 다시 시도하세요.	Descarga incompleta. Inténtalo de nuevo.	下載未完成，請重試
+未知的 Unicode 字符名称。	Unknown Unicode character name.	不明な Unicode 文字名です。	알 수 없는 유니코드 문자 이름입니다.	Nombre de carácter Unicode desconocido.	未知的 Unicode 字元名稱。
+Unicode 转义长度或字符无效。	Invalid Unicode escape length or character.	Unicode エスケープの長さまたは文字が無効です。	유니코드 이스케이프 길이 또는 문자가 올바르지 않습니다.	Longitud o carácter de escape Unicode no válidos.	Unicode 跳脫長度或字元無效。
+Unicode 码点超出范围。	Unicode code point out of range.	Unicode コードポイントが範囲外です。	유니코드 코드 포인트가 범위를 벗어났습니다.	Punto de código Unicode fuera del intervalo.	Unicode 碼位超出範圍。
+未知的正则转义。	Unknown regex escape.	不明な正規表現のエスケープです。	알 수 없는 정규식 이스케이프입니다.	Escape de expresión regular desconocido.	未知的正規表示式跳脫。
+请先在组件管理中安装或修复正则识别组件。	Install or repair Name matching rules in Components.	コンポーネントで名前の照合ルールをインストールまたは修復してください。	구성 요소에서 이름 매칭 규칙을 설치하거나 복구하세요.	Instala o repara las reglas de nombres en Componentes.	請先在元件管理安裝或修復名稱比對規則。
+调试任务未启动	Diagnostic task has not started	診断タスクが開始されていません	진단 작업이 시작되지 않음	La tarea de diagnóstico no ha comenzado	診斷任務尚未啟動
+调试截图已保存	Diagnostic screenshot saved	診断用スクリーンショットを保存しました	진단 스크린샷 저장됨	Captura de diagnóstico guardada	已儲存診斷截圖
+账号切换控件已点击	Account switch clicked	アカウント切り替えをクリックしました	계정 전환 버튼 클릭됨	Control de cambio de cuenta pulsado	已點擊帳號切換控制項
+未能在十秒内完成账号切换控件点击	Account switch timed out after ten seconds	10秒以内にアカウント切り替えをクリックできませんでした	10초 안에 계정 전환 버튼을 누르지 못했습니다	El cambio de cuenta superó los diez segundos	未能在十秒內點擊帳號切換控制項
+测试点击账号切换控件	Testing the account switch control	アカウント切り替えのクリックをテスト中	계정 전환 버튼 클릭 테스트 중	Probando el control de cambio de cuenta	測試點擊帳號切換控制項
+查找账号切换控件	Finding account switch control	アカウント切り替えを検索中	계정 전환 버튼 찾는 중	Buscando el control de cambio de cuenta	正在尋找帳號切換控制項
+未知调试任务	Unknown diagnostic task	不明な診断タスク	알 수 없는 진단 작업	Tarea de diagnóstico desconocida	未知診斷任務
+可安装	Available	インストール可能	설치 가능	Disponible	可安裝
+界面词库校验失败，请在组件管理中修复语言包。	Interface catalog verification failed. Repair the language pack in Components.	表示言語ファイルの検証に失敗しました。コンポーネントで言語パックを修復してください。	표시 언어 파일을 검증하지 못했습니다. 구성 요소에서 언어 팩을 복구하세요.	Falló la verificación del idioma. Repara el paquete en Componentes.	介面詞庫驗證失敗，請在元件管理修復語言套件。

@@ -1,0 +1,12 @@
+source	en	ja	ko	es	zh-TW
+没有可用的组件目录。	Component catalog unavailable.	コンポーネント一覧を使用できません。	구성 요소 목록을 사용할 수 없습니다.	Catálogo de componentes no disponible.	無可用的元件目錄。
+本构建没有此组件。	This build does not include this component.	このビルドにはそのコンポーネントがありません。	현재 빌드에 이 구성 요소가 없습니다.	El componente no existe en esta versión.	此版本沒有這個元件。
+未找到组件文件 {0}	Package file not found: {0}	パッケージファイルが見つかりません：{0}	패키지 파일을 찾을 수 없습니다: {0}	No se encontró el archivo del paquete: {0}	找不到元件檔案 {0}
+{0} 已安装。	{0} installed.	{0} をインストールしました。	{0} 설치 완료.	{0} instalado.	已安裝 {0}。
+参数无效。	Invalid arguments.	引数が無効です。	잘못된 인자입니다.	Argumentos no válidos.	參數無效。
+使用 1–8 的编号、任务名、类名或完整模块路径选择任务	Select a task by number (1–8), name, class or qualified module path	1–8 の番号、名前、クラス名、または完全修飾名でタスクを選択	번호(1~8), 이름, 클래스 또는 전체 모듈 경로로 작업 선택	Selecciona una tarea por número (1–8), nombre, clase o ruta de módulo	以 1–8 的編號、任務名、類別名或完整模組路徑選擇任務
+一次性任务完成后退出	Exit after the one-time task finishes	単発タスクの完了後に終了	일회성 작업 완료 후 종료	Salir al completar la tarea puntual	單次任務完成後結束
+无界面运行，可按名称单独启动常驻任务	Run without a window. A named trigger runs on its own	画面なしで実行。名前で常駐タスクを単独起動可能	화면 없이 실행. 이름으로 단일 상시 작업 시작 가능	Ejecutar sin interfaz. Una tarea continua puede iniciarse por nombre	以無介面模式執行，可依名稱單獨啟動常駐任務
+在任务列表显示诊断工具	Show diagnostic tools in the task list	タスク一覧に診断ツールを表示	작업 목록에 진단 도구 표시	Mostrar las herramientas de diagnóstico	在任務清單顯示診斷工具
+执行时限（0–12 小时，0 表示不限）	Time limit (0–12 hours, 0 for unlimited)	制限時間（0–12 時間、0 は無制限）	시간 제한(0~12시간, 0은 무제한)	Límite de tiempo (0–12 horas, 0 sin límite)	執行時限（0–12 小時，0 表示不限）
+显示帮助	Show this help	このヘルプを表示	도움말 표시	Mostrar esta ayuda	顯示說明

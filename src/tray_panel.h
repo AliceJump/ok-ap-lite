@@ -44,6 +44,7 @@ struct PanelCommands {
     int runningOneTime{}; // upstream 1-based task number, zero when idle
     bool debug{};
     bool launchingGame{};
+    std::uint32_t runningGroups{};
 };
 
 struct TaskEntry {

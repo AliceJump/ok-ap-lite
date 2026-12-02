@@ -9,6 +9,7 @@ endif()
 # Camera, GUI, DNN, image codecs, OpenCL and Python plugins are not needed.
 set(BUILD_LIST "core,imgproc,photo" CACHE STRING "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(OPENCV_PYTHON_SKIP_DETECTION ON CACHE BOOL "" FORCE)
 set(BUILD_WITH_STATIC_CRT ON CACHE BOOL "" FORCE)
 foreach(option IN ITEMS BUILD_DOCS BUILD_EXAMPLES BUILD_TESTS BUILD_PERF_TESTS
         BUILD_opencv_apps BUILD_JAVA BUILD_opencv_python_tests BUILD_PACKAGE

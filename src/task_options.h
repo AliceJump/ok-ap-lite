@@ -62,6 +62,7 @@ enum class OptionId : int {
     TreasureKeyTimeout,
     TreasureRunTimeout,
     TreasureInterval,
+    AutoStartGame = 390, ExitWhenGameExits, MuteWhenBackground, StartStopKey, TriggerInterval,
     DailyHome = 510,
     DailyCommission,
     DailyClaim,
@@ -188,6 +189,11 @@ inline constexpr OptionSpec collectionOptionSpecs[]{
     {OptionId::LoggingRules, L"砍树黑名单", 0, 0, L"LoggingBlacklist", ruleHelp, 1, EditorKind::text},
     {OptionId::PickupRules, L"拾取黑名单", 0, 0, L"PickupBlacklist", ruleHelp, 1, EditorKind::text}};
 inline constexpr OptionSpec generalOptionSpecs[]{
+    {OptionId::AutoStartGame,L"随助手启动游戏",0,1,L"AutoStartGame",L"启动助手时自动打开已选的游戏程序。"},
+    {OptionId::ExitWhenGameExits,L"游戏退出时关闭助手",0,1,L"ExitWhenGameExits",L"已连接的游戏退出后关闭助手。"},
+    {OptionId::MuteWhenBackground,L"游戏在后台时静音",0,1,L"MuteWhenBackground",L"游戏切到后台时静音，返回前台后恢复。"},
+    {OptionId::StartStopKey,L"暂停或继续快捷键",0,4,L"StartStopKey",L"选择额外的暂停或继续按键。Ctrl+Alt+F11 仍可使用。",1,EditorKind::choice},
+    {OptionId::TriggerInterval,L"触发任务间隔 (ms)",0,maxSettingValue,L"TriggerIntervalMs",L"相邻触发任务之间的额外等待时间。增大间隔可降低 CPU 和 GPU 占用。"},
     {OptionId::UiLanguage,L"界面语言",0,6,L"UiLanguage",L"选择助手窗口与托盘界面的显示语言。",1,EditorKind::choice},
     {OptionId::CaptureMode, L"截图方式", 0, 4, L"CaptureMode",
      L"选择游戏画面来源。前台局部采集最轻量，自动模式会依次尝试可用方式。", 1, EditorKind::choice},
@@ -265,6 +271,7 @@ inline constexpr OptionChoice languageChoices[]{{0, L"自动"},    {1, L"简体�
                                                 {3, L"English"}, {4, L"日本語"},   {5, L"한국어"},
                                                 {6, L"Español"}};
 inline constexpr OptionChoice blurChoices[]{{0, L"Blur"}, {1, L"Inpaint"}};
+inline constexpr OptionChoice startStopChoices[]{{0,L"无"},{1,L"F9"},{2,L"F10"},{3,L"F11"},{4,L"F12"}};
 inline constexpr OptionChoice uiLanguages[]{{0,L"简体中文"},{1,L"跟随系统"},{2,L"繁體中文"},{3,L"English"},
                                            {4,L"日本語"},{5,L"한국어"},{6,L"Español"}};
 inline constexpr OptionChoice captureChoices[]{{0, L"前台局部采集"},
@@ -291,6 +298,7 @@ inline constexpr auto commissionChoices = [] {
     return choices;
 }();
 inline constexpr ChoiceList optionChoices(OptionId id) {
+    if(id==OptionId::StartStopKey)return {startStopChoices,std::size(startStopChoices)};
     if(id==OptionId::UiLanguage)return {uiLanguages,std::size(uiLanguages)};
     if (id == OptionId::CaptureMode)
         return {captureChoices, std::size(captureChoices)};
@@ -416,6 +424,9 @@ struct TaskOptions {
     device::CaptureMode captureMode = device::CaptureMode::foreground;
     std::wstring gameExecutable;
     bool launchDX11{};
+    bool autoStartGame{},exitWhenGameExits{},muteWhenBackground{};
+    int startStopKey=1; // 0 = None, 1..4 = F9..F12
+    int triggerIntervalMs=1;
     daily::DailyOptions daily;
     daily::CommissionOptions commission;
     daily::ClaimOptions claim;
@@ -426,11 +437,22 @@ struct TaskOptions {
     const std::wstring* text(OptionId id) const;
     bool setText(OptionId id, const std::wstring& value);
 };
+TaskGroup optionGroup(OptionId id);
+bool groupModified(const TaskOptions& options,TaskGroup group);
+bool resetGroup(TaskOptions& options,TaskGroup group);
 
 // Computed only for menus. Hidden tuning values stay available in the INI,
 // and dependent controls follow the selected gameplay switch.
+constexpr std::size_t optionCapacity() {
+    std::size_t result=0;
+    for(auto n:{std::size(generalOptionSpecs),std::size(minigameOptionSpecs),std::size(diagnosticSpecs),
+                std::size(starOptionSpecs),std::size(sprintOptionSpecs),std::size(collectionOptionSpecs),
+                std::size(dailyOptionSpecs),std::size(commissionOptionSpecs),std::size(claimOptionSpecs)})
+        if(n>result)result=n;
+    return result;
+}
 struct OptionList {
-    std::array<OptionId, 12> ids{};
+    std::array<OptionId, optionCapacity()> ids{};
     std::size_t count{};
     const OptionId* begin() const { return ids.data(); }
     const OptionId* end() const { return begin() + count; }

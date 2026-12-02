@@ -139,6 +139,7 @@ bool selectLanguage(int preference) {
     auto select=[&](const Table* next){
         active=next;lookup=next?find:nullptr;compose=next?composedText:nullptr;
         if(previous!=next) {
+            ++generation;
             const Change change{previous,next};
             EnumThreadWindows(GetCurrentThreadId(),translateForm,reinterpret_cast<LPARAM>(&change));
         }
@@ -162,15 +163,21 @@ static std::wstring composedText(std::wstring_view source) {
     std::wstring result;
     std::size_t pos=0;
     while(pos<source.size()) {
-        const auto end=source.find_first_of(L"\n",pos);
+        const auto end=source.find(L'\n',pos);
         const auto line=source.substr(pos,end==source.npos?source.size()-pos:end-pos);
-        const auto split=line.find(L" · ");
         auto part=[&](std::wstring_view value){
             if(const auto it=active->find(value);it!=active->end())result+=it->second;
             else result+=value;
         };
-        if(split==line.npos)part(line);
-        else {part(line.substr(0,split));result+=L" · ";part(line.substr(split+3));}
+        std::size_t start=0;
+        while(start<line.size()) {
+            const auto dot=line.find(L" · ",start), colon=line.find(L'：',start);
+            const auto split=std::min(dot,colon);
+            if(split==line.npos){part(line.substr(start));break;}
+            part(line.substr(start,split-start));
+            result+=L" · ";
+            start=split+(split==dot?3:1);
+        }
         if(end==source.npos)break;
         result+=L'\n';pos=end+1;
     }

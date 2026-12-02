@@ -734,8 +734,17 @@ void togglePause() {
 }
 
 bool persistSettings(const TaskOptions& next) {
+    const bool languageChanged=app.options.uiLanguage!=next.uiLanguage;
+    if(languageChanged && !i18n::selectLanguage(next.uiLanguage)) {
+        i18n::selectLanguage(app.options.uiLanguage);
+        app.notify(L"界面词库校验失败，请在组件管理中修复语言包。");
+        return false;
+    }
     app.settingsDirty = !saveAppSettings({next, app.tasks, app.pinned});
-    if (app.settingsDirty) return false;
+    if (app.settingsDirty) {
+        if(languageChanged)i18n::selectLanguage(app.options.uiLanguage);
+        return false;
+    }
     for (const auto id : {OptionId::Green, OptionId::Yellow, OptionId::Red,
                           OptionId::RequireArc, OptionId::MinArea, OptionId::HitFrames}) {
         if (app.options.get(id) != next.get(id)) {
@@ -744,7 +753,6 @@ bool persistSettings(const TaskOptions& next) {
             break;
         }
     }
-    if(app.options.uiLanguage!=next.uiLanguage) i18n::selectLanguage(next.uiLanguage);
     app.options = next;
     app.syncEffective();
     app.screen.setCaptureMode(next.captureMode);
@@ -1418,6 +1426,8 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
         startup.debug=resume->debug!=FALSE; startup.headless=resume->headless!=FALSE;
         startup.exitAfter=resume->exitAfter!=FALSE;
     }
+    if(!startup.valid || startup.help || startup.listComponents || !startup.installComponent.empty())
+        i18n::selectLanguage(loadTaskOptions().uiLanguage);
     if(!startup.valid || startup.help) { lite::showUsage(!startup.valid,startup.headless); return startup.valid ? 0 : 2; }
     if(startup.listComponents || !startup.installComponent.empty()) {
         const int result=components::command(startup);

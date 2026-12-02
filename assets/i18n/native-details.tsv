@@ -122,7 +122,6 @@ S 上限	Maximum S	S の上限	S 최댓값	S máximo	S 上限
 清空账号覆盖	Clear account overrides	アカウントの個別設定を消去	계정 개별 설정 지우기	Borrar los ajustes propios de la cuenta	清空帳號覆蓋
 本账号覆盖已清空。	Account overrides cleared.	このアカウントの個別設定を消去しました。	이 계정의 개별 설정을 지웠습니다.	Se han borrado los ajustes propios de la cuenta.	本帳號覆蓋已清空。
 账号设置已保存。	Account settings saved.	アカウント設定を保存しました。	계정 설정을 저장했습니다.	Se han guardado los ajustes de la cuenta.	帳號設定已儲存。
-账号配置 · ok-ap	Account settings · ok-ap	アカウント設定 · ok-ap	계정 설정 · ok-ap	Ajustes de cuenta · ok-ap	帳號配置 · ok-ap
 截取队伍头像	Capture party portraits	パーティーの顔アイコンを撮影	파티 초상화 캡처	Capturar retratos del equipo	擷取隊伍頭像
 全部头像模板	All portrait templates	すべての顔アイコンテンプレート	전체 초상화 템플릿	Todas las plantillas de retratos	全部頭像模板
 保存绑定	Save binding	割り当てを保存	연결 저장	Guardar asignación	儲存繫結
@@ -143,7 +142,6 @@ S 上限	Maximum S	S の上限	S 최댓값	S máximo	S 上限
 游戏画面已切换，请重试。	The game screen changed. Try again.	ゲーム画面が切り替わりました。もう一度お試しください。	게임 화면이 바뀌었습니다. 다시 시도하세요.	La pantalla del juego cambió. Inténtalo de nuevo.	遊戲畫面已切換，請重試。
 保存队伍头像失败，请检查头像库后重试。	Could not save the party portraits. Check the portrait library and try again.	パーティーの顔アイコンを保存できません。ライブラリを確認して再試行してください。	파티 초상화를 저장할 수 없습니다. 라이브러리를 확인한 후 다시 시도하세요.	No se pudieron guardar los retratos del equipo. Revisa la biblioteca e inténtalo de nuevo.	儲存隊伍頭像失敗，請檢查頭像庫後重試。
 队伍头像已更新。	Party portraits updated.	パーティーの顔アイコンを更新しました。	파티 초상화를 업데이트했습니다.	Se han actualizado los retratos del equipo.	隊伍頭像已更新。
-角色管理 · ok-ap	Character Management · ok-ap	キャラクター管理 · ok-ap	캐릭터 관리 · ok-ap	Gestión de personajes · ok-ap	角色管理 · ok-ap
 无法保存账号设置	Could not save account settings	アカウント設定を保存できません	계정 설정을 저장할 수 없음	No se pudieron guardar los ajustes de cuenta	無法儲存帳號設定
 账号数据目录不可用	Account data directory unavailable	アカウントのデータフォルダーが利用できません	계정 데이터 폴더를 사용할 수 없음	La carpeta de datos de cuentas no está disponible	帳號資料目錄不可用
 无法读取账号设置	Could not read account settings	アカウント設定を読み込めません	계정 설정을 읽을 수 없음	No se pudieron leer los ajustes de cuenta	無法讀取帳號設定

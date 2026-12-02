@@ -18,8 +18,10 @@ STARTER_EXCLUDES = {"gameplay.cpp", "diagnostics/tools.cpp", "diagnostics/band_o
                     "jenga/jenga.cpp", "jenga/hud.cpp"}
 
 
-def sources(starter):
-    for file in sorted(SOURCE.rglob("*.cpp")):
+def sources(starter, build_dir):
+    manifest = build_dir / "include/runtime_sources.txt"
+    files = [ROOT / line for line in manifest.read_text("ascii").splitlines() if line]
+    for file in files:
         relative = file.relative_to(SOURCE).as_posix()
         if relative in VISION_SOURCES or relative.startswith("jenga/vision/"):
             continue
@@ -55,7 +57,7 @@ def build(variant, build_dir, output, zig, work_dir):
         return str(obj)
 
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        objects = list(pool.map(compile_one, sources(starter)))
+        objects = list(pool.map(compile_one, sources(starter, build_dir)))
     with tempfile.TemporaryDirectory(prefix="link-", dir=output.parent) as tmp:
         target = Path(tmp) / output.name
         rc = build_dir / "tray.rc"

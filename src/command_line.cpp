@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "panel_catalog.h"
+#include "i18n/text.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -194,18 +195,27 @@ StartOptions readCommandLine(const wchar_t* tail) {
     return result;
 }
 void showUsage(bool error,bool headless) {
-    const std::wstring message=(error ? std::wstring(L"参数无效。\r\n\r\n") : std::wstring{})+
-        L"ok-ap-tray.exe [-t <任务>] [-e] [-h] [--debug] [--timeout-hours N]\r\n"
+    std::wstring message=(error ? std::wstring(i18n::tr(L"参数无效。"))+L"\r\n\r\n" : std::wstring{})+
+        L"ok-ap-tray.exe [-t <TASK>] [-e] [-h] [--debug] [--timeout-hours N]\r\n"
         L"ok-ap-tray.exe --list-components\r\n"
-        L"ok-ap-tray.exe --install-component <组件> [--package-dir <离线包目录>]\r\n\r\n"
-        L"-t, --task  使用 1–8 的编号、任务名、类名或完整模块路径选择任务\r\n"
-        L"-e, --exit  一次性任务完成后退出\r\n-h, --headless  无界面运行，可按名称单独启动常驻任务\r\n"
-        L"--debug  在任务列表显示诊断工具\r\n--timeout-hours N  执行时限（0–12 小时，0 表示不限）\r\n--help   显示帮助\r\n\r\n"
-        L"1 一键日常  2 家园每日  3 委托每日  4 每日收菜\r\n"
-        L"5 截图测试  6 交互测试  7 宝箱条带测试  8 界面导航测试\r\n\r\n"
-        L"组件名  runtime、vision、ocr-core、ocr-main、ocr-ko、ocr-regex、ui-locales、all\r\n\r\n"
-        L"ok-ap-tray.exe --headless --task AutoCombatTask\r\n"
-        L"ok-ap-tray.exe --task src.tasks.onetime.daily_task.DailyTask --exit\r\n";
+        L"ok-ap-tray.exe --install-component <ID> [--package-dir <DIR>]\r\n\r\n";
+    auto line=[&](const wchar_t* flag,const wchar_t* label){
+        message+=flag;message+=L"  ";message+=i18n::tr(label);message+=L"\r\n";
+    };
+    line(L"-t, --task",L"使用 1–8 的编号、任务名、类名或完整模块路径选择任务");
+    line(L"-e, --exit",L"一次性任务完成后退出");
+    line(L"-h, --headless",L"无界面运行，可按名称单独启动常驻任务");
+    line(L"--debug",L"在任务列表显示诊断工具");
+    line(L"--timeout-hours N",L"执行时限（0–12 小时，0 表示不限）");
+    line(L"--help",L"显示帮助");
+    message+=L"\r\n";
+    for(std::size_t i=0;i<std::size(oneTimeTasks);++i) {
+        message+=std::to_wstring(i+1)+L" "+i18n::tr(panel::dailyItems[i].name);
+        message+=i%4==3?L"\r\n":L"  ";
+    }
+    message+=L"\r\nruntime, vision, ocr-core, ocr-main, ocr-ko, ocr-regex, ui-locales, all\r\n\r\n"
+             L"ok-ap-tray.exe --headless --task AutoCombatTask\r\n"
+             L"ok-ap-tray.exe --task src.tasks.onetime.daily_task.DailyTask --exit\r\n";
     writeCommandResult(message,error,headless);
 }
 void writeCommandResult(const std::wstring& message,bool error,bool headless) {
