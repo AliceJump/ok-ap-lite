@@ -145,7 +145,7 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
     if ($Zig) {
         $optimization = if ($RuntimeObjects) { '-Oz' } else { '-Os' }
         $flags = @('c++','-target','x86_64-windows-gnu',$optimization,'-s','-static')
-        if ($RuntimeObjects) { $flags += '-flto' }
+        if ($RuntimeObjects) { $flags += '-flto=thin' } # Match the final link of the optional runtime DLL.
         $flags += @($Libraries | ForEach-Object { "-l$_" })
         if ($Window) { $flags += @('-municode','-Wl,--subsystem,windows') }
         if ($resourceScript) { $inputs += $resourceScript }
@@ -233,7 +233,7 @@ try {
         Build-Target 'orders_planner_test' @('src/orders/planner.cpp','tests/orders/planner_test.cpp') @()
         Build-Target 'orders_workflow_test' ($orderPlan + 'tests/orders/workflow_test.cpp') @()
         Build-Target 'orders_vision_test' ($orderView + $frameTests + 'tests/orders/vision_test.cpp') @('user32','gdi32')
-        Build-Target 'orders_session_test' ($runtimeFiles + 'tests/orders/session_test.cpp') @('user32','gdi32','imm32')
+        Build-Target 'orders_session_test' ($runtimeFiles + 'tests/orders/session_test.cpp') @('user32','gdi32','imm32') -RuntimeObjects
         Build-Target 'orders_task_test' ($orderFiles + $dailyTests + $frameTests + 'tests/orders/task_test.cpp') @('user32','gdi32','gdiplus')
         Build-Target 'commission_test' ($dailyTests + 'tests/commission/commission_test.cpp') @('gdi32','gdiplus','user32')
         Build-Target 'claim_test' ($dailyTests + 'tests/claim/claim_test.cpp') @('gdi32','user32')

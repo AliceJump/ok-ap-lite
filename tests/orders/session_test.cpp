@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -12,6 +14,18 @@
 namespace {
 using namespace lite;
 namespace fs = std::filesystem;
+// A lost mutex during resume can block inside a single tick before the replay's clock advances.
+class ReplayDeadline {
+    std::promise<void> finished_;
+    std::thread watcher_{[done=finished_.get_future()]() mutable {
+        if(done.wait_for(std::chrono::seconds(120))==std::future_status::timeout) {
+            std::fputs("Order session timed out during the release-object replay.\n",stderr);
+            std::_Exit(124);
+        }
+    }};
+public:
+    ~ReplayDeadline(){finished_.set_value();watcher_.join();}
+};
 void check(bool ok, const char* what) {
     if (!ok)
         throw std::runtime_error(what);
@@ -50,6 +64,7 @@ class RecordedBoard final : public Reader {
 int main(int argc, char** argv) {
     if (argc != 2)
         return 2;
+    ReplayDeadline deadline;
     try {
         using namespace lite;
         RecordedBoard board(argv[1]);
