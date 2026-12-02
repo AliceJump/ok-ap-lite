@@ -179,6 +179,8 @@ try {
     & $pythonExe (Join-Path $root 'scripts/build_host.py') --variant starter @hostArgs --output (Join-Path $out 'ok-ap-tray.exe')
     if ($LASTEXITCODE) { throw 'Building the standalone tray program failed.' }
     if ($Test) {
+        & $pythonExe -m unittest discover -s (Join-Path $root 'tests/tools') -p 'test_extract_maps.py'
+        if ($LASTEXITCODE) { throw 'Map asset exporter regression failed.' }
         $env:OKAP_COMPONENT_HOME = Join-Path $out 'test-components'
         Build-Target 'component_store_test' ($componentStore+'tests/components/store_test.cpp') @('user32')
         $importTestFiles = $importFiles + $dataFiles + @('src/settings_store.cpp','src/daily/json.cpp','src/daily/accounts.cpp')

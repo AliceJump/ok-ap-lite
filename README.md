@@ -124,6 +124,8 @@ py -3.12 -m venv .venv
 .\build.ps1 -Test
 ```
 
+地图点位和参考图可以从导出的表格及纹理重新生成。[地图素材制作](docs/map-assets.md)
+
 输出包括基础程序 `build\ok-ap-tray.exe`、独立组件包 `build\components\*.okpkg` 及第三方许可附件。指定 Zig 可使用 `.\build.ps1 -Zig zig -Test`。首次制作发行包会下载固定版本的 OpenCV 源码及 OCR 资源并核验 SHA-256。已有缓存可通过 `OKAP_OPENCV_SOURCE` 指向对应的 OpenCV 源码目录，或用 `-OcrCache <目录>` 复用 OCR 下载包。仅有主程序时可以运行基础功能。发行构建用 `-ReleaseTag vX.Y.Z` 指定在线组件所在的版本。版本标签使用 Zig 0.14.1 构建小主程序和对应组件。普通分支的 Windows CI 用 MSVC 验证。
 
 `-Test` 包含图像样本回放、角色和按键时序、日常流程、多账号覆盖、私有桌面菜单与浮层等原生回归。定时计划和交互测试使用隔离的测试后端。[构建脚本](build.ps1) · [测试目录](tests)
