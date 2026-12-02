@@ -5,9 +5,12 @@
 #define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
+#include <oleacc.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,11 +23,12 @@ void check(bool value,const char* why) { if(!value) throw std::runtime_error(why
 
 struct Child {
     PROCESS_INFORMATION pi{};
-    Child(const fs::path& exe,const std::wstring& args,const std::wstring& desk) {
+    Child(const fs::path& exe,const std::wstring& args,const std::wstring& desk,bool suspended=false) {
         auto line=L"\""+exe.wstring()+L"\" "+args;
         auto dir=exe.parent_path().wstring();
         STARTUPINFOW si{}; si.cb=sizeof(si); si.lpDesktop=const_cast<wchar_t*>(desk.c_str());
-        check(CreateProcessW(exe.c_str(),line.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)!=FALSE,"private launch failed");
+        check(CreateProcessW(exe.c_str(),line.data(),nullptr,nullptr,FALSE,suspended?CREATE_SUSPENDED:0,
+                             nullptr,dir.c_str(),&si,&pi)!=FALSE,"private launch failed");
     }
     Child(const Child&)=delete;
     ~Child() {
@@ -61,12 +65,184 @@ LRESULT send(HWND w,UINT msg,WPARAM a=0,LPARAM b=0) {
     return static_cast<LRESULT>(result);
 }
 struct Context { HDESK desktop; std::wstring name; fs::path exe; fs::path data; fs::path packages; };
+// Explorer's right-click notification is idempotent. Each shell protocol accepts
+// exactly its matching message. Neither requires a real cursor or taskbar here.
+void clickTray(HWND owner) {
+    constexpr UINT callback=WM_APP+2, icon=1;
+    send(owner,callback,icon,WM_RBUTTONUP); // original NOTIFYICONDATA
+    send(owner,callback,MAKEWPARAM(320,240),MAKELPARAM(WM_CONTEXTMENU,icon)); // version 4
+}
+void drainEvents(){
+    MSG message{};
+    while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+template<class Ready> bool until(Ready ready,DWORD timeout) {
+    const auto end=GetTickCount64()+timeout;
+    for(;;){
+        drainEvents();
+        if(ready())return true;
+        const auto now=GetTickCount64();if(now>=end)return false;
+        MsgWaitForMultipleObjectsEx(0,nullptr,static_cast<DWORD>(std::min<ULONGLONG>(end-now,10)),
+                                    QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+    }
+}
+bool menuClass(HWND w){
+    wchar_t cls[64]{};if(!w || !GetClassNameW(w,cls,static_cast<int>(std::size(cls))))return false;
+    return !wcscmp(cls,L"OkApTaskFlyout") || !wcscmp(cls,L"OkApTaskOptions") ||
+           !wcscmp(cls,L"OkApTaskChoices") || !wcscmp(cls,L"OkApTaskChoiceGroup");
+}
+// Observe the specific process before resuming its first thread. This catches
+// a menu that was shown and hidden between two visibility polls.
+struct MenuEvents {
+    static thread_local MenuEvents* active;
+    MenuEvents* previous{};
+    const DWORD pid;
+    HWINEVENTHOOK objects{},foreground{};
+    std::vector<HWND> known;
+    unsigned shows{}, hides{}, destroys{}, focusChanges{}, foregroundChanges{};
+    HWND expectedFocus{};
+    explicit MenuEvents(DWORD id):pid(id){
+        objects=SetWinEventHook(EVENT_OBJECT_CREATE,EVENT_OBJECT_FOCUS,nullptr,record,pid,0,WINEVENT_OUTOFCONTEXT);
+        foreground=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,record,pid,0,WINEVENT_OUTOFCONTEXT);
+        if(!objects || !foreground){
+            if(objects)UnhookWinEvent(objects);if(foreground)UnhookWinEvent(foreground);
+            throw std::runtime_error("install private menu event hooks");
+        }
+        previous=active;active=this;
+    }
+    ~MenuEvents(){active=previous;UnhookWinEvent(foreground);UnhookWinEvent(objects);}
+    MenuEvents(const MenuEvents&)=delete;
+    static void CALLBACK record(HWINEVENTHOOK hook,DWORD event,HWND w,LONG object,LONG child,DWORD,DWORD){
+        auto* self=active;
+        while(self && hook!=self->objects && hook!=self->foreground)self=self->previous;
+        if(!self || !w)return;
+        if(event==EVENT_OBJECT_FOCUS || event==EVENT_SYSTEM_FOREGROUND){
+            if(self->expectedFocus && menuClass(GetAncestor(w,GA_ROOT))){
+                if(event==EVENT_SYSTEM_FOREGROUND)++self->foregroundChanges;
+                else if(w!=self->expectedFocus)++self->focusChanges;
+            }
+            return;
+        }
+        if(object!=OBJID_WINDOW || child!=CHILDID_SELF)return;
+        auto found=std::find(self->known.begin(),self->known.end(),w);
+        if(found==self->known.end()){
+            if(!menuClass(w))return;
+            self->known.push_back(w);
+        }
+        if(event==EVENT_OBJECT_SHOW)++self->shows;
+        if(event==EVENT_OBJECT_HIDE)++self->hides;
+        if(event==EVENT_OBJECT_DESTROY){
+            ++self->destroys;
+            self->known.erase(std::remove(self->known.begin(),self->known.end(),w),self->known.end());
+        }
+    }
+    bool visible()const{
+        for(auto cls:{L"OkApTaskFlyout",L"OkApTaskOptions",L"OkApTaskChoices",L"OkApTaskChoiceGroup"}){
+            for(HWND w=FindWindowExW(nullptr,nullptr,cls,nullptr);w;w=FindWindowExW(nullptr,w,cls,nullptr)){
+                DWORD current{};if(GetWindowThreadProcessId(w,&current) && current==pid && IsWindowVisible(w))return true;
+            }
+        }
+        return false;
+    }
+    void quiet(unsigned before,const char* reason)const{
+        const bool shown=until([&]{return shows!=before || visible();},210);
+        if(shown)std::fprintf(stderr,"menu activity in PID %lu: %u -> %u show events, currently visible %d\n",pid,before,shows,visible());
+        check(!shown,reason);
+    }
+};
+thread_local MenuEvents* MenuEvents::active{};
+void ordinaryLaunch(const Context& c,const wchar_t* args){
+    Child other(c.exe,args,c.name,true);
+    MenuEvents watching(other.pi.dwProcessId);
+    check(ResumeThread(other.pi.hThread)!=DWORD(-1),"resume second launch");
+    bool visible=false;
+    check(until([&]{
+        visible|=watching.visible();
+        return WaitForSingleObject(other.pi.hProcess,0)==WAIT_OBJECT_0;
+    },4000) && other.finish()==0,"secondary launch did not exit normally");
+    drainEvents();
+    check(!visible && !watching.shows,"secondary process displayed a separate menu");
+}
+void silentLaunch(const Context& c,bool debugAtStart) {
+    const auto profile=c.data.parent_path()/(debugAtStart?L"cold-debug":L"silent-launch");
+    fs::create_directories(profile);
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA",profile.c_str())!=FALSE,"private launch profile");
+    Child app(c.exe,debugAtStart?L"--debug":L"",c.name,true);
+    MenuEvents watch(app.pi.dwProcessId);
+    check(ResumeThread(app.pi.hThread)!=DWORD(-1),"resume cold launch");
+    HWND owner{};bool flashed=false;
+    check(until([&]{
+        flashed|=watch.visible();
+        auto w=FindWindowW(L"OkApLiteOverlay",nullptr);DWORD pid{};
+        if(w && GetWindowThreadProcessId(w,&pid) && pid==app.pi.dwProcessId && GetPropW(w,L"OkAp.NativeJobs"))owner=w;
+        return owner!=nullptr;
+    },6000),"initial tray owner missing");
+    check(!flashed,"cold startup briefly displayed a menu");
+    watch.quiet(0,debugAtStart?"cold debug startup displayed a menu":"cold startup displayed a menu");
+    if(!debugAtStart){
+        ordinaryLaunch(c,L"");
+        watch.quiet(0,"a second ordinary launch opened or flashed the existing menu");
+        check(app.window(L"OkApLiteOverlay")==owner,"second launch replaced original tray owner");
+        send(owner,WM_APP+3,0); // old launcher notification; never an explicit tray click
+        watch.quiet(0,"old ordinary launcher notification opened the menu");
+    }
+    send(owner,kPanelPin);
+    clickTray(owner);
+    auto root=app.window(L"OkApTaskFlyout"),category=GetDlgItem(root,firstPageId);
+    check(IsWindowVisible(root) && until([&]{return watch.shows!=0;},1000),"explicit tray click or SHOW observer failed");
+    send(category,BM_CLICK);
+    check(bool(GetDlgItem(root,firstDailyId+5))==debugAtStart,"incorrect initial debug task visibility");
+    if(!debugAtStart){
+        send(category,BM_CLICK);send(category,BM_CLICK); // back to the trigger page
+        send(GetDlgItem(root,202),WM_KEYDOWN,VK_RIGHT);
+        auto side=app.window(L"OkApTaskOptions"),green=GetDlgItem(side,static_cast<int>(OptionId::Green)),
+             yellow=GetDlgItem(side,static_cast<int>(OptionId::Yellow));
+        send(green,WM_KEYDOWN,VK_DOWN);
+        GUITHREADINFO initial{};initial.cbSize=sizeof(initial);
+        check(until([&]{
+            return GetGUIThreadInfo(app.pi.dwThreadId,&initial) && initial.hwndFocus==yellow &&
+                   watch.shows>=2;
+        },1000),"keyboard focus or observable second-level popup missing");
+        // Drain accessibility notifications from the explicit keyboard action.
+        until([]{return false;},140);
+        const auto shown=watch.shows,hidden=watch.hides,destroyed=watch.destroys;
+        watch.expectedFocus=yellow;
+        ordinaryLaunch(c,L"");
+        send(owner,WM_APP+3,0);
+        until([]{return false;},230);
+        GUITHREADINFO current{};current.cbSize=sizeof(current);
+        check(app.window(L"OkApLiteOverlay")==owner && GetGUIThreadInfo(app.pi.dwThreadId,&current) &&
+              current.hwndFocus==yellow && current.hwndActive==initial.hwndActive &&
+              app.window(L"OkApTaskFlyout")==root && app.window(L"OkApTaskOptions")==side &&
+              IsWindowVisible(root) && IsWindowVisible(side) && watch.shows==shown && watch.hides==hidden &&
+              watch.destroys==destroyed && !watch.focusChanges && !watch.foregroundChanges,
+              "repeat launch changed the open menu's visibility, identity or focus");
+        watch.expectedFocus=nullptr;
+        send(root,WM_CLOSE);until([]{return false;},80);
+        const auto previouslyShown=watch.shows;
+        ordinaryLaunch(c,L"--debug");
+        watch.quiet(previouslyShown,"secondary debug launch displayed a menu");
+        clickTray(owner);root=app.window(L"OkApTaskFlyout");
+        for(int i=0;i<3&&!GetDlgItem(root,firstDailyId);++i)send(GetDlgItem(root,firstPageId),BM_CLICK);
+        check(GetDlgItem(root,firstDailyId+5)!=nullptr,"secondary --debug did not enable diagnostic tasks");
+        send(root,WM_CLOSE);until([]{return false;},80);
+        const auto beforeLegacyDebug=watch.shows;
+        send(owner,WM_APP+3,1);watch.quiet(beforeLegacyDebug,"old debug launcher notification displayed a menu");
+    }
+    send(owner,WM_CLOSE);check(app.finish()==0,"silent tray fixture did not exit");
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.data.c_str())!=FALSE,"restore private default profile");
+}
 DWORD WINAPI work(void* argument) {
     auto& c=*static_cast<Context*>(argument);
     try {
         check(SetThreadDesktop(c.desktop)!=FALSE,"could not attach private desktop");
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         check(!FindWindowW(L"UnityWndClass",nullptr),"the private desktop must have no game");
+        silentLaunch(c,false);
+        silentLaunch(c,true);
         { Child invalid(c.exe,L"-h -t 99",c.name); check(invalid.finish()==2,"invalid CLI succeeded"); }
         { Child help(c.exe,L"-h --help",c.name); check(help.finish()==0,"noninteractive help failed"); }
         for (const auto* selector:{L"HomeOrderTask",L"TestTeleportTask"}) {
@@ -85,7 +261,7 @@ DWORD WINAPI work(void* argument) {
                   "idle tray eagerly extracted recognition resources");
             check(!fs::exists(c.data/L"components"),"starter setup installed unsolicited components");
             send(owner,kPanelPin); // Keep the popup available on a desktop without Explorer.
-            send(owner,WM_APP+3);
+            clickTray(owner);
             HWND root=app.window(L"OkApTaskFlyout");
             HWND category=GetDlgItem(root,firstPageId);
             HWND high[]{GetDlgItem(root,kPanelPauseId),GetDlgItem(root,kPanelOverlayId),GetDlgItem(root,104),GetDlgItem(root,105)};
@@ -110,7 +286,7 @@ DWORD WINAPI work(void* argument) {
                 auto until=GetTickCount64()+4000;
                 while(GetTickCount64()<until && send(owner,WM_APP+91,1)!=0) Sleep(30);
                 check(send(owner,WM_APP+91,1)==0,"named trigger was not leased to the CLI process");
-                send(owner,WM_APP+3);root=app.window(L"OkApTaskFlyout");
+                clickTray(owner);root=app.window(L"OkApTaskFlyout");
                 check(send(GetDlgItem(root,204),BM_GETCHECK)==BST_CHECKED && send(GetDlgItem(root,201),BM_GETCHECK)==BST_UNCHECKED,
                       "named trigger did not isolate its temporary task selection");
                 check(GetPrivateProfileIntW(L"Tasks",L"Dialogs",0,ini.c_str())==1 &&
