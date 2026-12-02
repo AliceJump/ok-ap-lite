@@ -13,6 +13,7 @@
 #include "option_access.h"
 #if !defined(OKAP_STARTER)
 #include "import/upstream.h"
+#include "diagnostics/template_editor.h"
 #include "notifications/delivery.h"
 #endif
 #include "components/features.h"
@@ -709,7 +710,7 @@ void refreshLayer(bool settled = false) {
     HWND fg = GetForegroundWindow();
     const bool capture=app.capturingCharacters();
     HWND target=(!app.headless && !capture && (app.options.uidBlur || app.layerMode!=LayerMode::off) &&
-                 (sameLayerGame(fg) || isGameWindow(fg))) ? fg : nullptr;
+                 (sameLayerGame(fg) || app.target(fg))) ? fg : nullptr;
     if(app.options.uidBlur && !app.headless &&
        !(components::forField(OptionId::UidBlur,1,app.options,app.language)&~app.installedComponents)) {
         app.uid.update(target,true,app.options.uidAlgorithm==1,static_cast<unsigned>(app.options.uidIntervalMs),realtime::nowMs());
@@ -810,9 +811,11 @@ bool persistSettings(const TaskOptions& next) {
             break;
         }
     }
-    const bool generalChanged=app.options.startStopKey!=next.startStopKey || app.options.gameExecutable!=next.gameExecutable ||
+    const bool targetChanged=app.options.gameExecutable!=next.gameExecutable;
+    const bool generalChanged=app.options.startStopKey!=next.startStopKey || targetChanged ||
         app.options.exitWhenGameExits!=next.exitWhenGameExits || app.options.muteWhenBackground!=next.muteWhenBackground;
     app.options = next;
+    if(targetChanged) { trackLayerGame(nullptr); refreshLayer(); }
     if(generalChanged)app.applyGeneral();
     app.syncEffective();
     app.screen.setCaptureMode(next.captureMode);
@@ -1237,6 +1240,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
 #else
                 if(upstream::importFromUpstream(hwnd)==upstream::ImportResult::applied) {
                     app.detach();
+                    trackLayerGame(nullptr);
                     const auto loaded=loadAppSettings();
                     app.options=loaded.options;
                     app.tasks=loaded.tasks;
@@ -1257,6 +1261,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     app.notify(L"上游配置已导入");
                     refreshIconTip();
                 }
+#endif
+            }
+            else if(w==kTemplateEditorRow && app.debug) {
+                if(!app.allow(components::bit(components::PackId::runtime),L"模板标注",{kManageSettings,w,0}))return 0;
+#if !defined(OKAP_STARTER)
+                if(!diagnostics::showTemplateEditor(hwnd))app.notify(L"无法打开模板标注窗口");
 #endif
             }
             else if((w==kTemplateShotRow || w==kFullOcrRow) && app.debug) {
@@ -1638,6 +1648,8 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
 #if !defined(OKAP_STARTER)
         if (HWND accounts=lite::daily::accountsWindow(); accounts && (msg.hwnd==accounts || IsChild(accounts,msg.hwnd)) &&
             IsDialogMessageW(accounts,&msg)) continue;
+        if (HWND editor=lite::diagnostics::templateEditorWindow(); editor && (msg.hwnd==editor || IsChild(editor,msg.hwnd)) &&
+            IsDialogMessageW(editor,&msg)) continue;
         if (HWND scheduler=lite::schedule::scheduleWindow(); scheduler && (msg.hwnd==scheduler || IsChild(scheduler,msg.hwnd)) &&
             IsDialogMessageW(scheduler,&msg)) continue;
 #endif

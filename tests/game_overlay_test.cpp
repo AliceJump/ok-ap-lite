@@ -697,14 +697,15 @@ void testPages(Host& state, HWND panel) {
     require(!GetDlgItem(panel, firstDailyId + 7) && !field(OptionId::DebugV),
             "debug controls survived leaving debug mode");
     click(panel, tab);
-    require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kFullOcrRow),"debug management shown in regular mode");
+    require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kTemplateEditorRow) && !GetDlgItem(panel,kFullOcrRow),"debug management shown in regular mode");
     state.commands.debug=true;
     state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
+    click(panel,kTemplateEditorRow);require(state.lastManage==kTemplateEditorRow,"template editor was not routed");
     click(panel,kTemplateShotRow);require(state.lastManage==kTemplateShotRow,"template capture was not routed");
     click(panel,kFullOcrRow);require(state.lastManage==kFullOcrRow,"full OCR was not routed");
     state.commands.debug=false;
     state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
-    require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kFullOcrRow),"stale debug management items");
+    require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kTemplateEditorRow) && !GetDlgItem(panel,kFullOcrRow),"stale debug management items");
     click(panel, tab);
     require(GetDlgItem(panel, kDialogId) && !field(OptionId::MiningRules), "return to original tasks");
 }

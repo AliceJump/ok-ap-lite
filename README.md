@@ -68,6 +68,8 @@
 
 ## 命令行与诊断
 
+用 `--debug` 启动后，在「管理」里点「模板截图」可以保存原尺寸画面。打开「模板标注」选择截图，拖动鼠标绘制框或用数值调整位置，命名并保存到 `ok_templates/coco_annotations.json`。导出会生成拆分的 PNG 模板，也可同时生成 `FeatureList.py`。
+
 Windows PowerShell 示例。
 
 ```powershell
@@ -80,7 +82,7 @@ Windows PowerShell 示例。
 .\ok-ap-tray.exe --debug
 ```
 
-`-t` 或 `--task` 支持一次性任务序号、显示名、类名和完整模块名。`-h` 或 `--headless` 也可选单个常驻任务。该次命令单独运行所选任务，托盘已保存的勾选仍可恢复。`-e` 或 `--exit` 等待一次性任务结束并退出此次命令。`--timeout-hours N` 设置本次任务的执行时限，0 表示不限，最大 12 小时。已有托盘实例时会把请求交给它，同一时间运行一个一次性任务。
+`-t` 或 `--task` 支持一次性任务序号、显示名、类名和完整模块名。`-h` 或 `--headless` 也可选单个常驻任务。该次命令单独运行所选任务，托盘已保存的勾选仍可恢复。`-e` 或 `--exit` 等待一次性任务结束并退出此次命令，游戏会继续运行。`--timeout-hours N` 设置本次任务的执行时限，0 表示不限，最大 12 小时。已有托盘实例时会把请求交给它，同一时间运行一个一次性任务。
 
 在 PowerShell 脚本中，可用 `(Start-Process .\ok-ap-tray.exe -ArgumentList '-t 1 -e -h' -Wait -PassThru).ExitCode` 获取结果。0 表示成功，1 表示执行失败或超时，2 表示参数无效，3 表示已有实例未能接收任务或任务已取消，5 表示需要安装匹配的组件。
 
@@ -96,16 +98,16 @@ Windows PowerShell 示例。
 
 ## 本地数据
 
-下列路径相对于 `%LOCALAPPDATA%\ok-ap-lite\`。
+下列路径相对于 `%LOCALAPPDATA%\ok-ap-lite`。
 
 | 位置 | 内容 |
 | --- | --- |
 | `settings.ini`、`menu.ini`、`overlay.ini` | 任务、识别与启动设置，托盘类别，以及浮层的开关与位置。 |
-| `char\` | 角色头像 PNG 和按 UUID 管理的 `bindings.json`。 |
+| `char` | 角色头像 PNG 和按 UUID 管理的 `bindings.json`。 |
 | `configs\account_scoped_overrides.json` | 账号顺序、稳定标识和独立设置。 |
-| `reports\ok-ap-lite\一键日常\` | 本地日常汇总，可配置执行后自动打开。 |
-| `screenshots\`、`logs\` | 手动或异常截图、检测框信息、点击日志和调试记录。 |
-| `components\` | 已安装的组件、模型及随附许可。主程序按组件和内容哈希区分版本。 |
+| `reports\ok-ap-lite\一键日常` | 本地日常汇总，可配置执行后自动打开。 |
+| `screenshots`、`logs` | 手动或异常截图、检测框信息、点击日志和调试记录。 |
+| `components` | 已安装的组件、模型及随附许可。主程序按组件和内容哈希区分版本。 |
 
 ## 从源码构建
 

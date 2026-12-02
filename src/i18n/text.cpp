@@ -77,16 +77,18 @@ BOOL CALLBACK translateForm(HWND w,LPARAM param) {
     wchar_t type[64]{};
     GetClassNameW(w,type,64);
     const bool accounts=!wcscmp(type,L"OkApAccountManager");
-    if(!accounts && wcscmp(type,L"OkApCharacterLibrary") && wcscmp(type,L"OkApScheduleManager") &&
+    const bool templates=!wcscmp(type,L"OkApTemplateEditor");
+    if(!accounts && !templates && wcscmp(type,L"OkApCharacterLibrary") && wcscmp(type,L"OkApScheduleManager") &&
        wcscmp(type,L"OkApComponents"))return TRUE;
     const auto& change=*reinterpret_cast<const Change*>(param);
     reword(w,change);
     for(HWND child=GetWindow(w,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)) {
         GetClassNameW(child,type,64);
         if(!_wcsicmp(type,L"STATIC") || !_wcsicmp(type,L"BUTTON")) reword(child,change);
-        // Combo 905 contains user-entered account names. Editable controls, list entries
-        // and their selection must never be interpreted as UI translation keys.
-        else if(!_wcsicmp(type,L"COMBOBOX") && (!accounts || GetDlgCtrlID(child)!=905))rewordChoices(child,change);
+        // The template picker contains filenames and the account picker contains usernames.
+        // The editor controls and list entries also hold user data.
+        else if(!templates && !_wcsicmp(type,L"COMBOBOX") && (!accounts || GetDlgCtrlID(child)!=905))
+            rewordChoices(child,change);
     }
     SendMessageW(w,WM_SIZE,0,0);
     RedrawWindow(w,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);

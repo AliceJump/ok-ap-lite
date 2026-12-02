@@ -24,6 +24,7 @@ inline constexpr PageItem management[]{
 };
 inline constexpr PageItem debugManagement[]{
     {kTemplateShotRow,L"模板截图",L"保存可用于模板标注的游戏原始尺寸截图。",TaskGroup::none},
+    {kTemplateEditorRow,L"模板标注",L"在截图上编辑命名框、保存 COCO 标注并导出识别模板。",TaskGroup::none},
     {kFullOcrRow,L"整帧文字识别",L"读取已选游戏的新画面，保存识别文字、置信度和坐标。",TaskGroup::none},
 };
 

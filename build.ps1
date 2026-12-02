@@ -56,6 +56,8 @@ $runnerFiles = $dailyCore + @('src/daily/accounts.cpp','src/daily/json.cpp','src
     'src/daily/runner.cpp','src/game_screenshot.cpp')
 $diagnosticFiles = @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/interaction.cpp',
     'src/diagnostics/logs.cpp','src/diagnostics/threads.cpp','src/diagnostics/manual_analysis.cpp')
+$templateProject = @('src/diagnostics/templates/project.cpp','src/diagnostics/templates/export.cpp','src/diagnostics/templates/image.cpp')
+$templateEditor = $templateProject + @('src/diagnostics/templates/canvas.cpp','src/diagnostics/template_editor.cpp')
 $noticeFiles = @('src/notifications/events.cpp','src/notifications/delivery.cpp')
 $importFiles = @('src/import/input.cpp','src/import/tasks.cpp','src/import/accounts.cpp','src/import/portraits.cpp',
                  'src/import/transaction.cpp','src/import/upstream.cpp')
@@ -67,7 +69,7 @@ $runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surfa
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/accounts_window.cpp',
         'src/daily/controller.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
         'src/command_line.cpp','src/i18n/text.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
-        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles
+        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles + $templateEditor
 
 $productionInputs = @('src/main.cpp','src/base/runtime.cpp') + $runtimeFiles
 $productionInputs | Select-Object -Unique | Set-Content -LiteralPath (Join-Path $include 'runtime_sources.txt') -Encoding ascii
@@ -211,6 +213,10 @@ try {
             'src/capture.cpp','tests/device/tool_window_test.cpp')) @('gdi32','user32')
         Build-Target 'manual_shot_test' ($componentStore + $dataFiles + @('src/device/login_image.cpp','src/jenga/vision_module.cpp','src/realtime/wake.cpp',
             'src/game_screenshot.cpp','src/daily/json.cpp','tests/device/manual_shot_test.cpp')) @('user32','gdi32')
+        Build-Target 'template_project_test' ($templateProject + $dataFiles + @('src/daily/json.cpp',
+            'tests/diagnostics/template_project_test.cpp')) @('user32','gdi32')
+        Build-Target 'template_window_test' ($templateEditor + $dataFiles + @('src/daily/json.cpp',
+            'tests/diagnostics/template_window_test.cpp')) @('user32','gdi32')
         Build-Target 'manual_analysis_test' ($dataFiles + $ocrFiles + $windowCapture + @('src/capture.cpp','src/device/launcher.cpp',
             'src/device/selected_capture.cpp','src/device/login_image.cpp','src/diagnostics/manual_analysis.cpp','src/game_screenshot.cpp',
             'src/daily/json.cpp','tests/diagnostics/manual_analysis_test.cpp')) @('user32','gdi32')
