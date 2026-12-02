@@ -4,7 +4,9 @@
 
 ## 使用
 
-在最近一次成功的构建页面下载 `ok-ap-tray-windows-x64`，解压后双击 EXE。程序出现在 Windows 通知区域，首次运行时所有任务默认关闭；之后修改的任务勾选、星结选项、固定面板状态与浮层偏好都会自动保存并在下次启动时恢复。支持 x64 Windows 10 1703 及更高版本。[Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
+下载 `ok-ap-tray.exe`，双击后即可在 Windows 通知区域找到助手。支持 Windows 10 1703 及以上版本的 x64 系统。[下载 Windows x64 版](https://github.com/AliceJump/ok-ap-lite/releases/latest/download/ok-ap-tray.exe) · [查看版本说明](https://github.com/AliceJump/ok-ap-lite/releases/latest)
+
+首次运行时所有任务默认关闭。之后修改的任务勾选、星结选项、固定面板状态与浮层偏好都会自动保存，并在下次启动时恢复。
 
 - 左键或右键点击托盘图标均打开同一份菜单。用鼠标或键盘打开时行距紧凑，识别为手指触控时会增大点按区域。菜单顶部只在需要注意时（如「等待游戏」「需 16:9 窗口」「已暂停」）显示状态行，平时自动隐藏。
 - **跳剧情**：点击整行即可启停，自动处理剧情跳过确认和教程提示。
