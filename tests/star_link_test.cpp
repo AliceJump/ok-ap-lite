@@ -51,11 +51,18 @@ void testGateAndCooldown() {
     auto hit = starLinkStep(f, state, 0);
     require(hit.has_value() && state.inScene, "green arc should match at time zero");
     require(std::abs(hit->x - center.x) <= 4 && std::abs(hit->y - center.y) <= 4, "click should be at fitted circle center");
-    require(!starLinkStep(f, state, 349) && f.reads == 1, "ignore persistent target until cooldown expires");
+    require(!starLinkStep(f, state, 349) && f.reads == 2 && state.targetBox,
+            "debug visualization must refresh the live target while the click is cooling down");
     require(starLinkStep(f, state, 350).has_value(), "cooldown should expire at exactly 350 ms");
     f.scene = false;
     require(!starLinkStep(f, state, 351) && !state.inScene, "leaving scene during cooldown must update state");
     require(f.gateChecks == 5, "each tick must check the scene icon");
+    f.scene = true;
+    StarOptions quiet;
+    quiet.drawDebug = false;
+    const int previousReads = f.reads;
+    require(!starLinkStep(f,state,352,quiet) && f.reads == previousReads,
+            "with drawing disabled a one-frame detector should sleep through click cooldown");
 }
 
 void testTargets() {

@@ -161,6 +161,8 @@ try {
         Build-Target 'schedule_test' ($scheduleFiles+@('src/local_files.cpp','tests/schedule/schedule_test.cpp')) @('user32','gdi32')
         Build-Target 'launcher_test' @('src/device/launcher.cpp','tests/device/launcher_test.cpp') @('user32','gdi32')
         Build-Target 'window_capture_test' @('src/device/backends.cpp','src/device/wgc.cpp','src/realtime/wake.cpp','tests/device/window_capture_test.cpp') @('gdi32','user32')
+        Build-Target 'manual_shot_test' ($dataFiles + @('src/device/login_image.cpp','src/jenga/vision_module.cpp','src/realtime/wake.cpp',
+            'src/game_screenshot.cpp','src/daily/json.cpp','tests/device/manual_shot_test.cpp')) @('user32','gdi32') -VisionResource
         Build-Target 'main_recovery_test' ($dailyTests+@('src/combat/marks.cpp','src/combat/fan.cpp','tests/device/main_recovery_test.cpp')) @('user32','gdi32')
         Build-Target 'export_test' ($dataFiles+@('src/diagnostics/logs.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/diagnostics/export_test.cpp')) @('user32','gdi32')
         Build-Target 'thread_test' @('src/diagnostics/threads.cpp','src/local_files.cpp','tests/diagnostics/thread_test.cpp') @('user32')

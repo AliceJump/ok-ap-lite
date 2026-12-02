@@ -103,7 +103,7 @@ bool readWindowPatch(HWND game, Rect area, Patch& out) {
     if (!dib.pixels)
         return false;
     const auto count = size_t(area.w) * area.h;
-    constexpr unsigned sentinel = 0x4c01fe02;
+    static constexpr unsigned sentinel = 0x4c01fe02;
     std::fill_n(dib.pixels, count, sentinel);
     SetViewportOrgEx(dib.dc, -area.x, -area.y, nullptr);
     IntersectClipRect(dib.dc, area.x, area.y, area.x + area.w, area.y + area.h);
