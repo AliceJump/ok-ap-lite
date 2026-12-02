@@ -337,7 +337,9 @@ bool CharacterLibrary::erase(const std::string& id) {
     items.erase(items.begin() + (pos - entries_.begin()));
     if (!saveIndex(items))
         return false;
-    if (exists && !fs::remove(path, ec) && ec) {
+    // The MSVC filesystem library can clear a read-only attribute during
+    // remove(). Use the same Windows deletion semantics for every toolchain.
+    if (exists && !DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) {
         // Restore the index if the original PNG could not be removed. An
         // interruption can leave an unreferenced image, never a missing live binding.
         if (!saveIndex(entries_))

@@ -129,6 +129,38 @@ struct Game : Frame, Reader {
         }
     }
 };
+void accountSettingsRoute() {
+    struct SettingsGame : Game {
+        bool accountVisible{}, logoutVisible{};
+        std::vector<TextHit> ocr(Rect) override {
+            std::vector<TextHit> text{{L"Settings",.98,{100,100,20,20}}};
+            if(accountVisible)text.push_back({L"Account",.99,{300,120,20,20}});
+            if(logoutVisible)text.push_back({L"Log out",.99,{500,130,20,20}});
+            return text;
+        }
+    } f;
+    AccountLogin login;
+    login.start(L"synthetic",0);
+    f.screen=Game::Screen::menu;
+    auto click=[&](unsigned now,int x,bool ack) {
+        const auto t=login.step(f,now);
+        check(t.action.kind==Action::Kind::click && t.action.position.x==x,
+              "account settings navigation clicked the wrong control");
+        login.acknowledge(ack);
+    };
+    click(0,110,false);
+    click(1000,110,true);
+    f.screen=Game::Screen::unknown;
+    check(login.step(f,2000).action.kind==Action::Kind::none,"clicked the settings heading while a tab was loading");
+    f.accountVisible=true;
+    click(3000,310,false);
+    click(4000,310,true);
+    check(login.step(f,5000).action.kind==Action::Kind::none,"reopened settings after entering account tab");
+    f.logoutVisible=true;
+    click(6000,510,true);
+    f.screen=Game::Screen::exitPrompt;
+    click(7000,1090,true);
+}
 void storage(const fs::path& root) {
     const auto file = root / "store.json";
     AccountStore s(file);
@@ -330,6 +362,7 @@ int main() {
         storage(profile.dir);
         gameShot(profile.dir);
         runs(profile.dir);
+        accountSettingsRoute();
         accountWindowTest(profile.dir);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "runner regression: %s\n", e.what());

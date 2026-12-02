@@ -13,8 +13,8 @@ class AccountLogin {
     Phase phase_ = Phase::locate, pending_ = Phase::locate;
     std::wstring username_;
     std::uint64_t deadline_{}, next_{};
-    bool needAck_{}, openedMore_{}, openedAccount_{}, returnedTitle_{};
-    enum class Acknowledged { none, more, account, title };
+    bool needAck_{}, openedMore_{}, openedSettings_{}, openedAccount_{}, returnedTitle_{};
+    enum class Acknowledged { none, more, settings, account, title };
     Acknowledged hint_ = Acknowledged::none;
     const wchar_t* reason_ = nullptr;
     Tick send(Action action, Phase next, std::uint64_t now, unsigned delay = 400);

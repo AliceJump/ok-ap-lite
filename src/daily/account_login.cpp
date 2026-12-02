@@ -71,6 +71,8 @@ void AccountLogin::acknowledge(bool sent) {
         phase_ = pending_;
         if (hint_ == Acknowledged::more)
             openedMore_ = true;
+        if (hint_ == Acknowledged::settings)
+            openedSettings_ = true;
         if (hint_ == Acknowledged::account)
             openedAccount_ = true;
         if (hint_ == Acknowledged::title)
@@ -158,13 +160,18 @@ Tick AccountLogin::step(Frame& f, std::uint64_t now) {
         const auto lines = f.ocr(relative(.015, .04, .985, .976));
         if (auto p = exitWord(lines))
             return send(Action::click(*p), Phase::exitPrompt, now);
-        if (auto p = exact(lines, {L"设置", L"設定", L"Settings", L"Ajustes", L"설정"}))
-            return send(Action::click(*p), Phase::settings, now, 650);
         if (!openedAccount_)
             if (auto p = exact(
                     lines, {L"账号", L"帐号", L"帳號", L"账户", L"アカウント", L"Account", L"Cuenta", L"계정"})) {
                 hint_ = Acknowledged::account;
                 return send(Action::click(*p), Phase::settings, now);
+            }
+        // Some layouts keep “Settings” as a non-interactive heading above the account tab.
+        // Once inside, only the menu itself can justify retrying its Settings button.
+        if (!openedAccount_ && (!openedSettings_ || menu))
+            if (auto p = exact(lines, {L"设置", L"設定", L"Settings", L"Ajustes", L"설정"})) {
+                hint_ = Acknowledged::settings;
+                return send(Action::click(*p), Phase::settings, now, 650);
             }
         if (menu && !openedMore_)
             if (auto more = f.find("menu_more", {}, Filter::gray, .77)) {
