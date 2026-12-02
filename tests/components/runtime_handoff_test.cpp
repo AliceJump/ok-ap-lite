@@ -78,6 +78,11 @@ void post(HWND w, UINT msg, WPARAM arg = 0, LPARAM data = 0) {
         check(false,"message to isolated owner");
     }
 }
+// Simulate Explorer's context click. The host accepts the callback format for its negotiated tray version.
+void openTrayMenu(HWND owner) {
+    post(owner,WM_APP+2,1,MAKELPARAM(WM_CONTEXTMENU,1));
+    post(owner,WM_APP+2,1,WM_RBUTTONUP);
+}
 struct Scenario { fs::path exe, packs, profile, store; std::wstring name; HDESK desktop; };
 std::wstring caption(HWND w) {
     wchar_t text[512]{};
@@ -255,7 +260,7 @@ void startupAndExit(Scenario& c) {
         check(!FindWindowW(L"UnityWndClass",nullptr) && WaitForSingleObject(tray.pi.hProcess,150)==WAIT_TIMEOUT,
               "startup absence or disabled auto-start affected the helper");
         post(owner,lite::kPanelPin);
-        post(owner,WM_APP+3);
+        openTrayMenu(owner);
         const auto menu=tray.find(L"OkApTaskFlyout"),pause=GetDlgItem(menu,lite::kPanelPauseId);
         const auto running=caption(pause);
         bool registered=false;
@@ -474,7 +479,7 @@ void hotRemoval(Scenario& c, bool advanced) {
     check(windowPid(owner) == starter.pi.dwProcessId && !starter.runtimeLoaded(), "unexpected initial runtime");
     post(owner, lite::kPanelToggle, lite::kStarId);
     post(owner, lite::kPanelPin);
-    post(owner, WM_APP + 3);
+    openTrayMenu(owner);
     auto menu = ownedPane(owner, L"OkApTaskFlyout");
     const auto running = caption(GetDlgItem(menu, lite::kPanelPauseId));
     post(owner, lite::kPanelPause);
@@ -584,7 +589,7 @@ void cancelForwardedJob(Scenario& c) {
     check(windowPid(starter)==tray.pi.dwProcessId && !FindWindowW(L"UnityWndClass",nullptr),"existing tray or empty game desktop missing");
     post(starter,lite::kPanelToggle,lite::kStarId);
     post(starter,lite::kPanelPin);
-    post(starter,WM_APP+3);
+    openTrayMenu(starter);
     const auto initialPause=caption(GetDlgItem(ownedPane(starter,L"OkApTaskFlyout"),lite::kPanelPauseId));
     check(!initialPause.empty(),"capture initial pause control");
 
@@ -650,7 +655,7 @@ DWORD WINAPI run(void* ptr) {
             check(starter && !tray.runtimeLoaded(), "starter loaded an uninstalled component");
             post(starter, lite::kPanelToggle, lite::kStarId);
             post(starter, lite::kPanelPin);
-            post(starter, WM_APP + 3);
+            openTrayMenu(starter);
             HWND initialMenu = tray.find(L"OkApTaskFlyout");
             wchar_t running[120]{}, paused[120]{};
             check(initialMenu && GetWindowTextW(GetDlgItem(initialMenu, lite::kPanelPauseId), running, 120),
@@ -707,7 +712,7 @@ DWORD WINAPI run(void* ptr) {
             } while (GetTickCount64() < deadline && WaitForSingleObject(tray.pi.hProcess, 30) == WAIT_TIMEOUT);
             check(full && GetPrivateProfileIntW(L"Tasks", L"StarLink", 0, ini.c_str()) == 1,
                   "advanced task did not hand over in the same PID with the basic task preserved");
-            post(full, WM_APP + 3);
+            openTrayMenu(full);
             HWND menu = tray.find(L"OkApTaskFlyout");
             wchar_t label[120]{};
             check(menu && GetWindowTextW(GetDlgItem(menu, lite::kPanelPauseId), label, 120) &&

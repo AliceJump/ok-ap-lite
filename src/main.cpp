@@ -59,8 +59,9 @@ using namespace lite;
 constexpr wchar_t kClass[] = L"OkApLiteOverlay";
 constexpr UINT kForegroundChanged = WM_APP + 1;
 constexpr UINT kTrayCallback = WM_APP + 2;
-constexpr UINT kShowPanel = WM_APP + 3;
+constexpr UINT kLegacyLaunchNotice = WM_APP + 3;
 constexpr UINT kStartMaintenance=WM_APP+0x194, kRestoreComponents=WM_APP+0x195;
+constexpr UINT kEnableDebug = WM_APP + 0x196;
 constexpr UINT kLayerLayout = WM_APP + 27;
 constexpr UINT kLegacyCliRun=WM_APP+90, kCliStatus=WM_APP+91, kLegacyCliPrepare=WM_APP+92;
 constexpr UINT kCliTrigger=WM_APP+93, kTriggerCallerGone=WM_APP+94;
@@ -1271,7 +1272,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             // The UI may be elevated to match the game, while Explorer is not.
             if (app.taskbarCreated) ChangeWindowMessageFilterEx(hwnd, app.taskbarCreated, MSGFLT_ALLOW, nullptr);
             ChangeWindowMessageFilterEx(hwnd, kTrayCallback, MSGFLT_ALLOW, nullptr);
-            ChangeWindowMessageFilterEx(hwnd, kShowPanel, MSGFLT_ALLOW, nullptr);
+            ChangeWindowMessageFilterEx(hwnd, kLegacyLaunchNotice, MSGFLT_ALLOW, nullptr);
+            ChangeWindowMessageFilterEx(hwnd, kEnableDebug, MSGFLT_ALLOW, nullptr);
             SetPropW(hwnd, L"OkAp.HasTray", reinterpret_cast<HANDLE>(1));
             SetPropW(hwnd, L"OkAp.TaskOptions", reinterpret_cast<HANDLE>(1));
             const UINT dpi = GetDpiForSystem();
@@ -1284,11 +1286,14 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
             return 0;
         }
-        case kShowPanel:
-            if(app.headless) return 0;
-            if(w==1 && !app.debug) { app.debug=true; enableDebugHotkeys(); }
-            app.touchPressButton = 0;
-            openPanel();
+        case kLegacyLaunchNotice:
+        case kEnableDebug:
+            // Older EXEs also send this launch notice when Explorer opens them again.
+            if(w==1 && !app.headless && !app.debug) {
+                app.debug=true;
+                enableDebugHotkeys();
+                app.updateControls();
+            }
             return 0;
         case kPanelTrackingChanged:
             syncForegroundHook();
@@ -1777,30 +1782,17 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
     if (!singleton) return 1;
     if (!inherited && GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(singleton);
-        int code=0;
+        const bool taskRequest=startup.job || startup.triggerId;
+        if(!taskRequest && (!startup.debug || startup.headless))return 0;
         HWND existing=FindWindowW(kClass,nullptr);
         const auto until=GetTickCount64()+2500;
         while(!existing && GetTickCount64()<until) {
             Sleep(25);existing=FindWindowW(kClass,nullptr);
         }
-        if (existing) {
-            if(startup.job || startup.triggerId) {
-                code=forwardJob(existing,startup);
-                if(code==5) writeCommandResult(L"尚未安装所需组件。请使用 --list-components 或打开「管理 → 功能组件」。\r\n",true,startup.headless);
-            }
-            else if (GetPropW(existing, L"OkAp.TaskOptions")) {
-                DWORD pid{};
-                GetWindowThreadProcessId(existing, &pid);
-                AllowSetForegroundWindow(pid);
-                if(!startup.headless) PostMessageW(existing,kShowPanel,startup.debug ? 1 : 0,0);
-            } else {
-                const wchar_t* notice = GetPropW(existing, L"OkAp.HasTray")
-                    ? L"旧版正在运行。请在旧托盘图标上右键选择“退出 ok-ap”，再打开此版本。"
-                    : L"旧版浮窗正在运行。请先点旧浮窗的 × 退出，再打开托盘版。";
-                if(!startup.headless) MessageBoxW(nullptr, notice,
-                            L"ok-ap", MB_OK | MB_ICONINFORMATION);
-            }
-        } else code=1;
+        if(!existing)return 1;
+        if(!taskRequest)return PostMessageW(existing,kEnableDebug,1,0) ? 0 : 1;
+        const int code=forwardJob(existing,startup);
+        if(code==5)writeCommandResult(L"尚未安装所需组件。请使用 --list-components 或打开「管理 → 功能组件」。\r\n",true,startup.headless);
         return code;
     }
     WNDCLASSW windowClass{};

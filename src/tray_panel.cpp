@@ -1594,6 +1594,7 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
     const bool overlayChanged = commands.overlayEnabled != current.overlayEnabled ||
         commands.overlayEditing != current.overlayEditing || commands.lockKeyAvailable != current.lockKeyAvailable;
     const bool pauseChanged = commands.paused != current.paused || commands.pauseKeyAvailable != current.pauseKeyAvailable;
+    const int priorRows = bodyCount();
     const TaskSwitches priorSwitches = switches;
     switches = tasks;
     pinned = fixed;
@@ -1601,6 +1602,18 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
     commands = current;
     if(updateTitle)parseStatus(title);
     if (!root.hwnd && !hud.editor) return;
+    const int rows = bodyCount();
+    const bool rootRowsChanged = root.hwnd && priorRows != rows;
+    if (rootRowsChanged) {
+        for (int i=rows; i<priorRows; ++i) {
+            const int id = bodyId(i);
+            if (!hud.editor && side.ownerRow==id) closeSide();
+            DestroyWindow(GetDlgItem(root.hwnd,id));
+        }
+        for (int i=priorRows; i<rows; ++i) {
+            if (!addRow(root.hwnd,bodyId(i))) { hideTrayPanel(); return; }
+        }
+    }
     if(languageChanged) {
         cancelHelp();
         for(auto* pane:{&root,&side,&choices,&branch}) if(pane->hwnd) {
@@ -1680,7 +1693,7 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
         RECT r{};
         return side.hwnd && GetWindowRect(side.hwnd, &r) && (r.right - r.left) != measureWidth(side);
     }();
-    if (root.hwnd && (hadStatus != (*status != 0) || priorPinned != pinned || rootWidthChanged)) {
+    if (root.hwnd && (rootRowsChanged || hadStatus != (*status != 0) || priorPinned != pinned || rootWidthChanged)) {
         place(root, true);
         if (side.hwnd) place(side);
     }
