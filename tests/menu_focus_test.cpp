@@ -202,7 +202,7 @@ void testHoverHelp(HWND host, TestHost& state) {
         SendMessageW(row, WM_MOUSELEAVE, 0, 0);
         require(!visibleTip(), "submenu row kept its tooltip after leaving");
     }
-    require(descriptions == 14, "command and star option help coverage changed");
+    require(descriptions == 8 + static_cast<int>(visibleStarOptions.size()), "command and star option help coverage changed");
     for (const auto& spec : starOptionSpecs)
         if (!spec.visibleInMenu()) require(!GetDlgItem(sub, static_cast<int>(spec.id)), "internal setting exposed for hover");
     HWND first = GetDlgItem(sub, static_cast<int>(visibleStarOptions.front()));

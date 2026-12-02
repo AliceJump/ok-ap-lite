@@ -46,9 +46,22 @@ void testPreferences() {
     auto prefs = loadOverlayPreferences();
     require(prefs.enabled && !prefs.position.placed(), "first launch should enable the left bar");
     require(!loadTaskSwitches().any() && !loadTrayPinned(), "first launch should disable all tasks and unpin the tray");
+    require(loadStarOptions().requireArc, "first launch should require an arc");
     StarOptions options;
     options.cooldownMs = 417;
     require(saveStarOptions(options), "could not save the existing task settings");
+    const auto settingsPath = profile.root + L"\\ok-ap-lite\\settings.ini";
+    require(WritePrivateProfileStringW(L"StarLink", L"ClickLog", L"1", settingsPath.c_str()) &&
+            WritePrivateProfileStringW(L"StarLink", L"DebugBoxes", L"1", settingsPath.c_str()),
+            "could not stage legacy diagnostic settings");
+    const auto migrated = loadAppSettings();
+    require(migrated.star.requireArc && migrated.star.cooldownMs == 417 && saveAppSettings(migrated),
+            "legacy diagnostic keys changed retained settings");
+    for (const auto* key : {L"ClickLog", L"DebugBoxes"}) {
+        wchar_t value[8]{};
+        require(GetPrivateProfileStringW(L"StarLink", key, L"", value, 8, settingsPath.c_str()) == 0,
+                "saving retained a removed diagnostic key");
+    }
     prefs.enabled = false;
     prefs.position = {1362, 4873};
     require(saveOverlayPreferences(prefs), "could not save bar position");
@@ -66,6 +79,7 @@ void testPreferences() {
 
     options.requireArc = false;
     require(saveStarOptions(options), "could not update StarLink settings");
+    require(!loadStarOptions().requireArc, "hidden arc setting should remain configurable through the INI");
     const auto afterStar = loadTaskSwitches();
     require(afterStar.dialogs && !afterStar.star && afterStar.pickup && afterStar.sprint && loadTrayPinned(),
             "saving StarLink settings overwrote task switches or pinned state");
@@ -173,6 +187,21 @@ RECT gameArea(HWND window) {
     require(GetClientRect(window, &r) != FALSE, "unavailable game client");
     MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&r), 2);
     return r;
+}
+
+void resizeGameClient(HWND game, int x, int y, int widthDip, int heightDip) {
+    // PMv2 window sizes are physical pixels; reserve the same logical client
+    // area at every DPI, including the non-client frame around it.
+    const UINT dpi = GetDpiForWindow(game);
+    require(dpi != 0, "unavailable game DPI");
+    RECT outer{0, 0, MulDiv(widthDip, dpi, 96), MulDiv(heightDip, dpi, 96)};
+    require(AdjustWindowRectExForDpi(&outer, static_cast<DWORD>(GetWindowLongPtrW(game, GWL_STYLE)),
+                                   GetMenu(game) != nullptr,
+                                   static_cast<DWORD>(GetWindowLongPtrW(game, GWL_EXSTYLE)), dpi) != FALSE,
+            "could not size the game client for its DPI");
+    require(SetWindowPos(game, nullptr, x, y, outer.right - outer.left, outer.bottom - outer.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,
+            "could not resize the game client");
 }
 
 void expectCompact(HWND game, HWND window) {
@@ -376,8 +405,9 @@ void exercise(Host& state, HWND owner, HWND game) {
     // Finding 1 regression: mid-drag repaint after moving farther than panel width must still render inside window.
     const int beforeDragPx = nonEmptyPixels(panel);
     require(beforeDragPx > 0, "panel missing pixels before mid-drag repaint check");
+    const int dragDistance = firstDrag.right - firstDrag.left + 48;
     SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
-    SetWindowPos(panel, nullptr, firstDrag.left + 220, firstDrag.top + 48, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(panel, nullptr, firstDrag.left + dragDistance, firstDrag.top + 48, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     state.paused = !state.paused;
     state.overlay.update(state.tasks, state.options, state.paused, true, true);
     settle(80);
@@ -388,7 +418,7 @@ void exercise(Host& state, HWND owner, HWND game) {
     SendMessageW(panel, WM_EXITSIZEMOVE, 0, 0);
     settle(250);
     const RECT midDragDone = bounds(panel);
-    require(std::abs(midDragDone.left - (firstDrag.left + 220)) <= 2 &&
+    require(std::abs(midDragDone.left - (firstDrag.left + dragDistance)) <= 2 &&
             std::abs(midDragDone.top - (firstDrag.top + 48)) <= 2,
             "mid-drag repaint corrupted final position");
 
@@ -420,7 +450,7 @@ void exercise(Host& state, HWND owner, HWND game) {
     panel = state.overlay.editorWindow();
     const RECT restored = bounds(panel);
     require(std::abs(restored.left - dragged.left) <= 2 && std::abs(restored.top - dragged.top) <= 2, "dragged position lost on reopen");
-    SetWindowPos(game, nullptr, 70, 63, 800, 560, SWP_NOZORDER | SWP_NOACTIVATE);
+    resizeGameClient(game, 70, 63, 800, 560);
     show(true);
     require(panel == state.overlay.editorWindow(), "reposition recreated the editor");
     expectCompact(game, panel);
@@ -446,10 +476,11 @@ DWORD WINAPI run(void* desktop) {
     wc.lpszClassName = L"OkApOverlayTestHost";
     if (!RegisterClassW(&wc)) return 1;
     HWND host = CreateWindowW(wc.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, wc.hInstance, &state);
-    HWND game = CreateWindowW(L"STATIC", L"Test game", WS_OVERLAPPEDWINDOW, 30, 30, 800, 540, nullptr, nullptr, wc.hInstance, nullptr);
+    HWND game = CreateWindowW(L"STATIC", L"Test game", WS_OVERLAPPEDWINDOW, 30, 30, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
     DWORD result = 0;
     try {
         require(host && game, "private test windows could not be created");
+        resizeGameClient(game, 30, 30, 800, 540);
         ShowWindow(game, SW_SHOWNOACTIVATE);
         exercise(state, host, game);
     } catch (const char* why) {

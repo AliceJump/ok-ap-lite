@@ -2,7 +2,6 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <cstdio>
 #include <cwchar>
 #include <string>
 
@@ -19,8 +18,6 @@ int StarOptions::get(OptionId id) const {
         case OptionId::CooldownMs: return cooldownMs;
         case OptionId::HoldMs: return holdMs;
         case OptionId::AfterMs: return afterMs;
-        case OptionId::ClickLog: return clickLog;
-        case OptionId::DebugBoxes: return debugBoxes;
     }
     return 0;
 }
@@ -38,8 +35,6 @@ bool StarOptions::set(OptionId id, int value) {
         case OptionId::CooldownMs: cooldownMs = value; break;
         case OptionId::HoldMs: holdMs = value; break;
         case OptionId::AfterMs: afterMs = value; break;
-        case OptionId::ClickLog: clickLog = value != 0; break;
-        case OptionId::DebugBoxes: debugBoxes = value != 0; break;
     }
     return true;
 }
@@ -178,29 +173,6 @@ bool saveOverlayPreferences(const OverlayPreferences& prefs) {
     contents += prefs.enabled ? L"1" : L"0";
     contents += L"\r\nX=" + std::to_wstring(p.x) + L"\r\nY=" + std::to_wstring(p.y) + L"\r\n";
     return saveIni(L"overlay.ini",contents);
-}
-
-bool logStarClick(Point p, int color, bool arc) {
-    const auto folder = appFolder(true);
-    if (folder.empty()) return false;
-    const auto path = folder + L"\\star-link.log";
-    WIN32_FILE_ATTRIBUTE_DATA attr{};
-    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr) &&
-        (attr.nFileSizeHigh || attr.nFileSizeLow >= 1024 * 1024)) {
-        if (!MoveFileExW(path.c_str(), (path + L".1").c_str(), MOVEFILE_REPLACE_EXISTING)) return false;
-    }
-    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
-                              OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    SYSTEMTIME t{};
-    GetLocalTime(&t);
-    const char* label = color == 4 ? "green" : color == 2 ? "yellow" : color == 1 ? "red" : "unknown";
-    char line[128]{};
-    const int n = std::snprintf(line, sizeof(line), "%04u-%02u-%02u %02u:%02u:%02u.%03u  %s %s  (%d, %d)\r\n",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, label, arc ? "arc" : "blob", p.x, p.y);
-    const bool ok = n > 0 && n < static_cast<int>(sizeof(line)) && writeAll(file, line, static_cast<DWORD>(n));
-    CloseHandle(file);
-    return ok;
 }
 
 } // namespace lite

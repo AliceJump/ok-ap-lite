@@ -114,7 +114,7 @@ void testColorsAndArea() {
     require(starLinkStep(f, state, 6, options).has_value(), "lower area threshold must take effect immediately");
 }
 
-void testConsecutiveFramesAndDebug() {
+void testConsecutiveFrames() {
     Fixture f;
     StarLinkState state;
     StarOptions options;
@@ -127,7 +127,7 @@ void testConsecutiveFramesAndDebug() {
     f.missing = false;
     require(!starLinkStep(f, state, 120, options), "first fresh hit after a gap must not click");
     auto hit = starLinkStep(f, state, 130, options);
-    require(hit && state.targetBox->w >= 95 && state.targetBox->w == state.targetBox->h, "confirmed hit lacks fitted debug box");
+    require(hit && state.targetBox->w >= 95 && state.targetBox->w == state.targetBox->h, "confirmed hit lacks fitted target bounds");
     require(hit->x == std::nearbyint(state.targetBox->x + state.targetBox->w / 2.0) &&
                 hit->y == std::nearbyint(state.targetBox->y + state.targetBox->h / 2.0),
             "click and target-box center should agree");
@@ -140,9 +140,9 @@ void testConsecutiveFramesAndDebug() {
     f.scene = true;
     require(!starLinkStep(f, state, 222, options) && starLinkStep(f, state, 223, options), "new scene needs a fresh streak");
     options.hitFrames = 1;
-    options.debugBoxes = true;
-    require(!starLinkStep(f, state, 312, options) && state.targetBox && state.detectedColor == 4,
-            "visible diagnostics must update during cooldown without generating another click");
+    const auto reads = f.reads;
+    require(!starLinkStep(f, state, 312, options) && f.reads == reads,
+            "single-hit mode should skip target capture during cooldown");
     require(starLinkStep(f, state, 313, options).has_value(), "configured cooldown must expire exactly on time");
 }
 
@@ -189,13 +189,12 @@ std::optional<Point> findTemplate(Reader& reader, const char* name, Rect) {
 
 int main() {
     try {
-        constexpr std::array expectedMenu{OptionId::Green, OptionId::Yellow, OptionId::Red,
-                                          OptionId::RequireArc, OptionId::ClickLog, OptionId::DebugBoxes};
-        require(visibleStarOptions == expectedMenu, "menu should expose only Star Link's public config keys");
+        constexpr std::array expectedMenu{OptionId::Green, OptionId::Yellow, OptionId::Red};
+        require(visibleStarOptions == expectedMenu, "menu should expose only the three color switches");
         testGateAndCooldown();
         testTargets();
         testColorsAndArea();
-        testConsecutiveFramesAndDebug();
+        testConsecutiveFrames();
         testBlobFallback();
         return 0;
     } catch (const std::exception& error) {

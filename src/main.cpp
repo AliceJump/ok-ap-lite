@@ -1,6 +1,5 @@
 #include "capture.h"
 #include "dialog.h"
-#include "debug_boxes.h"
 #include "game_keys.h"
 #include "game_overlay.h"
 #include "pickup.h"
@@ -46,7 +45,6 @@ struct Overlay {
     HWINEVENTHOOK hook{};
     ScreenReader screen;
     GameKeys keys;
-    DebugBoxes boxes;
     StarOptions options;
     StarLinkState star{};
     DialogState dialog{};
@@ -54,7 +52,6 @@ struct Overlay {
     bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{};
     UINT interval{};
     std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{};
-    std::optional<Point> pendingStar;
     int waitAfterRelease{};
     const wchar_t* title = L"ok-ap";
 
@@ -64,16 +61,21 @@ struct Overlay {
 
     bool suspended() const { return paused || layerMode == LayerMode::editing; }
 
+    const wchar_t* displayTitle() const {
+        return settingsDirty ? L"ok-ap · 设置保存失败" : title;
+    }
+
     void updateControls() {
-        updateTrayPanel(tasks, title, pinned, options, commands());
+        const auto* shown = displayTitle();
+        SetWindowTextW(window, shown);
+        updateTrayPanel(tasks, shown, pinned, options, commands());
+        layer.setStatus(shown);
         layer.update(tasks, options, paused, lockKeyReady, pauseKeyReady);
     }
 
     void caption(const wchar_t* value) {
         if (title && wcscmp(title, value) == 0) return;
         title = value;
-        SetWindowTextW(window, value);
-        layer.setStatus(value);
         updateControls();
     }
 
@@ -88,12 +90,10 @@ struct Overlay {
         schedule(0);
         keys.detach();
         game = nullptr;
-        boxes.clear();
         screen.release();
         star = {};
         dialog = {};
         nextDialog = nextStar = nextPickup = releaseAt = restoreAt = resumeAt = 0;
-        pendingStar.reset();
         waitAfterRelease = 0;
         inputDenied = false;
         sprintReady = true;
@@ -130,23 +130,12 @@ struct Overlay {
         }
     }
 
-    void clearSettingsSaveError() {
-        if (wcscmp(title, L"ok-ap · 设置保存失败") != 0) return;
-        if (game && game == GetForegroundWindow() && !IsIconic(game)) connectedCaption();
-        else {
-            caption(L"ok-ap");
-            refresh();
-        }
-    }
-
     void finishPress() {
         const auto result = screen.releaseButton();
         releaseAt = 0;
         if (result == ClickResult::posted) {
             inputDenied = false;
             connectedCaption();
-            if (pendingStar && options.clickLog && !logStarClick(*pendingStar, star.detectedColor, star.detectedArc))
-                caption(L"ok-ap · 点击日志写入失败");
             restoreAt = GetTickCount64() + 100;
             resumeAt = restoreAt + waitAfterRelease;
             schedule(100);
@@ -156,7 +145,6 @@ struct Overlay {
             if (inputDenied) caption(L"ok-ap · 请以管理员运行");
             schedule(50);
         }
-        pendingStar.reset();
         waitAfterRelease = 0;
     }
 
@@ -189,7 +177,6 @@ struct Overlay {
         if (binding != BindResult::ready) {
             star = {};
             dialog = {};
-            boxes.clear();
             screen.release();
             inputDenied = false;
             caption(binding == BindResult::wrongAspectRatio ? L"ok-ap · 请设为 16:9 窗口" : L"ok-ap · 等待画面");
@@ -202,8 +189,6 @@ struct Overlay {
         if (tasks.star && now >= nextStar) {
             action = starLinkStep(screen, star, now, options);
             fromStar = action.has_value();
-            if (options.debugBoxes && star.inScene) boxes.update(screen, kStarRoi, star.targetBox);
-            else boxes.clear();
             nextStar = now + (star.inScene ? 65 : 250);
         }
         if (!action && tasks.dialogs && now >= nextDialog) {
@@ -224,7 +209,6 @@ struct Overlay {
                 inputDenied = true;
                 caption(L"ok-ap · 请以管理员运行");
             } else if (result == ClickResult::posted) {
-                pendingStar = fromStar ? action : std::nullopt;
                 waitAfterRelease = fromStar ? options.afterMs : 0;
                 const auto hold = fromStar ? options.holdMs : 10;
                 if (!hold) finishPress();
@@ -354,7 +338,7 @@ void openPanel(bool rightClick = false, std::optional<POINT> position = {}) {
         r = {pt.x-dx,pt.y-dy,pt.x+dx+1,pt.y+dy+1};
         haveIcon = true;
     }
-    showTrayPanel(app.window, pt, app.tasks, app.title, app.pinned, app.options,
+    showTrayPanel(app.window, pt, app.tasks, app.displayTitle(), app.pinned, app.options,
                   haveIcon ? &r : nullptr, app.commands());
 }
 
@@ -490,7 +474,6 @@ void toggleTask(UINT id) {
     app.detach();
     syncForegroundHook();
     app.refresh();
-    if (app.settingsDirty) app.caption(L"ok-ap · 设置保存失败");
     app.updateControls();
     refreshIconTip();
 }
@@ -503,18 +486,16 @@ bool changeOption(OptionId id, int value) {
     if (app.options.get(id) == value && !app.settingsDirty) return true;
     if (!saveAppSettings({next, app.tasks, app.pinned})) {
         app.settingsDirty = true;
-        app.caption(L"ok-ap · 设置保存失败");
+        app.updateControls();
         return false;
     }
     app.settingsDirty = false;
     app.options = next;
-    app.clearSettingsSaveError();
     if (id == OptionId::Green || id == OptionId::Yellow || id == OptionId::Red ||
         id == OptionId::RequireArc || id == OptionId::MinArea || id == OptionId::HitFrames) {
         app.star.streak = 0;
         app.star.targetBox.reset();
     }
-    if (!next.debugBoxes) app.boxes.clear();
     app.updateControls();
     return true;
 }
@@ -570,8 +551,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.pinned = !app.pinned;
             const bool saved = saveAppSettings({app.options, app.tasks, app.pinned});
             app.settingsDirty = !saved;
-            if (!saved) app.caption(L"ok-ap · 设置保存失败");
-            else app.clearSettingsSaveError();
             app.updateControls();
             return 0;
         }
