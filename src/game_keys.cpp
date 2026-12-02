@@ -5,8 +5,9 @@
 namespace lite {
 namespace {
 constexpr unsigned left = 1, right = 2;
-constexpr unsigned holdMs = 500, intervalMs = 150, gapMs = 35, pickupHoldMs = 20;
+constexpr unsigned holdMs = 500, keyHoldMs = 20, afterSwitchMs = 250;
 GameKeys* listener{};
+char sprintMarker;
 
 unsigned shiftBit(DWORD vk, DWORD scan) {
     if (vk == VK_LSHIFT) return left;
@@ -17,101 +18,115 @@ unsigned shiftBit(DWORD vk, DWORD scan) {
 
 WORD vkFor(unsigned bit) { return bit == left ? VK_LSHIFT : VK_RSHIFT; }
 
-bool sendScan(WORD scan, bool down) {
+bool sendScan(WORD scan, bool down, ULONG_PTR marker = 0) {
     if (!scan) return false;
     INPUT input{};
     input.type = INPUT_KEYBOARD;
     input.ki.wScan = scan;
     input.ki.dwFlags = KEYEVENTF_SCANCODE | (down ? 0 : KEYEVENTF_KEYUP);
-    input.ki.dwExtraInfo = reinterpret_cast<ULONG_PTR>(&listener);
+    input.ki.dwExtraInfo = marker;
     return SendInput(1, &input, sizeof(input)) == 1;
 }
 } // namespace
 
+void KeySequence::setSprintOptions(SprintOptions options) {
+    options_.characterCount = std::clamp(options.characterCount, 1, 3);
+    options_.sprintIntervalMs = std::clamp(options.sprintIntervalMs, 50, 10000);
+    options_.switchIntervalMs = std::clamp(options.switchIntervalMs, 300, 10000);
+}
+
+std::uint64_t KeySequence::sprintDue() const {
+    if (!acquired_) return takeoverAt_;
+    if (pulseKey_) return pulseUpAt_;
+    return options_.characterCount == 1 ? sprintAt_ : std::min(sprintAt_, switchAt_);
+}
+
 std::uint64_t KeySequence::nextDue() const {
-    if (!fUpAt_) return sprintAt_;
-    return sprintAt_ ? std::min(fUpAt_, sprintAt_) : fUpAt_;
+    const auto due = sprintDue();
+    if (!fUpAt_) return due;
+    // Finish an outstanding pickup before another key pulse.
+    return acquired_ && !pulseKey_ ? fUpAt_ : (due ? std::min(fUpAt_, due) : fUpAt_);
+}
+
+void KeySequence::cancelSprint(KeyPort& port) {
+    if (pulseKey_) port.releaseKey(pulseKey_);
+    pulseKey_ = 0;
+    acquired_ = false;
+    balanced_ = slot_ = 0;
+    takeoverAt_ = sprintAt_ = switchAt_ = pulseUpAt_ = 0;
 }
 
 bool KeySequence::shift(KeyPort& port, unsigned bit, bool down, std::uint64_t now) {
-    const bool wasHeld = (held_ & bit) != 0;
     const bool first = !held_;
     if (down) held_ |= bit;
     else held_ &= ~bit;
     if (!port.allowed()) {
-        sprintAt_ = 0;
-        released_ = 0;
-        gap_ = false;
+        cancelSprint(port);
         return false;
     }
-    // Only the first physical transition arms this gesture. A held key
-    // inherited on attachment, auto-repeat and synthetic Shift do not arm it.
-    if (down && first && !wasHeld) sprintAt_ = now + holdMs;
-    const bool balanced = (released_ & bit) != 0;
-    if (!down) released_ &= ~bit;
-    if (!held_) {
-        sprintAt_ = 0;
-        released_ = 0;
-        gap_ = false;
-    }
-    return balanced;
+    const bool suppress = acquired_ && (down || (balanced_ & bit));
+    if (acquired_ && down) balanced_ |= bit;
+    if (!down) balanced_ &= ~bit;
+    if (down && first) takeoverAt_ = now + holdMs;
+    if (!held_) cancelSprint(port);
+    return suppress;
 }
 
 bool KeySequence::pickup(KeyPort& port, std::uint64_t now) {
-    // A sprint gap is the only time a physical Shift hold can coexist with
-    // pickup. Both sides must already be logically up, as observed by Windows.
     if (fUpAt_ || (held_ && !inSprintGap()) || !port.allowed() || port.keyDown(VK_SHIFT) || port.keyDown('F'))
         return false;
     if (!port.emitKey('F', true)) return false;
-    fUpAt_ = now + pickupHoldMs;
+    fUpAt_ = now + keyHoldMs;
     return true;
 }
 
 void KeySequence::advance(KeyPort& port, std::uint64_t now) {
     if (fUpAt_ && now >= fUpAt_) {
         fUpAt_ = 0;
-        port.releasePickup();
+        port.releaseKey('F');
     }
-    if (!sprintAt_ || now < sprintAt_) return;
-    if (!held_ || !port.allowed()) {
-        sprintAt_ = 0;
-        released_ = 0;
-        gap_ = false;
-        return;
+    if (pulseKey_ && now >= pulseUpAt_) {
+        port.releaseKey(pulseKey_);
+        pulseKey_ = 0;
+        pulseUpAt_ = 0;
     }
-    if (gap_) {
-        // Even a pickup in the last millisecond of the gap gets a complete
-        // F down/up before restoring Shift; never synthesize a Shift+F chord.
-        if (fUpAt_) { sprintAt_ = fUpAt_; return; }
-        // A physical release during the gap clears this bit in the hook.
-        // Only restore sides the user is STILL holding, to the verified game.
+    if (!held_ || !port.allowed()) { cancelSprint(port); return; }
+    if (!acquired_) {
+        if (!takeoverAt_ || now < takeoverAt_) return;
+        // The original physical down reached the game. Balance it once before
+        // owning subsequent edges, including a second Shift pressed mid-hold.
         for (unsigned bit : {left, right}) {
-            if ((released_ & held_ & bit) && !port.emitKey(vkFor(bit), true)) {
-                sprintAt_ = 0;
-                released_ = 0;
-                gap_ = false;
-                return;
-            }
+            if (!(held_ & bit)) continue;
+            if (!port.emitKey(vkFor(bit), false)) { cancelSprint(port); return; }
+            balanced_ |= bit;
         }
-        released_ = 0;
-        gap_ = false;
-        sprintAt_ = now + intervalMs - gapMs;
-        return;
+        acquired_ = true;
+        takeoverAt_ = 0;
+        sprintAt_ = switchAt_ = now;
     }
-    // Unity can poll the key once per rendered frame. The 35 ms up interval
-    // makes the following new down edge visible even at around 30 FPS.
-    for (unsigned bit : {left, right}) {
-        if ((held_ & bit) && port.emitKey(vkFor(bit), false)) released_ |= bit;
+    if (pulseKey_ || fUpAt_ || now < sprintDue()) return;
+    WORD key = VK_LSHIFT;
+    if (options_.characterCount > 1 && switchAt_ <= sprintAt_) {
+        slot_ %= static_cast<unsigned>(options_.characterCount);
+        key = static_cast<WORD>('1' + slot_++);
+        switchAt_ = now + options_.switchIntervalMs;
+        sprintAt_ = now + afterSwitchMs;
+    } else {
+        // Keep the next role change spaced from a late sprint. Never replay
+        // a backlog of actions after a busy frame.
+        if (options_.characterCount > 1) switchAt_ += now - sprintAt_;
+        sprintAt_ = now + options_.sprintIntervalMs;
     }
-    gap_ = released_ != 0;
-    sprintAt_ = gap_ ? now + gapMs : 0;
+    if (!port.emitKey(key, true)) { cancelSprint(port); return; }
+    pulseKey_ = key;
+    pulseUpAt_ = now + keyHoldMs;
 }
 
 void KeySequence::clear(KeyPort& port) {
-    if (fUpAt_) port.releasePickup();
-    held_ = released_ = 0;
-    sprintAt_ = fUpAt_ = 0;
-    gap_ = false;
+    if (fUpAt_) port.releaseKey('F');
+    fUpAt_ = 0;
+    held_ = 0;
+    cancelSprint(port);
 }
 
 bool GameKeys::matchesTarget() const {
@@ -125,6 +140,10 @@ bool GameKeys::keyDown(int vk) const {
 }
 
 bool GameKeys::allowed() const {
+    return !exclusive_ && canTargetInput();
+}
+
+bool GameKeys::canTargetInput() const {
     if (!matchesTarget() || keyDown(VK_CONTROL) || keyDown(VK_MENU) || keyDown(VK_LWIN) || keyDown(VK_RWIN))
         return false;
     GUITHREADINFO info{};
@@ -133,29 +152,73 @@ bool GameKeys::allowed() const {
         !(info.flags & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE));
 }
 
-bool GameKeys::emitKey(WORD vk, bool down) {
-    if (!allowed()) return false;
+bool GameKeys::sendKey(WORD vk, bool down, bool sprintPulse) {
+    if (!vk || vk >= ownedScans_.size() || !canTargetInput()) return false;
+    if (down && ownedScans_[vk]) return true;
     const WORD scan = vk == VK_LSHIFT ? 0x2a : vk == VK_RSHIFT ? 0x36 :
         static_cast<WORD>(MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, GetKeyboardLayout(thread_)));
-    if (GetForegroundWindow() != game_ || !sendScan(scan, down)) return false;
-    if (vk == 'F' && down) pickupScan_ = scan;
+    const ULONG_PTR marker = sprintPulse ? reinterpret_cast<ULONG_PTR>(&sprintMarker) : 0;
+    if (GetForegroundWindow() != game_ || !sendScan(scan, down, marker)) return false;
+    ownedScans_[vk] = down ? scan : 0;
     return true;
 }
 
-void GameKeys::releasePickup() {
-    if (!pickupScan_) return;
-    // Only a successful injected F down owns a release. Clear the system
-    // state even on cancellation; also balance the old window's queue when
-    // it lost foreground between down and up.
-    const WORD scan = pickupScan_;
-    pickupScan_ = 0;
+bool GameKeys::emitKey(WORD vk, bool down) {
+    return !exclusive_ && sendKey(vk, down, down && vk == VK_LSHIFT);
+}
+
+void GameKeys::releaseKey(WORD vk) {
+    if (!vk || vk >= ownedScans_.size() || !ownedScans_[vk]) return;
+    const WORD scan = ownedScans_[vk];
+    ownedScans_[vk] = 0;
     HWND foreground = GetForegroundWindow();
     const bool sent = sendScan(scan, false);
     DWORD pid{};
     if (game_ && (!sent || foreground != game_) && GetWindowThreadProcessId(game_, &pid) == thread_ && pid == pid_) {
         const LPARAM flags = static_cast<LPARAM>(0xc0000001u | (static_cast<DWORD>(scan) << 16));
-        PostMessageW(game_, WM_KEYUP, 'F', flags);
+        PostMessageW(game_, WM_KEYUP, vk, flags);
     }
+}
+
+bool GameKeys::setTaskKey(WORD vk, bool down) {
+    if (!vk || vk >= ownedScans_.size()) return false;
+    if (vk == VK_LBUTTON) {
+        if (down == attackDown_) return true;
+        if (down) {
+            POINT p{};
+            if (!canTargetInput() || keyDown(vk) || !GetCursorPos(&p) ||
+                GetAncestor(WindowFromPoint(p), GA_ROOT) != game_ || !ScreenToClient(game_, &p)) return false;
+            attackPoint_ = p;
+        }
+        INPUT input{};
+        input.type = INPUT_MOUSE;
+        input.mi.dwFlags = down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
+        if (down && GetForegroundWindow() != game_) return false;
+        const bool sent = SendInput(1, &input, sizeof(input)) == 1;
+        if (!down && (!sent || GetForegroundWindow() != game_)) {
+            DWORD pid{};
+            if (game_ && GetWindowThreadProcessId(game_, &pid) == thread_ && pid == pid_)
+                PostMessageW(game_, WM_LBUTTONUP, 0, MAKELPARAM(attackPoint_.x, attackPoint_.y));
+        }
+        attackDown_ = down && sent;
+        return sent;
+    }
+    if (!down) { releaseKey(vk); return true; }
+    if (!ownedScans_[vk] && keyDown(vk)) return false;
+    return sendKey(vk, true, false);
+}
+
+void GameKeys::setSprintOptions(SprintOptions options) {
+    sequence_.setSprintOptions(options);
+    if (owner_) schedule();
+}
+
+void GameKeys::setExclusive(bool active) {
+    if (exclusive_ == active) return;
+    sequence_.clear(*this);
+    exclusive_ = active;
+    if (hook_) sequence_.ignoreHeld((keyDown(VK_LSHIFT) ? left : 0) | (keyDown(VK_RSHIFT) ? right : 0));
+    schedule();
 }
 
 bool GameKeys::bind(HWND timerOwner, HWND game, bool sprintEnabled) {
@@ -214,8 +277,8 @@ LRESULT CALLBACK GameKeys::keyboardEvent(int code, WPARAM message, LPARAM data) 
         if (bit && event.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) {
             // A physical release or a focus switch may precede delivery of
             // our queued restoration. Drop that now-obsolete down edge.
-            if (down && event.dwExtraInfo == reinterpret_cast<ULONG_PTR>(&listener) &&
-                (!listener->sequence_.holding(bit) || !listener->allowed())) return 1;
+            if (down && event.dwExtraInfo == reinterpret_cast<ULONG_PTR>(&sprintMarker) &&
+                (!listener->sequence_.sprinting() || !listener->allowed())) return 1;
         } else if (bit && (down || message == WM_KEYUP || message == WM_SYSKEYUP)) {
             auto& self = *listener;
             const bool suppress = self.sequence_.shift(self, bit, down, GetTickCount64());
@@ -228,10 +291,14 @@ LRESULT CALLBACK GameKeys::keyboardEvent(int code, WPARAM message, LPARAM data) 
 
 void GameKeys::detach() {
     sequence_.clear(*this);
+    if (attackDown_) setTaskKey(VK_LBUTTON, false);
+    for (WORD vk = 1; vk < ownedScans_.size(); ++vk)
+        if (ownedScans_[vk]) releaseKey(vk);
     if (hook_) UnhookWindowsHookEx(hook_);
     if (listener == this) listener = nullptr;
     if (owner_ && armedAt_) KillTimer(owner_, kSprintTimer);
     hook_ = nullptr;
+    exclusive_ = false;
     owner_ = game_ = nullptr;
     thread_ = pid_ = 0;
     armedAt_ = 0;

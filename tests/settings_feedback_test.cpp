@@ -65,7 +65,7 @@ void exerciseFeedback(HWND window, const FeedbackProfile& profile) {
     constexpr auto paused = L"ok-ap · 全部任务已暂停";
     constexpr auto waiting = L"ok-ap · 等待游戏";
     app.window = window;
-    app.options.cooldownMs = 417;
+    app.options.star.cooldownMs = 417;
     app.paused = true;
     app.layerMode = LayerMode::off;
     requireFeedback(saveAppSettings({app.options, app.tasks, app.pinned}), "initial settings save failed");
@@ -106,7 +106,7 @@ void exerciseFeedback(HWND window, const FeedbackProfile& profile) {
     SendMessageW(window, kPanelPin, 0, 0);
     const auto saved = loadAppSettings();
     requireFeedback(!app.settingsDirty && saved.tasks.dialogs && saved.tasks.pickup &&
-                    !saved.tasks.star && !saved.tasks.sprint && saved.pinned && saved.star.cooldownMs == 417,
+                    !saved.tasks.star && !saved.tasks.sprint && saved.pinned && saved.options.star.cooldownMs == 417,
                     "pin save failed to persist all pending settings");
     expectFeedbackTitle(window, paused, "successful retry did not restore the current pause status");
     app.paused = false;
@@ -118,7 +118,7 @@ void exerciseFeedback(HWND window, const FeedbackProfile& profile) {
 void exerciseExternalOptions(HWND window, const FeedbackProfile& profile) {
     app.paused = true;
     app.layerMode = LayerMode::off;
-    app.options = StarOptions{};
+    app.options = {};
     app.tasks = {};
     app.pinned = app.settingsDirty = false;
     requireFeedback(saveAppSettings({app.options, app.tasks, app.pinned}), "could not reset isolated settings");
@@ -132,16 +132,16 @@ void exerciseExternalOptions(HWND window, const FeedbackProfile& profile) {
     edit(L"HitFrames", L"3");
     SendMessageW(window, kPanelToggle, kStarId, 0);
     auto saved = loadAppSettings();
-    requireFeedback(!saved.star.requireArc && saved.star.hitFrames == 3 && saved.tasks.star &&
-                    !app.options.requireArc && app.options.hitFrames == 3,
+    requireFeedback(!saved.options.star.requireArc && saved.options.star.hitFrames == 3 && saved.tasks.star &&
+                    !app.options.star.requireArc && app.options.star.hitFrames == 3,
                     "task save overwrote or ignored an external hidden option");
 
     edit(L"MinArea", L"91");
     edit(L"CooldownMs", L"509");
     SendMessageW(window, kPanelPin, 0, 0);
     saved = loadAppSettings();
-    requireFeedback(saved.pinned && saved.tasks.star && !saved.star.requireArc &&
-                    saved.star.minArea == 91 && saved.star.cooldownMs == 509 && app.options.minArea == 91,
+    requireFeedback(saved.pinned && saved.tasks.star && !saved.options.star.requireArc &&
+                    saved.options.star.minArea == 91 && saved.options.star.cooldownMs == 509 && app.options.star.minArea == 91,
                     "pin save overwrote external Star Link options");
 
     edit(L"RequireArc", L"1");
@@ -151,8 +151,8 @@ void exerciseExternalOptions(HWND window, const FeedbackProfile& profile) {
     requireFeedback(SendMessageW(window, kPanelOption, static_cast<WPARAM>(OptionId::Green), 0) != 0,
                     "color save failed after an external edit");
     saved = loadAppSettings();
-    requireFeedback(!saved.star.green && saved.star.requireArc && saved.star.hitFrames == 2 &&
-                    saved.star.cooldownMs == 509 && saved.star.minArea == 91 &&
+    requireFeedback(!saved.options.star.green && saved.options.star.requireArc && saved.options.star.hitFrames == 2 &&
+                    saved.options.star.cooldownMs == 509 && saved.options.star.minArea == 91 &&
                     app.star.streak == 0 && !app.star.targetBox,
                     "color save lost external options or retained stale detection history");
 
@@ -169,8 +169,8 @@ void exerciseExternalOptions(HWND window, const FeedbackProfile& profile) {
                     "mixed settings retry failed");
     saved = loadAppSettings();
     requireFeedback(!app.settingsDirty && saved.tasks.dialogs && saved.tasks.star && !saved.pinned &&
-                    !saved.star.green && !saved.star.yellow && !saved.star.requireArc &&
-                    saved.star.cooldownMs == 901 && saved.star.minArea == 91,
+                    !saved.options.star.green && !saved.options.star.yellow && !saved.options.star.requireArc &&
+                    saved.options.star.cooldownMs == 901 && saved.options.star.minArea == 91,
                     "retry failed to merge pending selections with the latest external options");
 }
 

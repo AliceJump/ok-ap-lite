@@ -1,0 +1,324 @@
+#include "frame.h"
+#include "combat/combat.h"
+#include "combat/characters_window.h"
+#include <cstdio>
+#include <fstream>
+
+namespace {
+using namespace lite::combat;
+using combat_test::Frame;
+namespace fs = std::filesystem;
+void check(bool result, const char* label) {
+    if (!result)
+        throw std::runtime_error(label);
+}
+struct Sim {
+    Combat combat;
+    Observations f;
+    std::array<Character, 3> chars{};
+    std::uint64_t now = 0;
+    Sim() {
+        f.team = {0, 2};
+        f.battle = true;
+    }
+    CombatStep tick(unsigned dt = 60, bool accept = true) {
+        now += dt;
+        auto s = combat.advance(f, now, chars);
+        if (s.action)
+            combat.acknowledge(accept);
+        return s;
+    }
+    std::vector<int> turn(std::vector<int>& durations, bool extraCharge = false) {
+        std::vector<int> keys;
+        for (int i = 0; i < 400; ++i) {
+            auto result = tick();
+            check(result.active, "turn ended unexpectedly");
+            if (!result.action)
+                continue;
+            auto act = *result.action;
+            keys.push_back(act.vk);
+            durations.push_back(act.holdMs);
+            if (act.vk >= '1' && act.vk <= '3') {
+                f.team.current = act.vk - '1';
+                return keys;
+            }
+            for (int k = 0; k < 3; ++k)
+                if (act.vk == "REQ"[k] && !(k == 1 && extraCharge))
+                    f.ready[k] = false;
+        }
+        throw std::runtime_error("turn never reached confirmed switch");
+    }
+};
+void rotations() {
+    for (auto actor : {Character::base, Character::metsa, Character::mitty}) {
+        Sim sim;
+        sim.chars[0] = actor;
+        sim.f.ready = {true, true, true};
+        std::vector<int> durations;
+        const auto keys = sim.turn(durations);
+        if (actor == Character::base)
+            check(keys == std::vector<int>({'R', 'E', 'Q', '2'}), "default ordered skills");
+        if (actor == Character::metsa)
+            check(keys == std::vector<int>({'R', 'E', 'Q', 1, '2'}) && durations[3] == 650, "Metsa heavy");
+        if (actor == Character::mitty)
+            check(keys == std::vector<int>({'E', 'Q', 1, 'R', '2'}) && durations[2] == 1400, "Mitty heavy");
+    }
+    for (bool burst : {false, true}) {
+        Sim sim;
+        sim.chars[0] = Character::morwyn;
+        sim.chars[1] = Character::xiaoyu;
+        // Both defer opening. The current character keeps her turn.
+        sim.f.ready = {burst, true, true};
+        std::vector<int> durations;
+        const auto all = sim.turn(durations, true);
+        std::vector<int> skills;
+        for (int x : all)
+            if (x != 1)
+                skills.push_back(x);
+        check(std::count(all.begin(), all.end(), 1) == (burst ? 9 : 11), "Morwyn count");
+        check(skills ==
+                  (burst ? std::vector<int>({'Q', 'E', 'R', 'E', '2'}) : std::vector<int>({'Q', 'E', 'E', '2'})),
+              "Morwyn charges");
+        for (size_t i = 0; i < all.size(); ++i)
+            if (all[i] == 1)
+                check(durations[i] == 45, "normal attack pulse");
+    }
+    Sim rotation;
+    rotation.chars = {Character::morwyn, Character::mitty, Character::metsa};
+    rotation.f.team = {0, 3};
+    std::vector<int> entered;
+    for (int t = 0; t < 7; ++t) {
+        std::vector<int> d;
+        auto actions = rotation.turn(d);
+        entered.push_back(actions.back() - '1');
+    }
+    check(entered == std::vector<int>({2, 1, 0, 2, 1, 0, 2}), "support order and deferred opener");
+}
+void interruptions() {
+    Sim sim;
+    sim.chars[0] = Character::mitty;
+    auto heavy = sim.tick();
+    check(heavy.action && heavy.action->holdMs == 1400, "charged attack missing");
+    sim.f.boss.breakPrompt = true;
+    auto shield = sim.tick();
+    check(shield.releaseAttack && shield.action && shield.action->vk == 'F', "shield must cancel hold first");
+    check(!sim.tick(200).action, "shield retry too soon");
+    check(sim.tick(150).action->vk == 'F', "shield retry missing");
+    sim.f.boss = {};
+    sim.f.battle = false;
+    sim.tick(801);
+    check(!sim.combat.active(), "visible party 800ms leave");
+    sim.f.battle = true;
+    sim.tick();
+    sim.f.team = {};
+    sim.f.battle = false;
+    check(sim.tick(3000).active, "cinematic grace");
+    check(!sim.tick(3000).active, "hidden party 6s leave");
+    sim.f.battle = true;
+    check(!sim.tick().active, "battle HUD alone must not trigger");
+    Sim rejected;
+    rejected.chars[0] = Character::morwyn;
+    rejected.chars[1] = Character::xiaoyu;
+    rejected.f.ready = {false, true, false};
+    int presses = 0, attacks = 0;
+    for (int i = 0; i < 100; ++i) {
+        auto out = rejected.combat.advance(rejected.f, rejected.now += 60, rejected.chars);
+        if (!out.action)
+            continue;
+        if (out.action->vk == '2')
+            break;
+        if (out.action->vk == 'E')
+            ++presses;
+        if (out.action->vk == 1)
+            ++attacks;
+        rejected.combat.acknowledge(out.action->vk != 'E');
+    }
+    check(presses == 2 && attacks == 7, "failed E must skip charge-dependent attacks");
+    Sim invalid;
+    invalid.chars[0] = invalid.chars[1] = Character::mitty;
+    check(!invalid.tick().active, "ambiguous team");
+    Sim stalled;
+    check(stalled.tick().action->vk == '2', "start switch");
+    check(!stalled.tick(75).action, "switch retry rate");
+    check(stalled.tick(25).action->vk == '2', "switch retry");
+    check(!stalled.tick(5000).active, "unconfirmed switch timeout");
+    Sim state;
+    state.f.marks[1] = 2;
+    state.tick();
+    check(state.combat.marks()[1] == 2, "first mark frame");
+    state.f.marks[1] = 4;
+    state.tick();
+    check(state.combat.marks()[1] == 2, "unconfirmed marks");
+    state.tick();
+    check(state.combat.marks()[1] == 4, "confirmed marks");
+}
+void xiaoyu() {
+    Sim sim;
+    sim.f.team = {0, 1};
+    sim.chars[0] = Character::xiaoyu;
+    auto start = sim.tick();
+    check(start.action && start.action->vk == 1 && start.action->holdMs == 45, "Xiaoyu normal");
+    bool charged = false;
+    for (int i = 0; i < 15; ++i) {
+        auto s = sim.tick();
+        if (s.action && s.action->holdMs == 650) {
+            charged = true;
+            break;
+        }
+    }
+    check(charged, "Xiaoyu heavy charge");
+    sim.f.fan = Fan{40, true};
+    auto first = sim.tick(700);
+    (void)first;
+    sim.tick();
+    bool heldAgain = false;
+    for (int i = 0; i < 18; ++i) {
+        auto s = sim.tick();
+        heldAgain |= s.action && s.action->holdMs == 650;
+    }
+    check(!heldAgain, "bond normal attacks");
+    sim.f.fan = Fan{8, true};
+    sim.tick();
+    sim.f.fan = Fan{60, false};
+    sim.tick(1500);
+    sim.tick();
+    sim.tick();
+    sim.tick(150);
+    bool resumed = false;
+    for (int i = 0; i < 30; ++i) {
+        auto s = sim.tick();
+        if (s.action && s.action->holdMs == 650) {
+            resumed = true;
+            break;
+        }
+    }
+    check(resumed, "bond empty confirmation");
+}
+struct Profile {
+    fs::path dir;
+    Profile() {
+        dir = fs::temp_directory_path() / (L"ok-ap-combat-regression-" + std::to_wstring(GetCurrentProcessId()) +
+                                           L"-" + std::to_wstring(GetTickCount64()));
+        check(fs::create_directory(dir), "private test profile");
+    }
+    ~Profile() {
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+            fs::remove(it->path(), ec);
+        fs::remove(dir, ec);
+    }
+};
+void portraits(const fs::path& fixtures) {
+    Frame cn, jp;
+    cn.place(fixtures / "team-cn.png", 1, 0, 1768, 215);
+    jp.place(fixtures / "team-jp.png", 1, 0, 1768, 215);
+    Profile profile;
+    CharacterLibrary library(profile.dir);
+    Team t{};
+    check(library.capture(cn, t), "capture");
+    check(library.entries().size() == 3 && t[0].index >= 0, "captured three party slots");
+    const auto id = library.entries()[t[0].index].id;
+    check(library.bind(id, Character::starborn), "bind Starborn");
+    CharacterLibrary opened(profile.dir);
+    const auto team = opened.observe(jp);
+    check(team[1].character == Character::starborn && team[1].similarity >= .82,
+          "JP portrait matched different slot");
+    Team newer{};
+    check(opened.capture(jp, newer), "alternate capture");
+    const auto second = opened.entries()[newer[1].index].id;
+    check(second != id && opened.bind(second, Character::base), "alternate appearance has independent UUID");
+    check(opened.observe(jp)[1].character == Character::base &&
+              opened.observe(cn)[0].character == Character::starborn,
+          "independent rebind");
+    check(opened.erase(id) && !fs::exists(profile.dir / (id + ".png")), "erase");
+    check(opened.observe(cn)[0].character == Character::base, "unbound fallback");
+    auto oldCount = opened.entries().size();
+    const auto missing = opened.entries().back().id;
+    fs::remove(profile.dir / (missing + ".png"));
+    check(opened.reload() && opened.entries().size() == oldCount && !opened.entries().back().image,
+          "missing PNG retained as editable binding");
+    std::ofstream(profile.dir / "bindings.json", std::ios::trunc) << "{broken";
+    check(!opened.reload() && !opened.bind(second, Character::mitty), "malformed index never overwritten");
+}
+struct WindowTest {
+    HDESK desktop;
+    fs::path fixtures;
+};
+DWORD WINAPI windowTest(void* parameter) {
+    auto& test = *static_cast<WindowTest*>(parameter);
+    if (!SetThreadDesktop(test.desktop))
+        return 1;
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    try {
+        Frame screen;
+        screen.place(test.fixtures / "team-cn.png", 1, 0, 1768, 215);
+        Profile tmp;
+        CharacterLibrary lib(tmp.dir);
+        Team team{};
+        check(lib.capture(screen, team), "prepare offline UI");
+        HWND manager = showCharactersWindow(nullptr, lib);
+        check(manager && charactersWindow() == manager, "open native character management window");
+        HWND list = GetDlgItem(manager, 804), combo = GetDlgItem(manager, 805);
+        check(SendMessageW(list, LB_GETCOUNT, 0, 0) == 3, "manager library row count");
+        check(SendMessageW(combo, CB_GETCOUNT, 0, 0) == 24, "all characters including default");
+        const auto key = lib.entries()[1].id;
+        SendMessageW(list, LB_SETCURSEL, 1, 0);
+        SendMessageW(manager, WM_COMMAND, MAKEWPARAM(804, LBN_SELCHANGE), reinterpret_cast<LPARAM>(list));
+        SendMessageW(combo, CB_SETCURSEL, static_cast<int>(Character::mitty), 0);
+        SendMessageW(manager, WM_COMMAND, MAKEWPARAM(805, CBN_SELCHANGE), reinterpret_cast<LPARAM>(combo));
+        SendMessageW(GetDlgItem(manager, 806), BM_CLICK, 0, 0);
+        check(lib.entries()[1].id == key && lib.entries()[1].binding == "Mitty", "edit exact historical UUID");
+        check(SendDlgItemMessageW(manager, 831, CB_GETCURSEL, 0, 0) == static_cast<int>(Character::mitty),
+              "slot binding updated");
+        SendMessageW(GetDlgItem(manager, 807), BM_CLICK, 0, 0);
+        check(SendMessageW(list, LB_GETCOUNT, 0, 0) == 2 && !IsWindowEnabled(GetDlgItem(manager, 831)),
+              "deletion updates both views");
+        SendMessageW(GetDlgItem(manager, 802), BM_CLICK, 0, 0);
+        wchar_t info[128]{};
+        GetDlgItemTextW(manager, 808, info, 128);
+        check(!charactersCapturing() && std::wcsstr(info, L"请先打开游戏"), "capture without private test game");
+        DestroyWindow(manager);
+        check(!charactersWindow(), "manager closed");
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "character window: %s\n", e.what());
+        if (charactersWindow())
+            DestroyWindow(charactersWindow());
+        return 1;
+    }
+    return 0;
+}
+void privateWindow(const fs::path& fixtures) {
+    const auto name = L"OkApCombatLibraryTest" + std::to_wstring(GetCurrentProcessId());
+    WindowTest test{CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr), fixtures};
+    check(test.desktop != nullptr, "private desktop");
+    HANDLE thread = CreateThread(nullptr, 0, windowTest, &test, 0, nullptr);
+    DWORD result = 1;
+    if (thread) {
+        WaitForSingleObject(thread, INFINITE);
+        GetExitCodeThread(thread, &result);
+        CloseHandle(thread);
+    }
+    CloseDesktop(test.desktop);
+    check(result == 0, "private window test");
+}
+} // namespace
+int main(int argc, char** argv) {
+    Gdiplus::GdiplusStartupInput opts;
+    ULONG_PTR token{};
+    if (Gdiplus::GdiplusStartup(&token, &opts, nullptr) != Gdiplus::Ok)
+        return 1;
+    int status = 0;
+    try {
+        const fs::path fixtures = argc > 1 ? argv[1] : "tests/combat/fixtures";
+        rotations();
+        interruptions();
+        xiaoyu();
+        portraits(fixtures);
+        privateWindow(fixtures);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "combat regression: %s\n", e.what());
+        status = 1;
+    }
+    Gdiplus::GdiplusShutdown(token);
+    return status;
+}

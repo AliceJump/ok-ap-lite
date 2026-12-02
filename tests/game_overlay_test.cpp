@@ -57,7 +57,7 @@ void testPreferences() {
             WritePrivateProfileStringW(L"StarLink", L"DebugBoxes", L"1", settingsPath.c_str()),
             "could not stage legacy diagnostic settings");
     const auto migrated = loadAppSettings();
-    require(migrated.star.requireArc && migrated.star.cooldownMs == 417 && saveAppSettings(migrated),
+    require(migrated.options.star.requireArc && migrated.options.star.cooldownMs == 417 && saveAppSettings(migrated),
             "legacy diagnostic keys changed retained settings");
     for (const auto* key : {L"ClickLog", L"DebugBoxes"}) {
         wchar_t value[8]{};
@@ -87,7 +87,7 @@ void testPreferences() {
             "saving StarLink settings overwrote task switches or pinned state");
 
     const std::wstring blockTmp = profile.root + L"\\ok-ap-lite\\settings.ini.tmp";
-    AppSettings cur{options, TaskSwitches{}, false};
+    AppSettings cur{{options}, TaskSwitches{}, false};
     require(saveAppSettings(cur), "could not write initial AppSettings");
 
     require(CreateDirectoryW(blockTmp.c_str(), nullptr) != FALSE, "could not stage settings save failure");
@@ -99,7 +99,7 @@ void testPreferences() {
     cur.pinned = true;
     require(saveAppSettings(cur), "saveAppSettings failed after unblocking");
     const auto check1 = loadAppSettings();
-    require(check1.tasks.dialogs && check1.pinned && check1.star.cooldownMs == 417 && !check1.star.requireArc,
+    require(check1.tasks.dialogs && check1.pinned && check1.options.star.cooldownMs == 417 && !check1.options.star.requireArc,
             "saving pinned after failed task save lost unpersisted task change");
 
     require(CreateDirectoryW(blockTmp.c_str(), nullptr) != FALSE, "could not stage second settings save failure");
@@ -111,14 +111,14 @@ void testPreferences() {
     cur.tasks.sprint = true;
     require(saveAppSettings(cur), "saveAppSettings failed after second unblock");
     const auto check2 = loadAppSettings();
-    require(!check2.pinned && check2.tasks.dialogs && check2.tasks.sprint && check2.star.cooldownMs == 417,
+    require(!check2.pinned && check2.tasks.dialogs && check2.tasks.sprint && check2.options.star.cooldownMs == 417,
             "saving task after failed pin save lost unpersisted pin change");
 }
 
 struct Host {
     GameOverlay overlay;
     TaskSwitches tasks;
-    StarOptions options;
+    TaskOptions options;
     OverlayPosition position;
     bool paused{}, failOptionSave{}, failPositionSave{};
     unsigned locks{}, closes{}, moves{};
@@ -460,6 +460,19 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     click(panel, 404);
     settle(250);
     for (auto id : visibleStarOptions) require(!GetDlgItem(panel, static_cast<int>(id)), "closed settings retained controls");
+
+    SendDlgItemMessageW(panel, kMinigameId, WM_KEYDOWN, VK_RIGHT, 0);
+    require(GetDlgItem(panel, static_cast<int>(OptionId::Rhythm)) &&
+            !GetDlgItem(panel, static_cast<int>(OptionId::InputDelay)), "minigame options opened with the wrong children");
+    click(panel, static_cast<int>(OptionId::Rhythm));
+    require(state.options.minigames.rhythm && GetDlgItem(panel, static_cast<int>(OptionId::InputDelay)),
+            "overlay rhythm toggle did not reveal latency");
+    click(panel, static_cast<int>(OptionId::Rhythm));
+    SendDlgItemMessageW(panel, kSprintId, WM_KEYDOWN, VK_RIGHT, 0);
+    require(GetDlgItem(panel, static_cast<int>(OptionId::SprintInterval)) &&
+            !GetDlgItem(panel, static_cast<int>(OptionId::Rhythm)), "moving between settings retained previous controls");
+    SendDlgItemMessageW(panel, kSprintId, WM_KEYDOWN, VK_LEFT, 0);
+    settle(250);
 
     const auto selected = state.tasks;
     click(panel, 402);

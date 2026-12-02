@@ -1,6 +1,8 @@
 #include "capture.h"
 #include "dialog.h"
 #include "game_keys.h"
+#include "gameplay.h"
+#include "combat/characters_window.h"
 #include "game_overlay.h"
 #include "pickup.h"
 #include "settings_store.h"
@@ -47,7 +49,9 @@ struct Overlay {
     HWINEVENTHOOK hook{};
     ScreenReader screen;
     GameKeys keys;
-    StarOptions options;
+    Gameplay gameplay;
+    std::unique_ptr<combat::CharacterLibrary> characters;
+    TaskOptions options;
     StarLinkState star{};
     DialogState dialog{};
     TaskSwitches tasks;
@@ -62,7 +66,17 @@ struct Overlay {
                 lockKeyReady, pauseKeyReady, settingsDirty};
     }
 
-    bool suspended() const { return paused || layerMode == LayerMode::editing; }
+    bool suspended() const { return paused || layerMode == LayerMode::editing || combat::charactersCapturing(); }
+
+    bool scansNeeded() const {
+        return tasks.dialogs || tasks.star || tasks.pickup || tasks.combat ||
+               (tasks.minigame && (options.minigames.rhythm || options.minigames.treasure));
+    }
+
+    combat::CharacterLibrary& characterLibrary() {
+        if (!characters) characters = std::make_unique<combat::CharacterLibrary>();
+        return *characters;
+    }
 
     const wchar_t* displayTitle() const {
         if (settingsDirty) return L"ok-ap · 设置保存失败";
@@ -95,6 +109,7 @@ struct Overlay {
 
     void detach() {
         schedule(0);
+        gameplay.reset(keys);
         keys.detach();
         game = nullptr;
         screen.release();
@@ -126,12 +141,13 @@ struct Overlay {
             caption(L"ok-ap");
         } else if (isGameWindow(foreground)) {
             game = foreground;
-            if (tasks.pickup || tasks.sprint) {
+            if (tasks.pickup || tasks.sprint || tasks.combat || tasks.minigame) {
                 const bool ready = keys.bind(window,game,tasks.sprint);
+                keys.setSprintOptions(options.sprint);
                 sprintReady = !tasks.sprint || ready;
             }
             connectedCaption();
-            if (tasks.visual()) schedule(50);
+            if (scansNeeded()) schedule(50);
         } else {
             caption(L"ok-ap · 等待游戏");
         }
@@ -182,6 +198,7 @@ struct Overlay {
         }
         const auto binding = screen.bind(game);
         if (binding != BindResult::ready) {
+            gameplay.reset(keys);
             star = {};
             dialog = {};
             screen.release();
@@ -191,20 +208,22 @@ struct Overlay {
             return;
         }
         if (!inputDenied) connectedCaption();
-        std::optional<Point> action;
+        const auto activity = gameplay.step(window, screen, keys, tasks, options,
+                                            tasks.combat ? &characterLibrary() : nullptr, now);
+        std::optional<Point> action = activity.click;
         bool fromStar = false;
-        if (tasks.star && now >= nextStar) {
-            action = starLinkStep(screen, star, now, options);
+        if (!activity.exclusive && tasks.star && now >= nextStar) {
+            action = starLinkStep(screen, star, now, options.star);
             fromStar = action.has_value();
             nextStar = now + (star.inScene ? 65 : 250);
         }
-        if (!action && tasks.dialogs && now >= nextDialog) {
+        if (!activity.exclusive && !action && tasks.dialogs && now >= nextDialog) {
             action = dialogStep(screen, dialog, now);
             nextDialog = now + 250;
         }
         // Mouse tasks get first choice on this scan. Pickup always rechecks
         // the selected game row before issuing another F.
-        if (!action && tasks.pickup && now >= nextPickup) {
+        if (!activity.exclusive && !action && tasks.pickup && now >= nextPickup) {
             const bool selected = canPickUp(screen);
             const bool sent = selected && screen.stillCurrent() && keys.pickup();
             pickupWaitingForGap = selected && !sent && tasks.sprint;
@@ -216,8 +235,9 @@ struct Overlay {
                 inputDenied = true;
                 caption(L"ok-ap · 请以管理员运行");
             } else if (result == ClickResult::posted) {
-                waitAfterRelease = fromStar ? options.afterMs : 0;
-                const auto hold = fromStar ? options.holdMs : 10;
+                if (activity.click) gameplay.clickPosted(GetTickCount64());
+                waitAfterRelease = fromStar ? options.star.afterMs : 0;
+                const auto hold = fromStar ? options.star.holdMs : 10;
                 if (!hold) finishPress();
                 else {
                     releaseAt = GetTickCount64() + hold;
@@ -228,12 +248,14 @@ struct Overlay {
         }
         // Re-arm for the next due detector, so star-link bursts do not
         // increase the number of story scans or idle wake-ups.
-        std::uint64_t due = now + 250;
-        if (tasks.dialogs) due = std::min(due,nextDialog);
-        if (tasks.star) due = std::min(due,nextStar);
-        if (tasks.pickup) due = std::min(due,nextPickup);
         const auto end = GetTickCount64();
-        schedule(static_cast<UINT>(std::clamp<ULONGLONG>(due > end ? due - end : 1, 16, 250)));
+        std::uint64_t due = end + activity.nextMs;
+        if (!activity.exclusive) {
+            if (tasks.dialogs) due = std::min(due,nextDialog);
+            if (tasks.star) due = std::min(due,nextStar);
+            if (tasks.pickup) due = std::min(due,nextPickup);
+        }
+        schedule(static_cast<UINT>(std::clamp<ULONGLONG>(due > end ? due - end : 1, activity.exclusive ? 1 : 16, 250)));
     }
 
     void keyTimer() {
@@ -424,6 +446,7 @@ void trackLayerGame(HWND game) {
 
 void refreshLayer(bool settled = false) {
     if (app.layerMode == LayerMode::off) return;
+    if (combat::charactersCapturing()) { app.layer.hide(); return; }
     HWND fg = GetForegroundWindow();
     if (!fg && !settled && sameLayerGame(app.layerGame)) {
         SetTimer(app.window,kSettleForeground,75,nullptr);
@@ -495,7 +518,7 @@ void togglePause() {
     refreshIconTip();
 }
 
-bool persistSettings(const StarOptions& next) {
+bool persistSettings(const TaskOptions& next) {
     app.settingsDirty = !saveAppSettings({next, app.tasks, app.pinned});
     if (app.settingsDirty) return false;
     for (const auto id : {OptionId::Green, OptionId::Yellow, OptionId::Red,
@@ -507,6 +530,7 @@ bool persistSettings(const StarOptions& next) {
         }
     }
     app.options = next;
+    app.keys.setSprintOptions(next.sprint);
     return true;
 }
 
@@ -518,7 +542,7 @@ void toggleTask(UINT id) {
     enabled = !enabled;
     // Hidden options can be edited in the INI while the process is running.
     // Refresh that section without losing any pending task or pin changes.
-    persistSettings(loadStarOptions());
+    persistSettings(loadTaskOptions());
     app.detach();
     syncForegroundHook();
     app.refresh();
@@ -529,9 +553,13 @@ void toggleTask(UINT id) {
 bool changeOption(OptionId id, int value) {
     const auto* spec = optionSpec(id);
     if (!spec || !spec->visibleInMenu()) return false;
-    StarOptions next = loadStarOptions();
+    TaskOptions next = loadTaskOptions();
     if (!next.set(id, value)) return false;
     const bool saved = persistSettings(next);
+    if (saved && (id == OptionId::Rhythm || id == OptionId::Treasure)) {
+        app.detach();
+        app.refresh();
+    }
     app.updateControls();
     return saved;
 }
@@ -550,7 +578,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.lockKeyReady = RegisterHotKey(hwnd,kLockHotkey,modifiers,VK_F10) != FALSE;
             app.pauseKeyReady = RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
             const auto loaded = loadAppSettings();
-            app.options = loaded.star;
+            app.options = loaded.options;
             app.tasks = loaded.tasks;
             app.pinned = loaded.pinned;
             app.overlayPrefs = loadOverlayPreferences();
@@ -583,11 +611,18 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case kPanelToggle:
             toggleTask(static_cast<UINT>(w));
             return 0;
+        case combat::kCharacterCaptureChanged:
+            refreshLayer();
+            app.refresh();
+            return 0;
+        case kOpenCharacters:
+            combat::showCharactersWindow(hwnd, app.characterLibrary(), app.layerGame);
+            return 0;
         case kPanelOption:
             return changeOption(static_cast<OptionId>(w), static_cast<int>(l));
         case kPanelPin: {
             app.pinned = !app.pinned;
-            persistSettings(loadStarOptions());
+            persistSettings(loadTaskOptions());
             app.updateControls();
             return 0;
         }
@@ -758,6 +793,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     MSG msg{};
     BOOL result;
     while ((result = GetMessageW(&msg, nullptr, 0, 0)) > 0) {
+        if (HWND chars = combat::charactersWindow(); chars && (msg.hwnd == chars || IsChild(chars, msg.hwnd)) &&
+            IsDialogMessageW(chars, &msg)) continue;
         if (HWND editor = app.layer.editorWindow(); editor && (msg.hwnd==editor || IsChild(editor,msg.hwnd)) &&
             IsDialogMessageW(editor,&msg)) continue;
         if (HWND panel = trayPanelWindow(); panel && IsDialogMessageW(panel, &msg)) continue;

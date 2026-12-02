@@ -66,14 +66,20 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
     if ($LASTEXITCODE) { throw "Build failed: $Name" }
     if (!$Window) {
         if ($Name -eq 'templates_test') { & $binary (Join-Path $root 'tests/fixtures') }
+        elseif ($Name -eq 'rhythm_test') { & $binary (Join-Path $root 'tests/rhythm/fixtures') }
+        elseif ($Name -eq 'combat_hud_test' -or $Name -eq 'combat_test') { & $binary (Join-Path $root 'tests/combat/fixtures') }
         else { & $binary }
         if ($LASTEXITCODE) { throw "Test failed: $Name" }
     }
 }
 
-$runtimeFiles = @('src/tray_panel.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp',
-        'src/capture.cpp', 'src/dialog.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp',
-        'src/templates.cpp', 'src/settings_store.cpp')
+$rhythmFiles = @('src/rhythm.cpp', 'src/rhythm_player.cpp', 'src/rhythm_vision.cpp', 'src/rhythm_match.cpp')
+$treasureFiles = @('src/treasure.cpp', 'src/treasure_bands.cpp', 'src/treasure_match.cpp')
+$combatFiles = @('src/combat/combat.cpp','src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp',
+                 'src/combat/characters.cpp','src/combat/portraits_store.cpp','src/combat/characters_window.cpp')
+$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp',
+        'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
+        'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp') + $rhythmFiles + $treasureFiles + $combatFiles
 
 Push-Location $out
 try {
@@ -81,15 +87,19 @@ try {
     if ($Test) {
         Build-Target 'settings_feedback_test' (@('tests/settings_feedback_test.cpp') + $runtimeFiles) @('user32','gdi32','imm32')
         Build-Target 'game_overlay_test' @('src/game_overlay.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp',
-            'src/settings_store.cpp', 'tests/game_overlay_test.cpp') @('user32','gdi32')
+            'src/settings_store.cpp', 'src/option_editor.cpp', 'tests/game_overlay_test.cpp') @('user32','gdi32')
         Build-Target 'menu_frame_test' @('src/menu_surface.cpp', 'src/ui_canvas.cpp', 'tests/menu_frame_test.cpp') @('user32','gdi32')
         Build-Target 'menu_tip_test' @('src/menu_surface.cpp', 'src/ui_canvas.cpp', 'tests/menu_tip_test.cpp') @('user32','gdi32')
         Build-Target 'menu_focus_test' @('src/tray_panel.cpp', 'src/menu_motion.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp',
-            'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/settings_store.cpp', 'tests/menu_focus_test.cpp') @('user32','gdi32')
+            'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/settings_store.cpp', 'src/option_editor.cpp', 'tests/menu_focus_test.cpp') @('user32','gdi32')
         Build-Target 'templates_test' @('src/templates.cpp','src/pickup.cpp','tests/templates_test.cpp') @('gdi32','gdiplus')
         Build-Target 'game_keys_test' @('src/game_keys.cpp','tests/game_keys_test.cpp') @('user32')
-        Build-Target 'dialog_test' @('src/dialog.cpp','tests/dialog_test.cpp') @()
+        Build-Target 'dialog_test' @('src/dialog.cpp','src/text_button.cpp','tests/dialog_test.cpp') @()
         Build-Target 'star_link_test' @('src/star_link.cpp','tests/star_link_test.cpp') @()
+        Build-Target 'rhythm_test' ($rhythmFiles + 'tests/rhythm_test.cpp') @('gdiplus','gdi32','user32')
+        Build-Target 'treasure_test' ($treasureFiles + 'tests/treasure_test.cpp') @()
+        Build-Target 'combat_hud_test' (@('src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp','tests/combat/hud_test.cpp')) @('gdiplus','gdi32','user32')
+        Build-Target 'combat_test' ($combatFiles + @('src/capture.cpp','tests/combat/combat_test.cpp')) @('gdiplus','gdi32','user32')
     }
 } finally {
     Pop-Location

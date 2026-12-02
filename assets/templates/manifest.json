@@ -8,7 +8,10 @@
     "confirm_button_2": [1409, 867, 23, 20],
     "star_link_icon": [1723, 960, 22, 29],
     "treasure_icon": [918, 335, 85, 126],
+    "treasure_key_icon": [1243, 408, 21, 27],
     "interact_collect": [1154, 552, 32, 32],
+    "interact_mining": [1154, 554, 31, 30],
+    "interact_logging": [1154, 554, 31, 30],
     "interact_collect_key": [1087, 562, 12, 17]
   }
 }

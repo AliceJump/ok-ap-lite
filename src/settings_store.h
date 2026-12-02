@@ -5,12 +5,13 @@
 
 namespace lite {
 struct AppSettings {
-    StarOptions star{};
+    TaskOptions options{};
     TaskSwitches tasks{};
     bool pinned{};
 };
 
 AppSettings loadAppSettings();
+TaskOptions loadTaskOptions();
 bool saveAppSettings(const AppSettings& settings);
 StarOptions loadStarOptions();
 TaskSwitches loadTaskSwitches();

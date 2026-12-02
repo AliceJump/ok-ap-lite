@@ -21,6 +21,7 @@ public:
 
     BindResult bind(HWND game);
     bool stillCurrent() const;
+    int clientHeight() const { return client_.cy; }
     Image read(Rect region) override;
     void release();
     RECT screenRect(Rect region) const;

@@ -11,7 +11,7 @@ using namespace lite;
 
 struct TestHost {
     TaskSwitches tasks{};
-    StarOptions options{};
+    TaskOptions options{};
     PanelCommands commands{};
     unsigned toggles{}, overlayChanges{}, pauseChanges{};
     bool failSave{}, pinned{};
@@ -53,7 +53,7 @@ LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         }
     }
     if (message == kPanelOption) {
-        StarOptions next = state->options;
+        TaskOptions next = state->options;
         if (!next.set(static_cast<OptionId>(w), static_cast<int>(l))) return 0;
         state->commands.settingsSaveFailed = state->failSave;
         if (!state->failSave) state->options = next;
@@ -177,7 +177,7 @@ void testHoverHelp(HWND host, TestHost& state) {
 
     std::wstring previous;
     int descriptions = 0;
-    for (int id : {201, 203, 204, kPanelOverlayId, kPanelPauseId, 104, 105, 202}) {
+    for (int id : {201, 203, 204, 205, 206, kPanelOverlayId, kPanelPauseId, 104, 105, 202}) {
         HWND row = GetDlgItem(root, id);
         auto content = expect(row);
         if (id >= 201 && id <= 204)
@@ -247,7 +247,7 @@ void testHoverHelp(HWND host, TestHost& state) {
         SendMessageW(row, WM_MOUSELEAVE, 0, 0);
         require(!visibleTip(), "submenu row kept its tooltip after leaving");
     }
-    require(descriptions == 8 + static_cast<int>(visibleStarOptions.size()), "command and star option help coverage changed");
+    require(descriptions == 4 + static_cast<int>(std::size(trayTasks) + visibleStarOptions.size()), "command and star option help coverage changed");
     for (const auto& spec : starOptionSpecs)
         if (!spec.visibleInMenu()) require(!GetDlgItem(sub, static_cast<int>(spec.id)), "internal setting exposed for hover");
     HWND first = GetDlgItem(sub, static_cast<int>(visibleStarOptions.front()));
@@ -280,7 +280,7 @@ void testHoverHelp(HWND host, TestHost& state) {
 }
 
 void testRowDensity(HWND host) {
-    const StarOptions options{};
+    const TaskOptions options{};
     for (const auto density : {MenuDensity::touch, MenuDensity::compact}) {
         require(showTrayPanel(host, {400, 300}, {}, L"ok-ap", false, options, nullptr, {}, density),
                 "density test could not open menu");
@@ -295,14 +295,15 @@ void testRowDensity(HWND host) {
             for (int i = 0; i < count; ++i) {
                 RECT row{};
                 require(GetWindowRect(GetDlgItem(pane, ids[i]), &row) != FALSE, "missing row bounds");
-                const int top = 4 + i * dips + (primary && i >= 4 ? 7 : 0);
+                const int taskCount = static_cast<int>(std::size(trayTasks));
+                const int top = 4 + i * dips + (primary && i >= taskCount ? 7 : 0);
                 require(row.bottom - row.top == MulDiv(top + dips, dpi, 96) - MulDiv(top, dpi, 96),
                         "incorrect DPI-scaled row height");
-                if (i && !(primary && i == 4)) require(row.top == last, "adjacent hit targets have a gap or overlap");
+                if (i && !(primary && i == taskCount)) require(row.top == last, "adjacent hit targets have a gap or overlap");
                 last = row.bottom;
             }
         };
-        constexpr int tasks[]{201, 202, 203, 204, kPanelPauseId, kPanelOverlayId, 104, 105};
+        constexpr int tasks[]{201, 202, 203, 204, 205, 206, kPanelPauseId, kPanelOverlayId, 104, 105};
         constexpr int colors[]{301, 302, 303};
         check(root, tasks, static_cast<int>(std::size(tasks)), true);
         check(sub, colors, static_cast<int>(std::size(colors)), false);
@@ -310,14 +311,47 @@ void testRowDensity(HWND host) {
     }
 }
 
+bool editedNumber{};
+void CALLBACK editSprintInterval(HWND, UINT, UINT_PTR timer, DWORD) {
+    KillTimer(nullptr, timer);
+    HWND dlg = FindWindowW(L"#32770", L"Shift 连按间隔 (ms)");
+    if (!dlg) return;
+    SetDlgItemInt(dlg, 10, 200, FALSE);
+    SendDlgItemMessageW(dlg, 10, WM_KEYDOWN, VK_UP, 0);
+    editedNumber = GetDlgItemInt(dlg, 10, nullptr, FALSE) == 210;
+    SendMessageW(dlg, WM_COMMAND, IDOK, 0);
+}
+
+void testTaskSubmenus(HWND host, TestHost& state) {
+    require(showTrayPanel(host, {400,300}, {}, L"ok-ap", false, state.options, nullptr), "task menu did not open");
+    HWND root = trayPanelWindow();
+    SendDlgItemMessageW(root, 204, WM_KEYDOWN, VK_RIGHT, 0);
+    HWND sub = visibleSubmenu();
+    require(sub && rowsIn(sub) == 3, "sprint settings missing");
+    require(SetTimer(nullptr, 0, 50, editSprintInterval) != 0, "could not confirm value dialog");
+    SendDlgItemMessageW(sub, static_cast<int>(OptionId::SprintInterval), BM_CLICK, 0, 0);
+    require(editedNumber && state.options.sprint.sprintIntervalMs == 210, "numeric editor lost the adjustment");
+    SendDlgItemMessageW(root, 205, WM_KEYDOWN, VK_RIGHT, 0);
+    sub = visibleSubmenu();
+    require(sub && rowsIn(sub) == 2, "disabled minigames exposed child settings");
+    SendDlgItemMessageW(sub, static_cast<int>(OptionId::Rhythm), BM_CLICK, 0, 0);
+    require(state.options.minigames.rhythm && GetDlgItem(sub, static_cast<int>(OptionId::InputDelay)) &&
+            !GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)), "rhythm setting dependencies incorrect");
+    SendDlgItemMessageW(sub, static_cast<int>(OptionId::Treasure), BM_CLICK, 0, 0);
+    require(GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)) != nullptr, "treasure debug setting missing");
+    state.options = {};
+    refreshHost(state);
+    hideTrayPanel();
+}
+
 void exercise(HWND host, HWND other, TestHost& state) {
     constexpr POINT anchor{400, 300};
-    const StarOptions options{};
+    const TaskOptions options{};
     const DWORD staleEvent = GetTickCount() - 2000;
     require(showTrayPanel(host, anchor, {}, L"ok-ap", false, options, nullptr), "open failed");
     HWND root = trayPanelWindow();
     const HWND pickup = GetDlgItem(root, 203), sprint = GetDlgItem(root, 204);
-    require(rowsIn(root) == 8 && pickup && sprint && GetDlgItem(root, kPanelOverlayId) && GetDlgItem(root, kPanelPauseId)
+    require(rowsIn(root) == static_cast<int>(std::size(trayTasks)) + 4 && pickup && sprint && GetDlgItem(root, kPanelOverlayId) && GetDlgItem(root, kPanelPauseId)
             && GetDlgItem(root, 104) && GetDlgItem(root, 105), "unified menu rows are incorrect");
     SendMessageW(pickup, BM_CLICK, 0, 0);
     require(state.tasks.pickup && !state.tasks.sprint && state.toggles == 1 &&
@@ -360,7 +394,7 @@ void exercise(HWND host, HWND other, TestHost& state) {
     require(showTrayPanel(host, anchor, {}, L"ok-ap", false, options, nullptr, state.commands), "reopen failed");
     root = trayPanelWindow();
     const HWND overlay = GetDlgItem(root, kPanelOverlayId), pause = GetDlgItem(root, kPanelPauseId);
-    require(rowsIn(root) == 8 && overlay && pause && GetDlgItem(root, 203) && GetDlgItem(root, 204)
+    require(rowsIn(root) == static_cast<int>(std::size(trayTasks)) + 4 && overlay && pause && GetDlgItem(root, 203) && GetDlgItem(root, 204)
             && GetDlgItem(root, 104) && GetDlgItem(root, 105),
             "context commands collide with task rows");
     require(textOf(overlay) == L"解锁" && SendMessageW(overlay, BM_GETCHECK, 0, 0) == BST_CHECKED &&
@@ -414,7 +448,7 @@ void testSaveFeedback(HWND host, TestHost& state) {
         state.failSave = true;
         SendMessageW(GetDlgItem(sub, static_cast<int>(OptionId::Green)), BM_CLICK, 0, 0);
         const LONG failedHeight = panelHeight(sub);
-        require(state.commands.settingsSaveFailed && state.options.green && failedHeight > cleanHeight,
+        require(state.commands.settingsSaveFailed && state.options.star.green && failedHeight > cleanHeight,
                 "failed option save did not retain its value and show a warning");
         updateTrayPanel(state.tasks, L"ok-ap · 等待游戏", state.pinned, state.options, state.commands);
         require(panelHeight(sub) == failedHeight, "ordinary status update cleared an outstanding save warning");
@@ -448,6 +482,7 @@ DWORD WINAPI testThread(void* desktop) {
         require(host && other, "failed to create test windows");
         ShowWindow(other, SW_SHOWNOACTIVATE);
         testRowDensity(host);
+        testTaskSubmenus(host, state);
         exercise(host, other, state);
         testHoverHelp(host, state);
         testSaveFeedback(host, state);

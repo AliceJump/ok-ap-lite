@@ -18,8 +18,8 @@ int StarOptions::get(OptionId id) const {
         case OptionId::CooldownMs: return cooldownMs;
         case OptionId::HoldMs: return holdMs;
         case OptionId::AfterMs: return afterMs;
+        default: return 0;
     }
-    return 0;
 }
 
 bool StarOptions::set(OptionId id, int value) {
@@ -35,6 +35,36 @@ bool StarOptions::set(OptionId id, int value) {
         case OptionId::CooldownMs: cooldownMs = value; break;
         case OptionId::HoldMs: holdMs = value; break;
         case OptionId::AfterMs: afterMs = value; break;
+        default: return false;
+    }
+    return true;
+}
+
+int TaskOptions::get(OptionId id) const {
+    switch (id) {
+        case OptionId::SprintCharacters: return sprint.characterCount;
+        case OptionId::SprintInterval: return sprint.sprintIntervalMs;
+        case OptionId::SwitchInterval: return sprint.switchIntervalMs;
+        case OptionId::Rhythm: return minigames.rhythm;
+        case OptionId::InputDelay: return minigames.inputDelayMs;
+        case OptionId::Treasure: return minigames.treasure;
+        case OptionId::TreasureDebug: return minigames.treasureDebug;
+        default: return star.get(id);
+    }
+}
+
+bool TaskOptions::set(OptionId id, int value) {
+    const auto* spec = optionSpec(id);
+    if (!spec || value < spec->min || value > spec->max) return false;
+    switch (id) {
+        case OptionId::SprintCharacters: sprint.characterCount = value; break;
+        case OptionId::SprintInterval: sprint.sprintIntervalMs = value; break;
+        case OptionId::SwitchInterval: sprint.switchIntervalMs = value; break;
+        case OptionId::Rhythm: minigames.rhythm = value != 0; break;
+        case OptionId::InputDelay: minigames.inputDelayMs = value; break;
+        case OptionId::Treasure: minigames.treasure = value != 0; break;
+        case OptionId::TreasureDebug: minigames.treasureDebug = value != 0; break;
+        default: return star.set(id, value);
     }
     return true;
 }
@@ -82,37 +112,46 @@ bool saveIni(const wchar_t* name, const std::wstring& contents) {
     return false;
 }
 
-bool writeSettingsIni(const StarOptions& options, const TaskSwitches& tasks, bool pinned) {
+bool writeSettingsIni(const TaskOptions& options, const TaskSwitches& tasks, bool pinned) {
     std::wstring contents = L"\uFEFF[Tasks]\r\n";
     contents += L"Dialogs=" + std::to_wstring(tasks.dialogs ? 1 : 0) + L"\r\n";
     contents += L"StarLink=" + std::to_wstring(tasks.star ? 1 : 0) + L"\r\n";
     contents += L"Pickup=" + std::to_wstring(tasks.pickup ? 1 : 0) + L"\r\n";
     contents += L"Sprint=" + std::to_wstring(tasks.sprint ? 1 : 0) + L"\r\n";
+    contents += L"Minigame=" + std::to_wstring(tasks.minigame ? 1 : 0) + L"\r\n";
+    contents += L"Combat=" + std::to_wstring(tasks.combat ? 1 : 0) + L"\r\n";
     contents += L"\r\n[Tray]\r\n";
     contents += L"Pinned=" + std::to_wstring(pinned ? 1 : 0) + L"\r\n";
-    contents += L"\r\n[StarLink]\r\n";
-    for (const auto& spec : starOptionSpecs) {
-        contents += spec.key;
-        contents += L'=';
-        contents += std::to_wstring(options.get(spec.id));
-        contents += L"\r\n";
-    }
+    auto section = [&](const wchar_t* header, const auto& specs) {
+        contents += header;
+        for (const auto& spec : specs)
+            contents += std::wstring(spec.key) + L"=" + std::to_wstring(options.get(spec.id)) + L"\r\n";
+    };
+    section(L"\r\n[StarLink]\r\n", starOptionSpecs);
+    section(L"\r\n[Sprint]\r\n", sprintOptionSpecs);
+    section(L"\r\n[Minigame]\r\n", minigameOptionSpecs);
     return saveIni(L"settings.ini", contents);
 }
 
 } // namespace
 
-StarOptions loadStarOptions() {
-    StarOptions result;
+TaskOptions loadTaskOptions() {
+    TaskOptions result;
     const auto folder = appFolder(false);
     if (folder.empty()) return result;
     const auto path = folder + L"\\settings.ini";
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return result;
-    for (const auto& spec : starOptionSpecs) {
-        result.set(spec.id,readInteger(path,L"StarLink",spec.key,result.get(spec.id)));
-    }
+    auto section = [&](const wchar_t* name, const auto& specs) {
+        for (const auto& spec : specs)
+            result.set(spec.id, readInteger(path, name, spec.key, result.get(spec.id)));
+    };
+    section(L"StarLink", starOptionSpecs);
+    section(L"Sprint", sprintOptionSpecs);
+    section(L"Minigame", minigameOptionSpecs);
     return result;
 }
+
+StarOptions loadStarOptions() { return loadTaskOptions().star; }
 
 TaskSwitches loadTaskSwitches() {
     TaskSwitches result;
@@ -124,6 +163,8 @@ TaskSwitches loadTaskSwitches() {
     result.star = readInteger(path, L"Tasks", L"StarLink", 0) != 0;
     result.pickup = readInteger(path, L"Tasks", L"Pickup", 0) != 0;
     result.sprint = readInteger(path, L"Tasks", L"Sprint", 0) != 0;
+    result.minigame = readInteger(path, L"Tasks", L"Minigame", 0) != 0;
+    result.combat = readInteger(path, L"Tasks", L"Combat", 0) != 0;
     return result;
 }
 
@@ -136,23 +177,25 @@ bool loadTrayPinned() {
 }
 
 bool saveStarOptions(const StarOptions& options) {
-    return writeSettingsIni(options, loadTaskSwitches(), loadTrayPinned());
+    auto all = loadTaskOptions();
+    all.star = options;
+    return writeSettingsIni(all, loadTaskSwitches(), loadTrayPinned());
 }
 
 bool saveTaskSwitches(const TaskSwitches& tasks) {
-    return writeSettingsIni(loadStarOptions(), tasks, loadTrayPinned());
+    return writeSettingsIni(loadTaskOptions(), tasks, loadTrayPinned());
 }
 
 bool saveTrayPinned(bool pinned) {
-    return writeSettingsIni(loadStarOptions(), loadTaskSwitches(), pinned);
+    return writeSettingsIni(loadTaskOptions(), loadTaskSwitches(), pinned);
 }
 
 AppSettings loadAppSettings() {
-    return {loadStarOptions(), loadTaskSwitches(), loadTrayPinned()};
+    return {loadTaskOptions(), loadTaskSwitches(), loadTrayPinned()};
 }
 
 bool saveAppSettings(const AppSettings& settings) {
-    return writeSettingsIni(settings.star, settings.tasks, settings.pinned);
+    return writeSettingsIni(settings.options, settings.tasks, settings.pinned);
 }
 
 OverlayPreferences loadOverlayPreferences() {

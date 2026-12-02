@@ -1,5 +1,7 @@
 #pragma once
 
+#include "task_options.h"
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -7,6 +9,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <array>
 #include <cstdint>
 
 namespace lite {
@@ -19,7 +22,7 @@ public:
     virtual bool allowed() const = 0;
     virtual bool keyDown(int vk) const = 0;
     virtual bool emitKey(WORD vk, bool down) = 0;
-    virtual void releasePickup() = 0;
+    virtual void releaseKey(WORD vk) = 0;
 protected:
     ~KeyPort() = default;
 };
@@ -32,14 +35,19 @@ public:
     bool pickup(KeyPort& port, std::uint64_t now);
     void advance(KeyPort& port, std::uint64_t now);
     void clear(KeyPort& port);
+    void setSprintOptions(SprintOptions options);
     void ignoreHeld(unsigned mask) { held_ = mask; }
-    bool holding(unsigned bit) const { return (held_ & bit) != 0; }
-    bool inSprintGap() const { return gap_ && held_ && (released_ & held_) == held_; }
+    bool sprinting() const { return acquired_ && held_; }
+    bool inSprintGap() const { return sprinting() && !pulseKey_ && (balanced_ & held_) == held_; }
     std::uint64_t nextDue() const;
 private:
-    unsigned held_{}, released_{};
-    bool gap_{};
-    std::uint64_t sprintAt_{}, fUpAt_{};
+    void cancelSprint(KeyPort& port);
+    std::uint64_t sprintDue() const;
+    SprintOptions options_;
+    unsigned held_{}, balanced_{}, slot_{};
+    bool acquired_{};
+    WORD pulseKey_{};
+    std::uint64_t takeoverAt_{}, sprintAt_{}, switchAt_{}, pulseUpAt_{}, fUpAt_{};
 };
 
 class GameKeys final : private KeyPort {
@@ -52,6 +60,10 @@ public:
     // game must already have passed isGameWindow. A failed sprint hook
     // leaves the validated game available for pickup.
     bool bind(HWND timerOwner, HWND game, bool sprintEnabled);
+    void setSprintOptions(SprintOptions options);
+    // Visual tasks own only keys they successfully pressed on the attached game.
+    bool setTaskKey(WORD vk, bool down);
+    void setExclusive(bool active);
     bool pickup();
     bool inSprintGap() const { return sequence_.inSprintGap(); }
     void onTimer();
@@ -60,10 +72,12 @@ public:
 private:
     static LRESULT CALLBACK keyboardEvent(int code, WPARAM message, LPARAM data);
     bool matchesTarget() const;
+    bool canTargetInput() const;
     bool allowed() const override;
     bool keyDown(int vk) const override;
     bool emitKey(WORD vk, bool down) override;
-    void releasePickup() override;
+    void releaseKey(WORD vk) override;
+    bool sendKey(WORD vk, bool down, bool sprintPulse);
     bool schedule();
 
     HWND owner_{}, game_{};
@@ -71,6 +85,8 @@ private:
     HHOOK hook_{};
     KeySequence sequence_{};
     std::uint64_t armedAt_{};
-    WORD pickupScan_{};
+    std::array<WORD, 256> ownedScans_{};
+    bool attackDown_{}, exclusive_{};
+    POINT attackPoint_{};
 };
 } // namespace lite
