@@ -53,7 +53,7 @@
 - 在**账号配置**里每行填写一个游戏登录记录中已保存的账号，列表顺序就是日常执行顺序。开启一键日常的「多账户模式」后可以启用独立配置。选择账号和任务，勾选需要覆盖的设置，其余沿用全局值。账号切换会核对所选登录项再进入该轮任务。
 - 通过**定时日常**可新增、修改、启停或删除 Windows 计划。可选每天、每周一、每月 1 日、单次，或自定义每隔几天或几小时执行。自定义间隔同时填写天数和小时数时按天数执行。还可设置开始时间、执行时限和完成后退出。Windows 在用户登录期间按计划启动助手。移动 EXE 后，更新所选计划可写入新路径。
 - 在**通用设置**里选择游戏语言。自动模式为日服程序选择日语，其余选择简体中文。也可手动指定简繁中文、英语、日语、韩语或西班牙语，用于游戏文字和资源名识别。
-- **截图方式**默认选用前台局部采集。选择「自动」后按 Windows Graphics Capture、前台局部采集、窗口 BitBlt、窗口完整渲染的顺序尝试。也可以指定首选方式。Windows Graphics Capture 的窗口接口适用于 Windows 10 1903 及以上版本。[微软窗口采集说明](https://learn.microsoft.com/zh-cn/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow)
+- **截图方式**默认选用前台局部采集。选择「自动」后按 Windows Graphics Capture、前台局部采集、窗口 BitBlt、窗口完整渲染的顺序尝试。也可以指定首选方式。前台局部采集使用 GDI。首次使用 Windows Graphics Capture 后，帧和纹理随捕获会话释放，系统图形组件在本次程序运行中保留。Windows Graphics Capture 的窗口接口适用于 Windows 10 1903 及以上版本。[微软窗口采集说明](https://learn.microsoft.com/zh-cn/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow)
 - 开启**遮挡 UID**后，助手会在游戏左下覆盖 UID，可选 Blur 或 Inpaint，默认每秒刷新一次。手动和异常截图单独在落盘前覆盖 UID。
 
 ## 游戏内状态条

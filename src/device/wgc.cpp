@@ -103,6 +103,54 @@ struct Library {
 
 using CreateWinDevice = HRESULT(WINAPI*)(IDXGIDevice*, IInspectable**);
 using DwmBounds = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
+struct CaptureMta {
+    SRWLOCK lock = SRWLOCK_INIT;
+    HMODULE ole{};
+    decltype(&CoDecrementMTAUsage) decrement{};
+    CO_MTA_USAGE_COOKIE cookie{};
+    unsigned users{};
+    bool stopping{};
+};
+// Trivial storage only. COM teardown must never run from a DLL/TLS destructor.
+CaptureMta captureMta;
+bool retainMta() {
+    auto& m = captureMta;
+    AcquireSRWLockExclusive(&m.lock);
+    if (!m.stopping && !m.cookie) {
+        Library ole(L"ole32.dll");
+        const auto increment = ole.get<decltype(&CoIncrementMTAUsage)>("CoIncrementMTAUsage");
+        const auto decrement = ole.get<decltype(&CoDecrementMTAUsage)>("CoDecrementMTAUsage");
+        CO_MTA_USAGE_COOKIE cookie{};
+        if (increment && decrement && SUCCEEDED(increment(&cookie))) {
+            m.ole = std::exchange(ole.h, nullptr);
+            m.decrement = decrement;
+            m.cookie = cookie;
+        }
+    }
+    const bool acquired = !m.stopping && m.cookie;
+    if (acquired) ++m.users;
+    ReleaseSRWLockExclusive(&m.lock);
+    return acquired;
+}
+void releaseMta(bool stopping) {
+    auto& m = captureMta;
+    HMODULE ole{};
+    decltype(&CoDecrementMTAUsage) decrement{};
+    CO_MTA_USAGE_COOKIE cookie{};
+    AcquireSRWLockExclusive(&m.lock);
+    if (stopping) m.stopping = true;
+    else --m.users;
+    if (m.stopping && !m.users && m.cookie) {
+        cookie = std::exchange(m.cookie, nullptr);
+        decrement = std::exchange(m.decrement, nullptr);
+        ole = std::exchange(m.ole, nullptr);
+    }
+    ReleaseSRWLockExclusive(&m.lock);
+    if (cookie) {
+        decrement(cookie);
+        FreeLibrary(ole);
+    }
+}
 struct Runtime {
     Library combase{L"combase.dll"}, d3d{L"d3d11.dll"}, dwm{L"dwmapi.dll"};
     decltype(&RoInitialize) init = combase.get<decltype(init)>("RoInitialize");
@@ -113,15 +161,30 @@ struct Runtime {
     decltype(&D3D11CreateDevice) create = d3d.get<decltype(create)>("D3D11CreateDevice");
     CreateWinDevice convert = d3d.get<CreateWinDevice>("CreateDirect3D11DeviceFromDXGIDevice");
     DwmBounds bounds = dwm.get<DwmBounds>("DwmGetWindowAttribute");
-    bool ownsApartment{};
+    bool ownsApartment{}, hasMta{};
     bool initialize() {
         if (!init || !uninit || !str || !del || !factory || !create || !convert) return false;
+        // WGC can return from Close and the final COM Release while a system
+        // D3D worker is still executing d3d11.dll. Retain only its code for the
+        // process lifetime, on the first WGC use. All COM/GPU objects still
+        // belong to this capture instance. A normal foreground scan never
+        // constructs Runtime or loads D3D in the first place.
+        HMODULE pinned{};
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                                reinterpret_cast<LPCWSTR>(d3d.h), &pinned))
+            return false;
         const HRESULT hr = init(RO_INIT_MULTITHREADED);
         ownsApartment = SUCCEEDED(hr);
-        return ownsApartment || hr == RPC_E_CHANGED_MODE;
+        if (!ownsApartment && hr != RPC_E_CHANGED_MODE) return false;
+        // A short-lived screenshot thread may own the last MTA initialization.
+        // Keep its WinRT activation server alive while asynchronous capture
+        // work retires, even between separate short-lived worker threads.
+        hasMta = retainMta();
+        return hasMta;
     }
     ~Runtime() {
         if (ownsApartment) uninit();
+        if (hasMta) releaseMta(false);
     }
     template <class T> HRESULT activate(const wchar_t* name, REFIID iid, Com<T>& object) {
         HSTRING key{};
@@ -312,6 +375,7 @@ struct WgcCapture::Impl {
 };
 
 WgcCapture::WgcCapture() = default;
+void shutdownWgcRuntime() { releaseMta(true); }
 WgcCapture::~WgcCapture() = default;
 void WgcCapture::reset() { impl_.reset(); }
 void WgcCapture::releasePixels() {

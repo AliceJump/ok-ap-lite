@@ -13,8 +13,12 @@ namespace lite::device {
 
 enum class FrameState { fresh, pending, failed };
 
-// All WinRT and D3D modules are delay-loaded and scoped to a selected window.
-// One fresh frame is shared by every ROI requested during that scan.
+// Call during final host shutdown, outside DllMain, after stopping new capture
+// requests. A final in-flight worker balances the MTA lease if it is still using it.
+void shutdownWgcRuntime();
+
+// The graphics runtime is loaded on first use. Each session owns its window's
+// frame pool, device and textures, and shares one fresh frame across its ROIs.
 class WgcCapture {
   public:
     WgcCapture();

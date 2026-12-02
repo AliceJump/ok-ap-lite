@@ -7,6 +7,11 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <objbase.h>
+#include <thread>
 #include <cwchar>
 #include <stdexcept>
 #include <string_view>
@@ -250,7 +255,7 @@ DWORD WINAPI privateThread(void* desk) {
     }
     return 0;
 }
-void checkWgc(bool required) {
+bool checkWgc(bool required, bool finalSession) {
     // The composition provider may not target windows on an inactive desktop
     // or in a noninteractive Windows runner. Use an explicitly self-owned HWND
     // at the bottom of the window stack, never CreateForMonitor or any other application.
@@ -269,7 +274,7 @@ void checkWgc(bool required) {
         MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONULL);
     if (!required && !interactive) {
         std::puts("No composed on-monitor test HWND on this window station; WGC requires an interactive run.");
-        return;
+        return false;
     }
     bool opened = false;
     for (int i = 0; i < 5 && !opened; ++i) {
@@ -287,7 +292,7 @@ void checkWgc(bool required) {
         if (required || (interactive && !unsupported))
             throw std::runtime_error("WGC provider refused our synthetic window");
         std::puts("No interactive WGC provider for the off-screen test window.");
-        return;
+        return false;
     }
     POINT origin{};
     ClientToScreen(window.hwnd, &origin);
@@ -338,10 +343,59 @@ void checkWgc(bool required) {
         check(ok, "WGC fresh synthetic RGB bars or nonclient crop mismatch");
     }
     std::puts("WGC returned two changing YUV-pattern frames with fresh compositor timestamps.");
+    if (finalSession) shutdownWgcRuntime(); // the last active instance returns the lease after Close
+    return true;
+}
+template<class T> T function(HMODULE module, const char* name) {
+    const auto symbol = module ? GetProcAddress(module, name) : nullptr;
+    T result{};
+    static_assert(sizeof(result) == sizeof(symbol));
+    std::memcpy(&result, &symbol, sizeof(result));
+    return result;
+}
+bool captureOnWorker(bool required, bool sta, bool finalSession) {
+    bool captured{};
+    std::exception_ptr error;
+    std::thread worker([&] {
+        const auto ole = sta ? LoadLibraryExW(L"ole32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) : nullptr;
+        const auto initialize = function<decltype(&CoInitializeEx)>(ole, "CoInitializeEx");
+        const auto uninitialize = function<decltype(&CoUninitialize)>(ole, "CoUninitialize");
+        const bool ownsSta = initialize && uninitialize && SUCCEEDED(initialize(nullptr, COINIT_APARTMENTTHREADED));
+        try {
+            check(!sta || ownsSta, "isolated worker's existing STA");
+            captured = checkWgc(required, finalSession);
+        } catch (...) { error = std::current_exception(); }
+        if (ownsSta) uninitialize();
+        if (ole) FreeLibrary(ole);
+    });
+    worker.join();
+    if (error) std::rethrow_exception(error);
+    return captured;
 }
 } // namespace
 int main(int argc, char** argv) {
     try {
+        const auto originalD3d = GetModuleHandleW(L"d3d11.dll");
+        const auto originalCapture = GetModuleHandleW(L"GraphicsCapture.dll");
+        const auto originalOle = GetModuleHandleW(L"ole32.dll");
+        const auto originalCom = GetModuleHandleW(L"combase.dll");
+        {
+            WgcCapture unopened;
+            WindowBackends foreground;
+            check(foreground.prepare(CaptureMode::foreground, nullptr, 0, 0, {}, {}, 0, true) == FrameState::fresh,
+                  "default capture mode initialization");
+            foreground.reset();
+        }
+        check(GetModuleHandleW(L"d3d11.dll") == originalD3d, "foreground-only startup loaded D3D11");
+        if (argc > 1 && std::string_view(argv[1]) == "--foreground-only") {
+            shutdownWgcRuntime();
+            check(GetModuleHandleW(L"d3d11.dll") == originalD3d && GetModuleHandleW(L"ole32.dll") == originalOle &&
+                  GetModuleHandleW(L"combase.dll") == originalCom && GetModuleHandleW(L"GraphicsCapture.dll") == originalCapture,
+                  "cold shutdown loaded COM or capture modules");
+            std::printf("Foreground-only startup: d3d11.dll initially %s, no new graphics runtime loaded.\n",
+                        originalD3d ? "present" : "absent");
+            return 0;
+        }
         wchar_t name[60]{};
         std::swprintf(name, std::size(name), L"OkApCapture-%lu", GetCurrentProcessId());
         HDESK desk = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
@@ -354,7 +408,15 @@ int main(int argc, char** argv) {
         CloseHandle(runner);
         CloseDesktop(desk);
         check(!exit, "private window backend regression");
-        checkWgc(argc > 1 && std::string_view(argv[1]) == "--require-wgc");
+        const bool required = argc > 1 && std::string_view(argv[1]) == "--require-wgc";
+        const int cycles = argc > 2 ? std::clamp(std::atoi(argv[2]), 1, 50) : 3;
+        for (int i = 0; i < cycles; ++i) {
+            const bool last = i + 1 == cycles;
+            const bool captured = i % 3 == 0 ? checkWgc(required, last) : captureOnWorker(required, i % 3 == 2, last);
+            if (!captured) break;
+            check(GetModuleHandleW(L"d3d11.dll") != nullptr, "D3D11 worker code was unloaded during teardown");
+        }
+        shutdownWgcRuntime();
         std::puts("Window DC and rendered-client regression passed.");
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Capture regression: %s\n", e.what());

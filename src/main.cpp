@@ -23,6 +23,7 @@
 #include "daily/controller.h"
 #include "device/launcher.h"
 #include "device/runtime_settings.h"
+#include "device/wgc.h"
 #include "device/login_image.h"
 #include "device/manual_shot.h"
 #include "device/tool_window.h"
@@ -1565,6 +1566,11 @@ int forwardJob(HWND first,const StartOptions& startup) {
     // The owner disappeared before publishing a result for this exact job.
     return 1;
 }
+// Keep the starter's lazy WinRT usage reference valid through an in-process
+// handoff. Release it on returning from the entry point, outside the loader lock.
+struct ShutdownCaptureRuntime {
+    ~ShutdownCaptureRuntime() { device::shutdownWgcRuntime(); }
+};
 } // namespace
 
 static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resume* resume) {
@@ -1677,10 +1683,12 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
 extern "C" __declspec(dllexport) int WINAPI okap_runtime_main_v1(HINSTANCE instance, PWSTR tail,
                                                                  const lite::base::Resume* resume) {
     if(resume && resume->bytes!=sizeof(lite::base::Resume)) return 5;
+    const ShutdownCaptureRuntime cleanup;
     return runNativeHost(instance,tail,resume);
 }
 #else
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR tail, int) {
+    const ShutdownCaptureRuntime cleanup;
 #if defined(OKAP_STARTER)
     using namespace lite;
     const auto startup=readCommandLine(tail);

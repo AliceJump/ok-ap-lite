@@ -154,7 +154,7 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
         elseif ($Name -eq 'uid_test') { & $binary (Join-Path $out 'okap-vision.dll') (Join-Path $root 'tests/uid/fixtures') }
         elseif ($Name -eq 'export_test') { & $pythonExe (Join-Path $root 'tests/diagnostics/export_check.py') $binary }
         else { & $binary }
-        if ($LASTEXITCODE) { throw "Test failed: $Name" }
+        if ($LASTEXITCODE) { throw ('Test failed: {0} (exit {1}, 0x{1:X8})' -f $Name, [int]$LASTEXITCODE) }
     }
 }
 
