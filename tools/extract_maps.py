@@ -1,6 +1,7 @@
 """Generate the native map component's source catalog from exported JSON and normal images."""
 
 import argparse
+import sys
 from pathlib import Path
 
 if __package__:
@@ -36,6 +37,9 @@ def main():
     )
     parser.add_argument("--verify-overlay", type=Path, help="Write annotated verify_<area_id>.png images")
     args = parser.parse_args()
+    if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
+        # Redirected output must preserve map names even on non-CJK Windows.
+        sys.stdout.reconfigure(encoding="utf-8")
     try:
         for area, name, points in export(**vars(args)):
             print(f"{area}  {name}  {points} waypoint(s)")

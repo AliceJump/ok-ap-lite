@@ -125,8 +125,8 @@ DWORD WINAPI work(void* argument) {
             Child install(c.exe,L"-h --install-component "+std::wstring(id)+L" --package-dir \""+c.packages.wstring()+L"\"",c.name);
             check(install.finish(25000)==0,"explicit offline component installation failed");
         }
-        {
-            Child job(c.exe,L"-h -t 2 -e",c.name);
+        for(const auto* args:{L"-h -t 2 -e",L"-h -t 2"}) {
+            Child job(c.exe,args,c.name);
             HWND owner=job.window(L"OkApLiteOverlay");
             Sleep(200);
             check(!GetPropW(owner,L"OkAp.HasTray") && !FindWindowW(L"OkApTaskFlyout",nullptr),"headless job created UI");
@@ -134,10 +134,10 @@ DWORD WINAPI work(void* argument) {
             send(owner,WM_TIMER,7); // Deliver the same timeout message as the 60-second system timer.
             check(job.finish()==1,"failed headless task did not return failure and exit");
         }
-        {
+        for(const auto* args:{L"--headless --task HomeDailyTask --exit",L"--headless --task HomeDailyTask"}) {
             Child app(c.exe,L"",c.name);
             HWND owner=app.window(L"OkApLiteOverlay");send(owner,WM_NULL);
-            Child forwarded(c.exe,L"--headless --task HomeDailyTask --exit",c.name);
+            Child forwarded(c.exe,args,c.name);
             const auto limit=GetTickCount64()+9000;
             bool active=false;
             while(GetTickCount64()<limit && WaitForSingleObject(forwarded.pi.hProcess,25)==WAIT_TIMEOUT) {
@@ -153,7 +153,7 @@ DWORD WINAPI work(void* argument) {
                 throw std::runtime_error("a forwarded job was not accepted after in-process runtime handoff");
             }
             send(owner,WM_CLOSE);check(app.finish()==0,"host did not shut down");
-            check(forwarded.finish()!=0,"forwarded -e reported success after its host vanished");
+            check(forwarded.finish()!=0,"waiting headless caller reported success after its host vanished");
         }
         return 0;
     } catch(const std::exception& err) { std::fprintf(stderr,"standalone regression: %s (Win32 %lu)\n",err.what(),GetLastError()); return 1; }

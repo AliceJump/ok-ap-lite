@@ -1569,7 +1569,7 @@ int forwardJob(HWND first,const StartOptions& startup) {
     const WPARAM id=static_cast<WPARAM>(peerJob ? peerJob : startup.triggerId);
     const LPARAM parameter=startup.job ? startup.timeoutHours : GetCurrentProcessId();
     if(!SendMessageTimeoutW(target,msg,id,parameter,SMTO_ABORTIFHUNG,5000,&serial) || !serial)return 3;
-    if(startup.job && !startup.exitAfter)return 0;
+    if(startup.job && !startup.exitAfter && !startup.headless)return 0;
     while(WaitForSingleObject(owner,200)==WAIT_TIMEOUT) {
         DWORD_PTR status{};
         if(!SendMessageTimeoutW(target,kCliStatus,serial,0,SMTO_ABORTIFHUNG,2000,&status))return 1;
@@ -1605,7 +1605,7 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
     app.requestedJob=startup.job;
     app.onlyTrigger=startup.triggerId;
     app.requestedHours=startup.timeoutHours;
-    app.exitAfterJob=startup.exitAfter;
+    app.exitAfterJob=startup.exitAfter || (startup.headless && startup.job!=0);
     // Menus use native buttons. Leave the IME available to text and account editors.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto mutex=lite::desktopMutexName();

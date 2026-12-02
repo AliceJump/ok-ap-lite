@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import sys
@@ -136,7 +137,7 @@ class ExportTests(unittest.TestCase):
                 capture_output=True,
             )
             jp = Path(tmp) / "jp"
-            subprocess.run(
+            converted = subprocess.run(
                 [
                     sys.executable,
                     str(ROOT / "tools/extract_maps.py"),
@@ -147,9 +148,11 @@ class ExportTests(unittest.TestCase):
                     "--output",
                     str(jp),
                 ],
+                env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
                 check=True,
                 capture_output=True,
             )
+            self.assertIn(load_json(jp / "701001/map.json")["name"], converted.stdout.decode("utf-8"))
             area = load_json(jp / "701001/map.json")
             names = load_json(source / "lang/map_names.json")
             self.assertEqual(area["name"], names["area_701001"]["ja_JP"]["string"])
