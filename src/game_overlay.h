@@ -20,6 +20,10 @@ public:
               bool paused, bool lockKeyAvailable, bool pauseKeyAvailable);
     void hide();
     void setPosition(OverlayPosition position);
+    // Clear only after an overlay.ini write that includes the current position.
+    void setPositionSaveFailed(bool failed);
+    bool positionSaveFailed() const { return positionSaveFailed_; }
+    void setSettingsSaveFailed(bool failed);
     void setStatus(const wchar_t* title);
     void update(const TaskSwitches& tasks, const StarOptions& options, bool paused,
                 bool lockKeyAvailable, bool pauseKeyAvailable);
@@ -30,6 +34,8 @@ private:
     struct View;
     std::unique_ptr<View> view_;
     OverlayPosition position_{};
+    bool positionSaveFailed_{};
+    bool settingsSaveFailed_{};
     std::wstring status_;
 };
 } // namespace lite

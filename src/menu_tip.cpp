@@ -11,18 +11,21 @@ constexpr UINT textFlags = DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX | DT_EX
 constexpr UINT_PTR fadeTimerId = 1;
 constexpr ULONGLONG fadeDurationMs = 120;
 
-struct Layout { POINT position; SIZE size; RECT text; };
+struct Layout { POINT position; SIZE size; RECT text; UINT flags; };
 
 bool animationsAllowed(const Palette& colors) {
     BOOL enabled = TRUE;
     return !colors.highContrast && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled;
 }
 
-POINT placeAtCursor(POINT cursor, SIZE size, UINT dpi) {
+bool workAreaAtCursor(POINT cursor, RECT& work) {
     MONITORINFO monitor{sizeof(MONITORINFO), {}, {}, 0};
-    if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor))
-        return {cursor.x, cursor.y};
-    const RECT work = monitor.rcWork;
+    if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
+    work = monitor.rcWork;
+    return work.right > work.left && work.bottom > work.top;
+}
+
+POINT placeAtCursor(POINT cursor, SIZE size, UINT dpi, const RECT& work) {
     const int dx = MulDiv(14, dpi, 96), dy = MulDiv(18, dpi, 96), flip = MulDiv(10, dpi, 96);
     LONG x = cursor.x + dx;
     if (x + size.cx > work.right) x = cursor.x - size.cx - flip;
@@ -34,17 +37,30 @@ POINT placeAtCursor(POINT cursor, SIZE size, UINT dpi) {
 }
 
 bool place(Layout& layout, HDC dc, const wchar_t* label, POINT cursor, UINT dpi) {
-    MONITORINFO monitor{sizeof(MONITORINFO), {}, {}, 0};
-    if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
-    const RECT work = monitor.rcWork;
+    RECT work{};
+    if (!workAreaAtCursor(cursor, work)) return false;
     const int xPad = MulDiv(12, dpi, 96), yPad = MulDiv(9, dpi, 96);
     const LONG maxText = std::min<LONG>(MulDiv(260, dpi, 96), work.right - work.left - 2 * xPad);
-    if (maxText <= 0 || work.bottom - work.top <= 2 * yPad) return false;
+    const LONG maxHeight = work.bottom - work.top - 2 * yPad;
+    if (maxText <= 0 || maxHeight <= 0) return false;
     RECT text{0, 0, maxText, 0};
     if (!DrawTextW(dc, label, -1, &text, textFlags | DT_CALCRECT)) return false;
+    UINT flags = textFlags;
+    if (text.right > maxText || text.bottom > maxHeight) {
+        // CALCRECT may widen an unbreakable word or wrap beyond the monitor.
+        // Keep a readable one-line preview with an ellipsis instead of an
+        // oversized popup or a partially visible final line.
+        TEXTMETRICW metrics{};
+        SIZE ellipsis{};
+        if (!GetTextMetricsW(dc, &metrics) || !GetTextExtentPoint32W(dc, L"...", 3, &ellipsis)) return false;
+        if (maxHeight < metrics.tmHeight || maxText < ellipsis.cx) return false;
+        text.right = maxText;
+        text.bottom = std::min<LONG>(metrics.tmHeight + metrics.tmExternalLeading, maxHeight);
+        flags = DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
+    }
     const LONG w = text.right + 2 * xPad, h = text.bottom + 2 * yPad;
     const SIZE size{w, h};
-    layout = {placeAtCursor(cursor, size, dpi), size, {xPad, yPad, w - xPad, h - yPad}};
+    layout = {placeAtCursor(cursor, size, dpi, work), size, {xPad, yPad, w - xPad, h - yPad}, flags};
     return true;
 }
 
@@ -63,7 +79,13 @@ bool render(HDC dc, const Layout& layout, UINT dpi, const Palette& colors, const
     FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     SetTextColor(dc, ink);
     SetBkMode(dc, TRANSPARENT);
-    DrawTextW(dc, text, -1, &body, textFlags);
+    std::wstring flattened;
+    if (layout.flags & DT_SINGLELINE) {
+        flattened = text;
+        for (auto& c : flattened) if (c == L'\r' || c == L'\n') c = L' ';
+        text = flattened.c_str();
+    }
+    if (!DrawTextW(dc, text, -1, &body, layout.flags)) return false;
     GdiFlush();
 
     auto* pixels = static_cast<std::uint32_t*>(dib.dsBm.bmBits);
@@ -93,13 +115,16 @@ bool render(HDC dc, const Layout& layout, UINT dpi, const Palette& colors, const
 void HoverTip::stepFade() {
     if (!hwnd_ || !fading_) return;
     HDC dc = frame_.dc();
-    if (!dc) { KillTimer(hwnd_, fadeTimerId); fading_ = false; return; }
+    if (!dc) { hide(); return; }
     const ULONGLONG elapsed = GetTickCount64() - fadeStart_;
     const float t = std::min(1.0f, static_cast<float>(elapsed) / static_cast<float>(fadeDurationMs));
     const BYTE alpha = static_cast<BYTE>(t * 255.0f + 0.5f);
     POINT origin{};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA};
-    UpdateLayeredWindow(hwnd_, nullptr, &position_, &size_, dc, &origin, 0, &blend, ULW_ALPHA);
+    if (!UpdateLayeredWindow(hwnd_, nullptr, &position_, &size_, dc, &origin, 0, &blend, ULW_ALPHA)) {
+        hide();
+        return;
+    }
     if (elapsed >= fadeDurationMs) {
         KillTimer(hwnd_, fadeTimerId);
         fading_ = false;
@@ -132,6 +157,9 @@ bool HoverTip::show(HWND row, POINT cursor, const wchar_t* text, const Palette& 
     if (!drawn) { frame_.reset(); return false; }
 
     dpi_ = dpi;
+    row_ = row;
+    text_ = text;
+    colors_ = colors;
     position_ = layout.position;
     size_ = layout.size;
     const DWORD style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
@@ -151,7 +179,10 @@ bool HoverTip::show(HWND row, POINT cursor, const wchar_t* text, const Palette& 
         fading_ = SetTimer(hwnd_, fadeTimerId, 16, nullptr) != 0;
         if (!fading_) {
             blend.SourceConstantAlpha = 255;
-            UpdateLayeredWindow(hwnd_, nullptr, &position_, &size_, dc, &origin, 0, &blend, ULW_ALPHA);
+            if (!UpdateLayeredWindow(hwnd_, nullptr, &position_, &size_, dc, &origin, 0, &blend, ULW_ALPHA)) {
+                hide();
+                return false;
+            }
         }
     }
     return true;
@@ -159,10 +190,24 @@ bool HoverTip::show(HWND row, POINT cursor, const wchar_t* text, const Palette& 
 
 void HoverTip::moveTo(POINT cursor) {
     if (!hwnd_ || !dpi_) return;
-    const POINT next = placeAtCursor(cursor, size_, dpi_);
+    RECT work{};
+    if (!workAreaAtCursor(cursor, work)) { hide(); return; }
+    if (size_.cx > work.right - work.left || size_.cy > work.bottom - work.top) {
+        // Moving to a smaller monitor may require wrapping or the compact
+        // preview. Copy these before show() clears the old window/state.
+        const auto row = row_;
+        const auto text = text_;
+        const auto colors = colors_;
+        show(row, cursor, text.c_str(), colors, false);
+        return;
+    }
+    const POINT next = placeAtCursor(cursor, size_, dpi_, work);
     if (next.x == position_.x && next.y == position_.y) return;
+    if (!SetWindowPos(hwnd_, HWND_TOPMOST, next.x, next.y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER)) {
+        hide();
+        return;
+    }
     position_ = next;
-    SetWindowPos(hwnd_, HWND_TOPMOST, position_.x, position_.y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
 void HoverTip::hide() {
@@ -171,6 +216,8 @@ void HoverTip::hide() {
         DestroyWindow(hwnd_);
     }
     dpi_ = 0;
+    row_ = nullptr;
+    text_.clear();
     fading_ = false;
     frame_.reset();
 }

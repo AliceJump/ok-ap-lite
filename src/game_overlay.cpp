@@ -20,12 +20,10 @@ constexpr int taskCount = static_cast<int>(std::size(trayTasks));
 constexpr int optionCount = static_cast<int>(visibleStarOptions.size());
 constexpr int accTotalHeight = optionCount * optHeight;
 constexpr int panelCollapsedHeight = headHeight + 3 + taskCount * rowHeight + 3 + footerHeight; // 164
-constexpr UINT repaint = WM_APP + 1, reflow = WM_APP + 2, saveResult = WM_APP + 3;
+constexpr UINT repaint = WM_APP + 1, reflow = WM_APP + 2;
 constexpr UINT_PTR animTimerId = 7, idleTimerId = 8;
 constexpr ULONGLONG expandMs = 180, collapseMs = 150, widthMs = 160, nameInMs = 400;
 constexpr ULONGLONG pulseMs = 600, accMs = 160, hoverMs = 80, idleWaitMs = 4000, idleDimMs = 600;
-
-enum class SaveOutcome : WPARAM { optionFailed, optionSaved, positionFailed, positionSaved };
 
 bool gameArea(HWND game, RECT& r) {
     POINT origin{};
@@ -144,10 +142,12 @@ void drawCheckbox(ui::Canvas& c, float cx, float cy, float scale, bool on, const
 struct GameOverlay::View {
     HWND owner{}, game{}, window{}, hot{};
     bool editing{}, paused{}, lockKey{}, pauseKey{}, expanded{}, dragging{}, dirty{};
-    bool optionError{}, positionError{}, highContrast{};
+    bool highContrast{};
     TaskSwitches tasks{};
     StarOptions options{};
     OverlayPosition* saved{};
+    const bool* positionSaveFailed{};
+    const bool* settingsSaveFailed{};
     const std::wstring* status{};
     HFONT normal{}, heading{}, small{};
     WNDPROC standardButton{};
@@ -236,6 +236,11 @@ struct GameOverlay::View {
         small = sm;
     }
 
+    const wchar_t* statusText() const {
+        if (*settingsSaveFailed) return L"设置未保存";
+        return *positionSaveFailed ? L"位置未保存" : status->c_str();
+    }
+
     void setNames() {
         if (!window) return;
         if (editing) {
@@ -253,7 +258,7 @@ struct GameOverlay::View {
                     first = false;
                 }
             }
-            if (!status->empty()) { summary += L" · "; summary += *status; }
+            if (const auto* text = statusText(); *text) { summary += L" · "; summary += text; }
             SetWindowTextW(window, summary.c_str());
         }
     }
@@ -277,10 +282,36 @@ struct GameOverlay::View {
         if (paused) {
             contentW += gap + px(9) + ui::textWidth(normal, L"已暂停");
         }
-        if (!status->empty()) {
-            contentW += ui::textWidth(normal, L" · ") + ui::textWidth(normal, status->c_str());
+        if (const auto* text = statusText(); *text) {
+            contentW += ui::textWidth(normal, L" · ") + ui::textWidth(normal, text);
         }
         return padX + dotD + gap + contentW + padX + px(2);
+    }
+
+    void refreshStatus(bool warnAppearedOrChanged) {
+        setNames();
+        resetIdleTimer();
+        if (warnAppearedOrChanged) triggerPulse(2);
+        if (!editing && !IsRectEmpty(&work)) {
+            const int nextW = measureCapsuleWidth();
+            if (animationsAllowed(highContrast)) {
+                fromCapW = curCapW;
+                toCapW = nextW;
+                capWidthStart = GetTickCount64();
+                capWidthAnim = true;
+                // Keep window wide enough during transition.
+                if (nextW > curCapW) {
+                    curCapW = nextW;
+                    position(work, true);
+                    curCapW = fromCapW;
+                }
+                syncAnimTimer();
+            } else {
+                curCapW = toCapW = fromCapW = nextW;
+                position(work, true);
+            }
+        }
+        invalidate();
     }
 
     int travelX() const { return std::max<int>(0, work.right - work.left - px(panelWidth)); }
@@ -355,9 +386,11 @@ struct GameOverlay::View {
         HWND row = CreateWindowExW(0, L"BUTTON", name, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 1, 1,
             window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
         if (!row) return false;
-        standardButton = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(row, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(buttonProc)));
+        const auto previous = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(row, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(buttonProc)));
+        if (!previous) { DestroyWindow(row); return false; }
+        standardButton = previous;
         if (normal) SendMessageW(row, WM_SETFONT, reinterpret_cast<WPARAM>(normal), FALSE);
-        return standardButton != nullptr;
+        return true;
     }
 
     bool create(const RECT& area, const RECT* morphSource) {
@@ -406,7 +439,7 @@ struct GameOverlay::View {
     }
 
     void position(const RECT& area, bool force = false) {
-        if (dragging) return;
+        if (dragging) { work = area; return; }
         if (!force && EqualRect(&work, &area)) return;
         work = area;
         targetShape = computeTargetRect(area);
@@ -542,9 +575,7 @@ struct GameOverlay::View {
         if (id == pauseId) { SendMessageW(owner, kOverlayPause, 0, 0); return; }
         if (taskFor(id)) { SendMessageW(owner, kPanelToggle, id, 0); return; }
         if (const auto* s = optionSpec(static_cast<OptionId>(id)); s && s->visibleInMenu()) {
-            HWND editor = window;
-            const auto ok = SendMessageW(owner, kPanelOption, id, !checked(id));
-            PostMessageW(editor, saveResult, static_cast<WPARAM>(ok ? SaveOutcome::optionSaved : SaveOutcome::optionFailed), 0);
+            SendMessageW(owner, kPanelOption, id, !checked(id));
         }
     }
 
@@ -561,15 +592,11 @@ struct GameOverlay::View {
         if (maxY) saved->y = MulDiv(y, 10000, maxY);
         else if (!saved->placed()) saved->y = 0;
         position(area, true);
-        HWND editor = window;
-        auto ok = SendMessageW(owner, kOverlayMoved, static_cast<WPARAM>(saved->x), static_cast<LPARAM>(saved->y));
-        PostMessageW(editor, saveResult, static_cast<WPARAM>(ok ? SaveOutcome::positionSaved : SaveOutcome::positionFailed), 0);
+        SendMessageW(owner, kOverlayMoved, static_cast<WPARAM>(saved->x), static_cast<LPARAM>(saved->y));
     }
 
     const wchar_t* editorStatusText() const {
-        if (positionError) return L"位置未保存";
-        if (optionError) return L"选项未保存";
-        if (!status->empty()) return status->c_str();
+        if (const auto* text = statusText(); *text) return text;
         if (!lockKey || !pauseKey) return L"快捷键被占用";
         if (paused) return L"已暂停";
         return L"";
@@ -600,7 +627,7 @@ struct GameOverlay::View {
         const float dotR = 3.5f * s;
         const float dotCx = box.left + 10.0f * s + dotR;
         const float dotCy = (box.top + box.bottom) * 0.5f;
-        const COLORREF dotCol = (paused || !status->empty()) ? col.amber : (tasks.any() ? col.green : col.muted);
+        const COLORREF dotCol = (paused || *statusText()) ? col.amber : (tasks.any() ? col.green : col.muted);
         c.fillCircle(dotCx, dotCy, dotR, dotCol, contentAlpha);
         drawPulse(c, dotCx, dotCy, dotR, col, now);
 
@@ -651,9 +678,9 @@ struct GameOverlay::View {
                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
             x += pw;
         }
-        if (!status->empty()) {
-            const int sw = ui::textWidth(normal, L" · ") + ui::textWidth(normal, status->c_str());
-            std::wstring warnText = L" · " + *status;
+        if (const auto* text = statusText(); *text) {
+            const int sw = ui::textWidth(normal, L" · ") + ui::textWidth(normal, text);
+            std::wstring warnText = std::wstring(L" · ") + text;
             c.text({x, y0, x + sw + 2, y1}, warnText.c_str(), normal, col.amber,
                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
         }
@@ -1168,15 +1195,6 @@ struct GameOverlay::View {
                 self->highContrast = menu::palette().highContrast;
                 self->invalidate();
                 return 0;
-            case saveResult:
-                switch (static_cast<SaveOutcome>(wp)) {
-                    case SaveOutcome::optionFailed: self->optionError = true; break;
-                    case SaveOutcome::optionSaved: self->optionError = false; break;
-                    case SaveOutcome::positionFailed: self->positionError = true; break;
-                    case SaveOutcome::positionSaved: self->positionError = false; break;
-                }
-                self->invalidate();
-                return 0;
             case WM_NCDESTROY:
                 self->window = nullptr;
                 SetWindowLongPtrW(w, GWLP_USERDATA, 0);
@@ -1200,33 +1218,20 @@ void GameOverlay::setStatus(const wchar_t* title) {
     else if (std::wcsstr(value, L"16:9")) value = L"需 16:9";
     else if (std::wcsstr(value, L"管理员")) value = L"需管理员权限";
     if (status_ == value) return;
-    const bool warnAppearedOrChanged = *value != 0;
     status_ = value;
-    if (view_ && view_->window) {
-        view_->setNames();
-        view_->resetIdleTimer();
-        if (warnAppearedOrChanged) view_->triggerPulse(2);
-        if (!view_->editing && !IsRectEmpty(&view_->work)) {
-            const int nextW = view_->measureCapsuleWidth();
-            if (animationsAllowed(view_->highContrast)) {
-                view_->fromCapW = view_->curCapW;
-                view_->toCapW = nextW;
-                view_->capWidthStart = GetTickCount64();
-                view_->capWidthAnim = true;
-                // Keep window wide enough during transition.
-                if (nextW > view_->curCapW) {
-                    view_->curCapW = nextW;
-                    view_->position(view_->work, true);
-                    view_->curCapW = view_->fromCapW;
-                }
-                view_->syncAnimTimer();
-            } else {
-                view_->curCapW = view_->toCapW = view_->fromCapW = nextW;
-                view_->position(view_->work, true);
-            }
-        }
-        view_->invalidate();
-    }
+    if (view_ && view_->window) view_->refreshStatus(*value != 0);
+}
+
+void GameOverlay::setPositionSaveFailed(bool failed) {
+    if (positionSaveFailed_ == failed) return;
+    positionSaveFailed_ = failed;
+    if (view_ && view_->window) view_->refreshStatus(false);
+}
+
+void GameOverlay::setSettingsSaveFailed(bool failed) {
+    if (settingsSaveFailed_ == failed) return;
+    settingsSaveFailed_ = failed;
+    if (view_ && view_->window) view_->refreshStatus(false);
 }
 
 void GameOverlay::setPosition(OverlayPosition position) {
@@ -1260,11 +1265,13 @@ bool GameOverlay::show(HWND owner, HWND game, bool editing, const TaskSwitches& 
         view_->game = game;
         view_->editing = editing;
         view_->saved = &position_;
+        view_->positionSaveFailed = &positionSaveFailed_;
+        view_->settingsSaveFailed = &settingsSaveFailed_;
         view_->status = &status_;
     }
     update(tasks, options, paused, lockKeyAvailable, pauseKeyAvailable);
     if (fresh && !view_->create(area, hasMorph ? &morphRect : nullptr)) { hide(); return false; }
-    if (!fresh && !view_->dragging) view_->position(area);
+    if (!fresh) view_->position(area);
     return true;
 }
 

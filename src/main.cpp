@@ -56,19 +56,23 @@ struct Overlay {
     const wchar_t* title = L"ok-ap";
 
     PanelCommands commands() const {
-        return {layerMode != LayerMode::off, paused, layerMode == LayerMode::editing, lockKeyReady, pauseKeyReady};
+        return {layerMode != LayerMode::off, paused, layerMode == LayerMode::editing,
+                lockKeyReady, pauseKeyReady, settingsDirty};
     }
 
     bool suspended() const { return paused || layerMode == LayerMode::editing; }
 
     const wchar_t* displayTitle() const {
-        return settingsDirty ? L"ok-ap · 设置保存失败" : title;
+        if (settingsDirty) return L"ok-ap · 设置保存失败";
+        if (layer.positionSaveFailed()) return L"ok-ap · 浮层位置保存失败";
+        return title;
     }
 
     void updateControls() {
         const auto* shown = displayTitle();
         SetWindowTextW(window, shown);
         updateTrayPanel(tasks, shown, pinned, options, commands());
+        layer.setSettingsSaveFailed(settingsDirty);
         layer.setStatus(shown);
         layer.update(tasks, options, paused, lockKeyReady, pauseKeyReady);
     }
@@ -433,6 +437,7 @@ void changeLayer(LayerMode next, bool fromTray = false) {
     if (enabled != app.overlayPrefs.enabled) {
         app.overlayPrefs.enabled = enabled;
         saved = saveOverlayPreferences(app.overlayPrefs);
+        if (saved) app.layer.setPositionSaveFailed(false);
     }
     if (next == LayerMode::editing || fromEditing) app.detach();
     hideTrayPanel();
@@ -463,14 +468,30 @@ void togglePause() {
     refreshIconTip();
 }
 
+bool persistSettings(const StarOptions& next) {
+    app.settingsDirty = !saveAppSettings({next, app.tasks, app.pinned});
+    if (app.settingsDirty) return false;
+    for (const auto id : {OptionId::Green, OptionId::Yellow, OptionId::Red,
+                          OptionId::RequireArc, OptionId::MinArea, OptionId::HitFrames}) {
+        if (app.options.get(id) != next.get(id)) {
+            app.star.streak = 0;
+            app.star.targetBox.reset();
+            break;
+        }
+    }
+    app.options = next;
+    return true;
+}
+
 void toggleTask(UINT id) {
     const auto task = std::find_if(std::begin(trayTasks),std::end(trayTasks),
                                    [id](const auto& item) { return static_cast<UINT>(item.id)==id; });
     if (task==std::end(trayTasks)) return;
     bool& enabled = app.tasks.*task->enabled;
     enabled = !enabled;
-    const bool saved = saveAppSettings({app.options, app.tasks, app.pinned});
-    app.settingsDirty = !saved;
+    // Hidden options can be edited in the INI while the process is running.
+    // Refresh that section without losing any pending task or pin changes.
+    persistSettings(loadStarOptions());
     app.detach();
     syncForegroundHook();
     app.refresh();
@@ -481,23 +502,11 @@ void toggleTask(UINT id) {
 bool changeOption(OptionId id, int value) {
     const auto* spec = optionSpec(id);
     if (!spec || !spec->visibleInMenu()) return false;
-    StarOptions next = app.options;
+    StarOptions next = loadStarOptions();
     if (!next.set(id, value)) return false;
-    if (app.options.get(id) == value && !app.settingsDirty) return true;
-    if (!saveAppSettings({next, app.tasks, app.pinned})) {
-        app.settingsDirty = true;
-        app.updateControls();
-        return false;
-    }
-    app.settingsDirty = false;
-    app.options = next;
-    if (id == OptionId::Green || id == OptionId::Yellow || id == OptionId::Red ||
-        id == OptionId::RequireArc || id == OptionId::MinArea || id == OptionId::HitFrames) {
-        app.star.streak = 0;
-        app.star.targetBox.reset();
-    }
+    const bool saved = persistSettings(next);
     app.updateControls();
-    return true;
+    return saved;
 }
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
@@ -549,8 +558,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return changeOption(static_cast<OptionId>(w), static_cast<int>(l));
         case kPanelPin: {
             app.pinned = !app.pinned;
-            const bool saved = saveAppSettings({app.options, app.tasks, app.pinned});
-            app.settingsDirty = !saved;
+            persistSettings(loadStarOptions());
             app.updateControls();
             return 0;
         }
@@ -576,15 +584,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             OverlayPosition position{static_cast<int>(w),static_cast<int>(l)};
             app.overlayPrefs.position = position;
             app.layer.setPosition(position);
-            if (!saveOverlayPreferences(app.overlayPrefs)) {
-                app.caption(L"ok-ap · 浮层位置保存失败");
-                return 0;
-            }
-            if (!wcscmp(app.title,L"ok-ap · 浮层位置保存失败")) {
-                app.caption(L"ok-ap");
-                app.refresh();
-            }
-            return 1;
+            const bool saved = saveOverlayPreferences(app.overlayPrefs);
+            app.layer.setPositionSaveFailed(!saved);
+            app.updateControls();
+            return saved;
         }
         case kPanelExit:
             PostMessageW(hwnd, WM_CLOSE, 0, 0);

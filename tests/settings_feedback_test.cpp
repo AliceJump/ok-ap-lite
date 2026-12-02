@@ -38,6 +38,9 @@ struct FeedbackProfile {
         RemoveDirectoryW((folder + L"\\settings.ini.tmp").c_str());
         DeleteFileW((folder + L"\\settings.ini.tmp").c_str());
         DeleteFileW((folder + L"\\settings.ini").c_str());
+        RemoveDirectoryW((folder + L"\\overlay.ini.tmp").c_str());
+        DeleteFileW((folder + L"\\overlay.ini.tmp").c_str());
+        DeleteFileW((folder + L"\\overlay.ini").c_str());
         RemoveDirectoryW(folder.c_str());
         RemoveDirectoryW(root.c_str());
         SetEnvironmentVariableW(L"LOCALAPPDATA", hadPrevious ? previous.c_str() : nullptr);
@@ -46,7 +49,8 @@ struct FeedbackProfile {
 
 LRESULT CALLBACK feedbackHost(HWND window, UINT message, WPARAM w, LPARAM l) {
     // Skip WM_CREATE: it registers hotkeys and publishes the real tray icon.
-    if (message == kPanelToggle || message == kPanelPin) return windowProc(window, message, w, l);
+    if (message == kPanelToggle || message == kPanelPin || message == kPanelOption || message == kOverlayMoved)
+        return windowProc(window, message, w, l);
     return DefWindowProcW(window, message, w, l);
 }
 
@@ -111,6 +115,97 @@ void exerciseFeedback(HWND window, const FeedbackProfile& profile) {
     expectFeedbackTitle(window, waiting, "status updates stayed blocked after saving recovered");
 }
 
+void exerciseExternalOptions(HWND window, const FeedbackProfile& profile) {
+    app.paused = true;
+    app.layerMode = LayerMode::off;
+    app.options = StarOptions{};
+    app.tasks = {};
+    app.pinned = app.settingsDirty = false;
+    requireFeedback(saveAppSettings({app.options, app.tasks, app.pinned}), "could not reset isolated settings");
+    const auto path = profile.root + L"\\ok-ap-lite\\settings.ini";
+    auto edit = [&](const wchar_t* key, const wchar_t* value) {
+        requireFeedback(WritePrivateProfileStringW(L"StarLink", key, value, path.c_str()) != FALSE,
+                        "could not stage an external option edit");
+    };
+
+    edit(L"RequireArc", L"0");
+    edit(L"HitFrames", L"3");
+    SendMessageW(window, kPanelToggle, kStarId, 0);
+    auto saved = loadAppSettings();
+    requireFeedback(!saved.star.requireArc && saved.star.hitFrames == 3 && saved.tasks.star &&
+                    !app.options.requireArc && app.options.hitFrames == 3,
+                    "task save overwrote or ignored an external hidden option");
+
+    edit(L"MinArea", L"91");
+    edit(L"CooldownMs", L"509");
+    SendMessageW(window, kPanelPin, 0, 0);
+    saved = loadAppSettings();
+    requireFeedback(saved.pinned && saved.tasks.star && !saved.star.requireArc &&
+                    saved.star.minArea == 91 && saved.star.cooldownMs == 509 && app.options.minArea == 91,
+                    "pin save overwrote external Star Link options");
+
+    edit(L"RequireArc", L"1");
+    edit(L"HitFrames", L"2");
+    app.star.streak = 1;
+    app.star.targetBox = Rect{907, 478, 30, 30};
+    requireFeedback(SendMessageW(window, kPanelOption, static_cast<WPARAM>(OptionId::Green), 0) != 0,
+                    "color save failed after an external edit");
+    saved = loadAppSettings();
+    requireFeedback(!saved.star.green && saved.star.requireArc && saved.star.hitFrames == 2 &&
+                    saved.star.cooldownMs == 509 && saved.star.minArea == 91 &&
+                    app.star.streak == 0 && !app.star.targetBox,
+                    "color save lost external options or retained stale detection history");
+
+    const auto blocked = profile.root + L"\\ok-ap-lite\\settings.ini.tmp";
+    requireFeedback(CreateDirectoryW(blocked.c_str(), nullptr) != FALSE, "could not block mixed settings save");
+    edit(L"RequireArc", L"0");
+    SendMessageW(window, kPanelToggle, kDialogId, 0);
+    SendMessageW(window, kPanelPin, 0, 0);
+    requireFeedback(app.settingsDirty && app.tasks.dialogs && !app.pinned,
+                    "mixed save failures discarded pending task or pin state");
+    edit(L"CooldownMs", L"901");
+    requireFeedback(RemoveDirectoryW(blocked.c_str()) != FALSE, "could not unblock mixed settings save");
+    requireFeedback(SendMessageW(window, kPanelOption, static_cast<WPARAM>(OptionId::Yellow), 0) != 0,
+                    "mixed settings retry failed");
+    saved = loadAppSettings();
+    requireFeedback(!app.settingsDirty && saved.tasks.dialogs && saved.tasks.star && !saved.pinned &&
+                    !saved.star.green && !saved.star.yellow && !saved.star.requireArc &&
+                    saved.star.cooldownMs == 901 && saved.star.minArea == 91,
+                    "retry failed to merge pending selections with the latest external options");
+}
+
+void exercisePositionFeedback(HWND window, const FeedbackProfile& profile) {
+    constexpr auto failed = L"ok-ap · 浮层位置保存失败";
+    app.tasks = {};
+    app.paused = true;
+    app.layerMode = LayerMode::editing;
+    app.overlayPrefs.enabled = true;
+    app.overlayPrefs.position = {1200, 2500};
+    app.layer.setPosition(app.overlayPrefs.position);
+    app.layer.setPositionSaveFailed(false);
+    requireFeedback(saveOverlayPreferences(app.overlayPrefs), "could not save initial overlay position");
+    const auto blocked = profile.root + L"\\ok-ap-lite\\overlay.ini.tmp";
+    requireFeedback(CreateDirectoryW(blocked.c_str(), nullptr) != FALSE, "could not block overlay position save");
+    requireFeedback(SendMessageW(window, kOverlayMoved, 2700, 3900) == 0 && app.layer.positionSaveFailed(),
+                    "failed overlay save did not retain its warning");
+    const auto old = loadOverlayPreferences();
+    requireFeedback(old.position.x == 1200 && old.position.y == 2500,
+                    "failed overlay save modified the persisted position");
+    app.connectedCaption();
+    expectFeedbackTitle(window, failed, "runtime status hid an unsaved overlay position");
+    changeLayer(LayerMode::locked);
+    requireFeedback(app.layer.positionSaveFailed(), "locking cleared an unsaved overlay position");
+    expectFeedbackTitle(window, failed, "locking hid the overlay position warning");
+    requireFeedback(RemoveDirectoryW(blocked.c_str()) != FALSE, "could not unblock overlay position save");
+    // Disabling writes the complete overlay preferences, including the pending position.
+    changeLayer(LayerMode::off);
+    const auto saved = loadOverlayPreferences();
+    requireFeedback(!app.layer.positionSaveFailed() && !saved.enabled &&
+                    saved.position.x == 2700 && saved.position.y == 3900,
+                    "successful preference save did not persist and clear the pending position");
+    expectFeedbackTitle(window, L"ok-ap · 全部任务已暂停", "overlay recovery lost the current runtime status");
+}
+
 DWORD WINAPI runFeedback(void* desktop) {
     if (!SetThreadDesktop(static_cast<HDESK>(desktop))) return 1;
     HWND window{};
@@ -126,6 +221,8 @@ DWORD WINAPI runFeedback(void* desktop) {
                                nullptr, nullptr, wc.hInstance, nullptr);
         requireFeedback(window != nullptr, "could not create private host");
         exerciseFeedback(window, profile);
+        exerciseExternalOptions(window, profile);
+        exercisePositionFeedback(window, profile);
     } catch (const char* why) {
         std::fprintf(stderr, "Settings feedback: %s (Win32 %lu)\n", why, GetLastError());
         result = 1;

@@ -300,7 +300,8 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
         const int trLeft = std::max(static_cast<int>(std::lround(21.0f * scale)), trRight - tw - 2);
         const COLORREF trInk = highlighted && p.highContrast
             ? GetSysColor(COLOR_HIGHLIGHTTEXT)
-            : (look.trailingColor != CLR_INVALID ? look.trailingColor : p.muted);
+            : (p.light && !p.highContrast && !material ? p.ink
+               : (look.trailingColor != CLR_INVALID ? look.trailingColor : p.muted));
         canvas.text({trLeft, 0, trRight, h}, look.trailing, trFont, trInk,
                     DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
         trailingW = (w - splitW - trLeft) + static_cast<int>(std::lround(4.0f * scale));
@@ -350,7 +351,7 @@ void drawStatusRow(HDC dc, const RECT& bounds, HWND window, const Palette& p, bo
     if (text && *text) {
         canvas.text({static_cast<LONG>(std::lround(22.0f * scale)), 0,
                      std::max<LONG>(static_cast<LONG>(std::lround(22.0f * scale)), w - static_cast<LONG>(std::lround(6.0f * scale))), h},
-                    text, font, color, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    text, font, p.ink, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
     if (opacity < 1.0f) {
         const auto amount = ui::alphaFromCoverage(opacity);

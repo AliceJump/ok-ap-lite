@@ -21,6 +21,7 @@ inline constexpr int kPanelOverlayId = 107, kPanelPauseId = 108;
 
 struct PanelCommands {
     bool overlayEnabled{}, paused{}, overlayEditing{}, lockKeyAvailable{true}, pauseKeyAvailable{true};
+    bool settingsSaveFailed{};
 };
 
 struct TaskEntry {

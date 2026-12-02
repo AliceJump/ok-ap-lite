@@ -47,7 +47,7 @@ py -3.12 -m venv .venv
 .\build.ps1 -Test
 ```
 
-脚本优先查找 MSVC，也支持直接指定 Zig，例如 `.\build.ps1 -Zig zig -Test`。输出为 `build\ok-ap-tray.exe`。`-Test` 会运行设置保存反馈、状态条、菜单首帧与焦点、模板与拾取行匹配、前台按键、跳剧情和星结检测的原生测试。
+脚本优先查找 MSVC，也支持直接指定 Zig，例如 `.\build.ps1 -Zig zig -Test`。输出为 `build\ok-ap-tray.exe`。`-Test` 会运行设置保存反馈、状态条、菜单首帧、焦点与悬停提示、模板与拾取行匹配、前台按键、跳剧情和星结检测的原生测试。
 
 ## 来源与许可
 

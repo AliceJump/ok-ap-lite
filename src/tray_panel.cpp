@@ -61,7 +61,7 @@ PopAnim pops[taskRows]{};
 TaskSwitches switches{};
 PanelCommands commands{};
 bool pinned{}, keyboard{}, touchRows{};
-wchar_t status[80]{}, feedback[56]{};
+wchar_t status[80]{};
 menu::StatusTone statusTone{menu::StatusTone::muted};
 
 int px(HWND w, int dips) { return MulDiv(dips, GetDpiForWindow(w), 96); }
@@ -193,7 +193,7 @@ void tickHelp(UINT_PTR which) {
 
 const wchar_t* note(const Popup& pane) {
     if (&pane == &root) return L"";
-    if (*feedback) return feedback;
+    if (commands.settingsSaveFailed) return L"设置保存失败";
     return !options.green && !options.yellow && !options.red
         ? L"全关时检测全部颜色" : L"";
 }
@@ -421,7 +421,6 @@ void openSide(bool focus) {
     stopHoverTimer();
     stopLeaveTimer();
     if (!side.hwnd) {
-        *feedback = 0;
         RECT parent = root.motion.destination(root.hwnd);
         if (!createPane(side, {parent.left, parent.top})) return;
         invalidate(GetDlgItem(root.hwnd, starRow));
@@ -527,7 +526,11 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             hotSplit = false;
             syncRowAnimTimer();
         }
-        if (msg == WM_MOUSELEAVE) { invalidate(w); armLeaveTimer(); }
+        if (msg == WM_MOUSELEAVE) {
+            if (id == starRow) stopHoverTimer();
+            invalidate(w);
+            armLeaveTimer();
+        }
         if (msg == WM_NCDESTROY && pressedRow == w) { pressedRow = nullptr; pressedSplit = false; }
     } else if (msg == WM_LBUTTONDOWN) {
         pressedRow = w;
@@ -719,11 +722,7 @@ void choose(HWND w, int id) {
     } else if (w == side.hwnd) {
         for (auto option : visibleStarOptions) {
             if (static_cast<int>(option) != id) continue;
-            const bool accepted = SendMessageW(host, kPanelOption, id, !checked(id)) != 0;
-            const bool hadNote = *note(side) != 0;
-            lstrcpynW(feedback, accepted ? L"" : L"设置保存失败", static_cast<int>(std::size(feedback)));
-            if (side.hwnd && hadNote != (*note(side) != 0)) place(side);
-            else invalidate(side.hwnd);
+            SendMessageW(host, kPanelOption, id, !checked(id));
             break;
         }
     }
@@ -793,8 +792,9 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 RECT owner{}, child{};
                 if (!side.hwnd || !GetCursorPos(&cursor)) return 0;
                 GetWindowRect(GetDlgItem(w, starRow), &owner);
-                owner.left = std::max(owner.left, owner.right - px(w, splitWidth));
                 GetWindowRect(side.hwnd, &child);
+                if (child.left >= owner.left)
+                    owner.left = std::max(owner.left, owner.right - px(w, splitWidth));
                 if (!PtInRect(&owner, cursor) && !PtInRect(&child, cursor)) closeSide();
             }
             return 0;

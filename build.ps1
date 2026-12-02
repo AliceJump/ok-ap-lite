@@ -83,6 +83,7 @@ try {
         Build-Target 'game_overlay_test' @('src/game_overlay.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp',
             'src/settings_store.cpp', 'tests/game_overlay_test.cpp') @('user32','gdi32')
         Build-Target 'menu_frame_test' @('src/menu_surface.cpp', 'src/ui_canvas.cpp', 'tests/menu_frame_test.cpp') @('user32','gdi32')
+        Build-Target 'menu_tip_test' @('src/menu_surface.cpp', 'src/ui_canvas.cpp', 'tests/menu_tip_test.cpp') @('user32','gdi32')
         Build-Target 'menu_focus_test' @('src/tray_panel.cpp', 'src/menu_motion.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp',
             'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/settings_store.cpp', 'tests/menu_focus_test.cpp') @('user32','gdi32')
         Build-Target 'templates_test' @('src/templates.cpp','src/pickup.cpp','tests/templates_test.cpp') @('gdi32','gdiplus')

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "menu_surface.h"
+#include <string>
 
 namespace lite::menu {
 
@@ -21,6 +22,9 @@ private:
     void stepFade();
 
     HWND hwnd_{};
+    HWND row_{};
+    std::wstring text_;
+    Palette colors_{};
     POINT position_{};
     SIZE size_{};
     UINT dpi_{};

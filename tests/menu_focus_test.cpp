@@ -14,7 +14,14 @@ struct TestHost {
     StarOptions options{};
     PanelCommands commands{};
     unsigned toggles{}, overlayChanges{}, pauseChanges{};
+    bool failSave{}, pinned{};
 };
+
+void refreshHost(TestHost& state) {
+    const wchar_t* title = state.commands.settingsSaveFailed ? L"ok-ap · 设置保存失败"
+        : state.commands.paused ? L"ok-ap · 全部任务已暂停" : L"ok-ap";
+    updateTrayPanel(state.tasks, title, state.pinned, state.options, state.commands);
+}
 
 LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_NCCREATE) {
@@ -32,8 +39,7 @@ LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             state->commands.paused = !state->commands.paused;
             ++state->pauseChanges;
         }
-        updateTrayPanel(state->tasks, state->commands.paused ? L"ok-ap · 全部任务已暂停" : L"ok-ap", false,
-                        state->options, state->commands);
+        refreshHost(*state);
         return 1;
     }
     if (message == kPanelToggle) {
@@ -41,9 +47,24 @@ LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (static_cast<WPARAM>(task.id) != w) continue;
             state->tasks.*task.enabled = !(state->tasks.*task.enabled);
             ++state->toggles;
-            updateTrayPanel(state->tasks, L"ok-ap", false, state->options, state->commands);
+            state->commands.settingsSaveFailed = state->failSave;
+            refreshHost(*state);
             return 1;
         }
+    }
+    if (message == kPanelOption) {
+        StarOptions next = state->options;
+        if (!next.set(static_cast<OptionId>(w), static_cast<int>(l))) return 0;
+        state->commands.settingsSaveFailed = state->failSave;
+        if (!state->failSave) state->options = next;
+        refreshHost(*state);
+        return !state->failSave;
+    }
+    if (message == kPanelPin) {
+        state->pinned = !state->pinned;
+        state->commands.settingsSaveFailed = state->failSave;
+        refreshHost(*state);
+        return 1;
     }
     return DefWindowProcW(window, message, w, l);
 }
@@ -60,6 +81,12 @@ int rowsIn(HWND pane) {
     int count = 0;
     for (HWND row = GetWindow(pane, GW_CHILD); row; row = GetWindow(row, GW_HWNDNEXT)) ++count;
     return count;
+}
+
+bool sameSelections(const TaskSwitches& before, const TaskSwitches& after) {
+    for (const auto& task : trayTasks)
+        if (before.*task.enabled != after.*task.enabled) return false;
+    return true;
 }
 
 void dispatchFor(DWORD milliseconds) {
@@ -85,6 +112,11 @@ void expectDismissed(const char* why) {
 HWND visibleTip() {
     HWND tip = FindWindowW(L"OkApMenuTip", nullptr);
     return tip && IsWindowVisible(tip) ? tip : nullptr;
+}
+
+HWND visibleSubmenu() {
+    HWND sub = FindWindowW(L"OkApTaskOptions", nullptr);
+    return sub && IsWindowVisible(sub) ? sub : nullptr;
 }
 
 // This desktop has no physical pointer. Dispatch the real application timers
@@ -177,9 +209,22 @@ void testHoverHelp(HWND host, TestHost& state) {
     RECT starRect{};
     GetClientRect(star, &starRect);
     SendMessageW(star, WM_MOUSEMOVE, 0, MAKELPARAM(starRect.right - 6, 12));
-    dispatchHoverTimers(200);
-    HWND sub = FindWindowW(L"OkApTaskOptions", nullptr);
-    require(sub && IsWindowVisible(sub), "Hovering split did not open Star Link submenu");
+    dispatchHoverTimers(50);
+    SendMessageW(star, WM_MOUSELEAVE, 0, 0);
+    // A heavily preempted test may already have opened it during the first pass.
+    if (HWND earlier = visibleSubmenu())
+        SendMessageW(GetDlgItem(earlier, static_cast<int>(OptionId::Green)), WM_KEYDOWN, VK_ESCAPE, 0);
+    const auto reentered = GetTickCount64();
+    SendMessageW(star, WM_MOUSEMOVE, 0, MAKELPARAM(starRect.right - 6, 12));
+    while (GetTickCount64() - reentered < 60) {
+        dispatchHoverTimers(5);
+        require(GetTickCount64() - reentered >= 60 || !visibleSubmenu(),
+                "split reentry reused the previous hover delay");
+    }
+    const auto deadline = GetTickCount64() + 2000;
+    while (!visibleSubmenu() && GetTickCount64() < deadline) dispatchHoverTimers(10);
+    HWND sub = visibleSubmenu();
+    require(sub != nullptr, "Hovering split did not open Star Link submenu");
     {
         const int dpi = static_cast<int>(GetDpiForWindow(root));
         RECT rootBox{}, subBox{};
@@ -294,6 +339,9 @@ void exercise(HWND host, HWND other, TestHost& state) {
     require(state.overlayChanges == 1 && state.commands.overlayEditing && textOf(overlay) == L"关浮层",
             "locked overlay could not be unlocked using the menu");
     SendMessageW(overlay, BM_CLICK, 0, 0);
+    SendMessageW(GetDlgItem(root, 203), BM_CLICK, 0, 0);
+    const TaskSwitches selected = state.tasks;
+    require(selected.pickup && state.toggles == 7, "pause test did not enable a task");
     SendMessageW(pause, WM_KEYDOWN, VK_RETURN, 0);
     SendMessageW(pause, WM_KEYDOWN, VK_RETURN, 1L << 30);
     SendMessageW(pause, WM_KEYUP, VK_RETURN, 0);
@@ -301,10 +349,11 @@ void exercise(HWND host, HWND other, TestHost& state) {
             textOf(overlay) == L"开浮层" && SendMessageW(overlay, BM_GETCHECK, 0, 0) == BST_UNCHECKED &&
             textOf(pause) == L"继续" && SendMessageW(pause, BM_GETCHECK, 0, 0) == BST_CHECKED,
             "mouse and keyboard commands did not update independently");
+    require(sameSelections(selected, state.tasks) && state.toggles == 7, "pause changed saved task switches");
     SendMessageW(pause, WM_KEYDOWN, VK_RETURN, 0);
     SendMessageW(pause, WM_KEYDOWN, VK_RETURN, 1L << 30);
     SendMessageW(pause, WM_KEYUP, VK_RETURN, 0);
-    require(!state.commands.paused && state.pauseChanges == 2 && !state.tasks.any() && state.toggles == 6,
+    require(!state.commands.paused && state.pauseChanges == 2 && sameSelections(selected, state.tasks) && state.toggles == 7,
             "resume changed saved task switches or fired twice");
     SendMessageW(root, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(other));
     updateTrayPanel({}, L"ok-ap", true, options);
@@ -313,6 +362,43 @@ void exercise(HWND host, HWND other, TestHost& state) {
     require(trayPanelVisible(), "pinned menu dismissed on external focus");
     updateTrayPanel({}, L"ok-ap", false, options);
     expectDismissed("unpin did not recheck the existing outside focus");
+}
+
+void testSaveFeedback(HWND host, TestHost& state) {
+    state = {};
+    require(showTrayPanel(host, {400, 300}, state.tasks, L"ok-ap", false, state.options, nullptr, state.commands),
+            "save-feedback menu failed to open");
+    HWND root = trayPanelWindow();
+    HWND star = GetDlgItem(root, 202);
+    SendMessageW(star, WM_KEYDOWN, VK_RIGHT, 0);
+    HWND sub = visibleSubmenu();
+    require(sub != nullptr, "save-feedback submenu missing");
+    auto panelHeight = [](HWND pane) {
+        RECT bounds{};
+        GetWindowRect(pane, &bounds);
+        return bounds.bottom - bounds.top;
+    };
+    const LONG cleanHeight = panelHeight(sub);
+    for (int retryRow : {202, 104}) {
+        state.failSave = true;
+        SendMessageW(GetDlgItem(sub, static_cast<int>(OptionId::Green)), BM_CLICK, 0, 0);
+        const LONG failedHeight = panelHeight(sub);
+        require(state.commands.settingsSaveFailed && state.options.green && failedHeight > cleanHeight,
+                "failed option save did not retain its value and show a warning");
+        updateTrayPanel(state.tasks, L"ok-ap · 等待游戏", state.pinned, state.options, state.commands);
+        require(panelHeight(sub) == failedHeight, "ordinary status update cleared an outstanding save warning");
+        state.failSave = false;
+        SendMessageW(GetDlgItem(root, retryRow), BM_CLICK, 0, 0);
+        require(!state.commands.settingsSaveFailed && IsWindow(sub) && panelHeight(sub) == cleanHeight,
+                "successful task or pin save left a stale submenu warning");
+    }
+    state.failSave = true;
+    SendMessageW(GetDlgItem(sub, static_cast<int>(OptionId::Green)), BM_CLICK, 0, 0);
+    SendMessageW(GetDlgItem(sub, static_cast<int>(OptionId::Green)), WM_KEYDOWN, VK_ESCAPE, 0);
+    SendMessageW(star, WM_KEYDOWN, VK_RIGHT, 0);
+    sub = visibleSubmenu();
+    require(sub && panelHeight(sub) > cleanHeight, "reopening the submenu hid an outstanding save warning");
+    hideTrayPanel();
 }
 
 DWORD WINAPI testThread(void* desktop) {
@@ -332,6 +418,7 @@ DWORD WINAPI testThread(void* desktop) {
         ShowWindow(other, SW_SHOWNOACTIVATE);
         exercise(host, other, state);
         testHoverHelp(host, state);
+        testSaveFeedback(host, state);
         result = 0;
     } catch (const char* why) {
         std::fprintf(stderr, "Menu focus regression: %s (Win32 %lu)\n", why, GetLastError());

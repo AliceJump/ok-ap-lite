@@ -34,6 +34,8 @@ struct PrivateProfile {
         auto folder = root + L"\\ok-ap-lite";
         RemoveDirectoryW((folder + L"\\settings.ini.tmp").c_str());
         DeleteFileW((folder + L"\\settings.ini.tmp").c_str());
+        RemoveDirectoryW((folder + L"\\overlay.ini.tmp").c_str());
+        DeleteFileW((folder + L"\\overlay.ini.tmp").c_str());
         DeleteFileW((folder + L"\\overlay.ini").c_str());
         DeleteFileW((folder + L"\\settings.ini").c_str());
         RemoveDirectoryW(folder.c_str());
@@ -134,16 +136,23 @@ LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
                 bool& value = state->tasks.*task.enabled;
                 value = !value;
             }
+            state->overlay.setSettingsSaveFailed(false);
         } else if (msg == kPanelOption) {
-            if (state->failOptionSave) return FALSE;
+            if (state->failOptionSave) {
+                state->overlay.setSettingsSaveFailed(true);
+                return FALSE;
+            }
             if (!state->options.set(static_cast<OptionId>(w), static_cast<int>(l))) return FALSE;
+            state->overlay.setSettingsSaveFailed(false);
         } else if (msg == kOverlayPause) state->paused = !state->paused;
         else if (msg == kOverlayLock) { ++state->locks; return 0; }
         else if (msg == kOverlayClose) { ++state->closes; return 0; }
         else if (msg == kOverlayMoved) {
             ++state->moves;
             state->position = {static_cast<int>(w), static_cast<int>(l)};
-            return state->failPositionSave ? 0 : 1;
+            const bool saved = !state->failPositionSave && saveOverlayPreferences({true, state->position});
+            state->overlay.setPositionSaveFailed(!saved);
+            return saved;
         } else return DefWindowProcW(window, msg, w, l);
         state->overlay.update(state->tasks, state->options, state->paused, true, true);
         return TRUE;
@@ -314,9 +323,93 @@ void testSaveFeedback(Host& state, HWND panel) {
     state.failOptionSave = false;
     saveOption();
     require(headerPixels(panel) == clean, "successful option save did not clear its own failure");
+
+    click(panel, kDialogId);
+    settle(250);
+    const auto taskEnabled = headerPixels(panel);
+    click(panel, kDialogId);
+    state.failOptionSave = true;
+    click(panel, 404);
+    HWND option = GetDlgItem(panel, static_cast<int>(visibleStarOptions.front()));
+    require(option != nullptr, "option missing for immediate task-save recovery");
+    // Do not pump between the failed option save and the successful task save:
+    // a delayed failure notification must not overwrite the newer result.
+    SendMessageW(option, BM_CLICK, 0, 0);
+    SendMessageW(GetDlgItem(panel, kDialogId), BM_CLICK, 0, 0);
+    click(panel, 404);
+    settle(250);
+    require(headerPixels(panel) == taskEnabled, "successful task save retained or resurrected the option warning");
+    click(panel, kDialogId);
+    settle(250);
+    require(headerPixels(panel) == clean, "task-save recovery did not restore the clean editor header");
+    state.failOptionSave = false;
 }
 
-void exercise(Host& state, HWND owner, HWND game) {
+HWND testPositionSavePersistence(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
+    auto show = [&](bool edit) {
+        require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true),
+                "could not reopen the status bar during save recovery");
+        settle(400);
+    };
+    HWND panel = state.overlay.editorWindow();
+    const auto clean = headerPixels(panel);
+    const auto previous = state.position;
+    require(saveOverlayPreferences({true, previous}), "could not save the initial overlay position");
+    const auto blocked = profile.root + L"\\ok-ap-lite\\overlay.ini.tmp";
+    require(CreateDirectoryW(blocked.c_str(), nullptr) != FALSE, "could not block overlay position saving");
+    const RECT initial = bounds(panel);
+    SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
+    SetWindowPos(panel, nullptr, initial.left + 36, initial.top + 18, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(panel, WM_EXITSIZEMOVE, 0, 0);
+    settle(250);
+    const auto disk = loadOverlayPreferences();
+    require(state.overlay.positionSaveFailed() &&
+            (state.position.x != previous.x || state.position.y != previous.y) &&
+            disk.position.x == previous.x && disk.position.y == previous.y,
+            "failed position save did not retain a distinct pending position");
+    const auto failed = headerPixels(panel);
+    require(failed != clean, "failed overlay write had no editor feedback");
+
+    show(false);
+    HWND hud = FindWindowW(L"OkApGameHud", nullptr);
+    wchar_t title[256]{};
+    require(state.overlay.positionSaveFailed() && GetWindowTextW(hud, title, 256) > 0 &&
+            std::wcsstr(title, L"位置未保存") && nonEmptyPixels(hud) > 0,
+            "locking discarded the unsaved-position warning");
+    const RECT failedHud = bounds(hud);
+    state.overlay.hide();
+    state.overlay.setPosition(state.position);
+    show(true);
+    panel = state.overlay.editorWindow();
+    require(state.overlay.positionSaveFailed() && headerPixels(panel) == failed,
+            "recreating the editor discarded the unsaved-position warning");
+    require(saveAppSettings({state.options, state.tasks, false}), "could not save independent task settings");
+    state.overlay.setStatus(L"ok-ap · 已连接");
+    settle(250);
+    require(state.overlay.positionSaveFailed() && headerPixels(panel) == failed,
+            "another settings save or runtime status cleared the position warning");
+
+    require(RemoveDirectoryW(blocked.c_str()) != FALSE, "could not unblock overlay position saving");
+    require(saveOverlayPreferences({false, state.position}), "could not save pending position with overlay preferences");
+    state.overlay.setPositionSaveFailed(false);
+    settle(250);
+    const auto recovered = loadOverlayPreferences();
+    require(!state.overlay.positionSaveFailed() && !recovered.enabled &&
+            recovered.position.x == state.position.x && recovered.position.y == state.position.y &&
+            headerPixels(panel) == clean,
+            "successful overlay preference save did not clear the persisted position warning");
+    show(false);
+    hud = FindWindowW(L"OkApGameHud", nullptr);
+    const RECT cleanHud = bounds(hud);
+    require(GetWindowTextW(hud, title, 256) > 0 && !std::wcsstr(title, L"位置未保存") &&
+            cleanHud.right - cleanHud.left < failedHud.right - failedHud.left,
+            "saved position warning remained in the locked status bar");
+    show(true);
+    return state.overlay.editorWindow();
+}
+
+void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
     auto show = [&](bool edit) {
         require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true),
                 "could not display status bar");
@@ -358,7 +451,8 @@ void exercise(Host& state, HWND owner, HWND game) {
         click(panel, static_cast<int>(id));
         require(state.options.get(id) != before, "a public Star Link option did not change");
     }
-    for (int id = 305; id <= 309; ++id) require(!GetDlgItem(panel, id), "internal setting exposed");
+    for (const auto& spec : starOptionSpecs)
+        if (!spec.visibleInMenu()) require(!GetDlgItem(panel, static_cast<int>(spec.id)), "internal setting exposed");
     click(panel, 404);
     settle(250);
     for (auto id : visibleStarOptions) require(!GetDlgItem(panel, static_cast<int>(id)), "closed settings retained controls");
@@ -381,6 +475,7 @@ void exercise(Host& state, HWND owner, HWND game) {
         settle(250);
     }
     testSaveFeedback(state, panel);
+    panel = testPositionSavePersistence(state, owner, game, profile);
 
     const RECT initial = bounds(panel);
     const RECT gameBeforeDrag = bounds(game);
@@ -388,12 +483,19 @@ void exercise(Host& state, HWND owner, HWND game) {
     SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
     SetWindowPos(panel, nullptr, initial.left + 120, initial.top + 42, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     const RECT moving = bounds(panel);
-    SetWindowPos(game, nullptr, gameBeforeDrag.left + 30, gameBeforeDrag.top + 20,
+    SetWindowPos(game, nullptr, gameBeforeDrag.left - 30, gameBeforeDrag.top + 20,
                  gameBeforeDrag.right - gameBeforeDrag.left + 80, gameBeforeDrag.bottom - gameBeforeDrag.top + 40,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     show(true);
     const RECT duringRefresh = bounds(panel);
     require(EqualRect(&moving, &duringRefresh), "game geometry refresh reset an active drag");
+    // The game's leftward growth stays on-screen and must be reachable without
+    // first ending the drag; querying WM_MOVING does not move the real cursor.
+    RECT proposed = moving;
+    OffsetRect(&proposed, gameArea(game).left - proposed.left, 0);
+    const RECT requested = proposed;
+    SendMessageW(panel, WM_MOVING, 0, reinterpret_cast<LPARAM>(&proposed));
+    require(EqualRect(&requested, &proposed), "active drag could not reach the newly available game area");
     SendMessageW(panel, WM_EXITSIZEMOVE, 0, 0);
     settle(250);
     require(state.moves == movesBefore + 1 && state.position.x >= 0 && state.position.x <= 10000 &&
@@ -479,10 +581,11 @@ DWORD WINAPI run(void* desktop) {
     HWND game = CreateWindowW(L"STATIC", L"Test game", WS_OVERLAPPEDWINDOW, 30, 30, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
     DWORD result = 0;
     try {
+        PrivateProfile profile;
         require(host && game, "private test windows could not be created");
         resizeGameClient(game, 30, 30, 800, 540);
         ShowWindow(game, SW_SHOWNOACTIVATE);
-        exercise(state, host, game);
+        exercise(state, host, game, profile);
     } catch (const char* why) {
         std::fprintf(stderr, "Overlay regression: %s (Win32 %lu)\n", why, GetLastError());
         result = 1;
