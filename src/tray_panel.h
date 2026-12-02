@@ -39,9 +39,11 @@ inline constexpr TaskEntry trayTasks[]{
     {kSprintId, L"连续冲刺", L"冲刺", &TaskSwitches::sprint, L"按住 Shift 半秒后自动冲刺，松开即停止。"},
 };
 
+enum class MenuDensity { compact, touch };
+
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
                    bool pinned, const StarOptions& options, const RECT* iconBounds,
-                   PanelCommands commands = {});
+                   PanelCommands commands = {}, MenuDensity density = MenuDensity::compact);
 void hideTrayPanel();
 bool trayPanelVisible();
 void trayForegroundChanged(HWND foreground, DWORD eventTime);

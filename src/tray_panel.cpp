@@ -60,7 +60,8 @@ ULONGLONG hotSince{};
 PopAnim pops[taskRows]{};
 TaskSwitches switches{};
 PanelCommands commands{};
-bool pinned{}, keyboard{}, touchRows{};
+bool pinned{}, keyboard{};
+MenuDensity menuDensity = MenuDensity::compact;
 wchar_t status[80]{};
 menu::StatusTone statusTone{menu::StatusTone::muted};
 
@@ -71,7 +72,7 @@ const TaskEntry* taskForRow(int id) {
     return index >= 0 && index < taskRows ? &trayTasks[index] : nullptr;
 }
 
-int rowHeight() { return touchRows ? 40 : 26; }
+int rowHeight() { return menuDensity == MenuDensity::touch ? 40 : 26; }
 
 bool animationsAllowed() {
     BOOL enabled = TRUE;
@@ -209,6 +210,16 @@ int height(const Popup& pane) {
     return rowTop(pane, count(pane) - 1) + rowHeight() + inset + (!primary && *note(pane) ? 22 : 0);
 }
 
+// Round the two DIP edges, not the top and the height independently.
+// At fractional scaling the bottom of one row must meet the top of the next.
+RECT rowBounds(const Popup& pane, int index, LONG clientWidth) {
+    const int dpi = GetDpiForWindow(pane.hwnd);
+    const int pad = MulDiv(inset, dpi, 96);
+    const int top = rowTop(pane, index);
+    return {pad, MulDiv(top, dpi, 96) - pane.scroll, std::max<LONG>(pad + 1, clientWidth - pad),
+            MulDiv(top + rowHeight(), dpi, 96) - pane.scroll};
+}
+
 void invalidate(HWND hwnd) {
     if (!hwnd) return;
     HWND surface = (hwnd == root.hwnd || hwnd == side.hwnd) ? hwnd : GetParent(hwnd);
@@ -299,10 +310,10 @@ void layout(Popup& pane) {
         if (GetWindowLongPtrW(pane.hwnd, GWL_STYLE) & WS_VSCROLL) ShowScrollBar(pane.hwnd, SB_VERT, FALSE);
     }
     GetClientRect(pane.hwnd, &client);
-    const int pad = px(pane.hwnd, inset);
     for (int i = 0; i < count(pane); ++i) {
-        MoveWindow(GetDlgItem(pane.hwnd, idAt(pane, i)), pad, px(pane.hwnd, rowTop(pane, i)) - pane.scroll,
-                   std::max<int>(1, client.right - 2 * pad), px(pane.hwnd, rowHeight()), FALSE);
+        const RECT bounds = rowBounds(pane, i, client.right);
+        MoveWindow(GetDlgItem(pane.hwnd, idAt(pane, i)), bounds.left, bounds.top,
+                   bounds.right - bounds.left, bounds.bottom - bounds.top, FALSE);
     }
     if (!pane.material) {
         RECT outer{};
@@ -631,14 +642,13 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
     const float opacity = printing ? 1.0f : pane.motion.opacity();
     menu::paintSurface(pane.hwnd, dc, palette, pane.material, printing, opacity);
     paintExtras(pane, dc, printing);
-    const int pad = px(pane.hwnd, inset), h = px(pane.hwnd, rowHeight());
     HWND focused = GetFocus();
     const auto now = GetTickCount64();
     const bool anim = animationsAllowed();
 
     for (int i = 0; i < count(pane); ++i) {
-        const int y = px(pane.hwnd, rowTop(pane, i)) - pane.scroll;
-        if (y + h <= 0 || y >= client.bottom) continue;
+        const RECT bounds = rowBounds(pane, i, client.right);
+        if (bounds.bottom <= 0 || bounds.top >= client.bottom) continue;
         const int id = idAt(pane, i);
         HWND row = GetDlgItem(pane.hwnd, id);
         if (!row) continue;
@@ -647,7 +657,7 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
         item.CtlID = static_cast<UINT>(id);
         item.hwndItem = row;
         item.hDC = dc;
-        item.rcItem = {pad, y, client.right - pad, y + h};
+        item.rcItem = bounds;
 
         menu::RowLook look;
         look.label = rowText(id);
@@ -657,7 +667,7 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
             ? std::min(1.0f, static_cast<float>(now - hotSince) / 80.0f) : 1.0f;
         look.keyboardFocus = keyboard && focused == row;
 
-        if (const auto* task = taskForRow(id)) {
+        if (taskForRow(id)) {
             const int idx = id - dialogRow;
             look.mark = checked(id) ? menu::RowMark::boxOn : menu::RowMark::boxOff;
             if (id == starRow) {
@@ -1038,7 +1048,8 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
 }
 
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
-                   bool fixed, const StarOptions& settings, const RECT* iconBounds, PanelCommands current) {
+                   bool fixed, const StarOptions& settings, const RECT* iconBounds, PanelCommands current,
+                   MenuDensity density) {
     cancelHelp();
     host = owner;
     rootAnchor = anchor;
@@ -1046,7 +1057,7 @@ bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wc
     updateTrayPanel(tasks, title, fixed, settings, current);
     if (!root.hwnd) {
         palette = menu::palette();
-        touchRows = GetSystemMetrics(SM_MAXIMUMTOUCHES) > 0;
+        menuDensity = density;
         keyboard = false;
         if (!createPane(root, anchor)) return false;
     }

@@ -414,6 +414,10 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
         require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true),
                 "could not display status bar");
         settle(400);
+        const HWND panel = edit ? state.overlay.editorWindow() : FindWindowW(L"OkApGameHud", nullptr);
+        DWORD affinity{};
+        require(GetWindowDisplayAffinity(panel, &affinity) && affinity == WDA_NONE,
+                "status bar excluded from desktop capture");
     };
     state.tasks.pickup = true;
     show(false);

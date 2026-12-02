@@ -279,6 +279,37 @@ void testHoverHelp(HWND host, TestHost& state) {
     require(!visibleTip() && !trayPanelVisible(), "a closed menu retained or revived its tooltip");
 }
 
+void testRowDensity(HWND host) {
+    const StarOptions options{};
+    for (const auto density : {MenuDensity::touch, MenuDensity::compact}) {
+        require(showTrayPanel(host, {400, 300}, {}, L"ok-ap", false, options, nullptr, {}, density),
+                "density test could not open menu");
+        HWND root = trayPanelWindow();
+        SendMessageW(GetDlgItem(root, 202), WM_KEYDOWN, VK_RIGHT, 0);
+        HWND sub = visibleSubmenu();
+        require(sub != nullptr, "density test could not open submenu");
+        auto check = [density](HWND pane, const int* ids, int count, bool primary) {
+            const UINT dpi = GetDpiForWindow(pane);
+            const int dips = density == MenuDensity::touch ? 40 : 26;
+            LONG last = 0;
+            for (int i = 0; i < count; ++i) {
+                RECT row{};
+                require(GetWindowRect(GetDlgItem(pane, ids[i]), &row) != FALSE, "missing row bounds");
+                const int top = 4 + i * dips + (primary && i >= 4 ? 7 : 0);
+                require(row.bottom - row.top == MulDiv(top + dips, dpi, 96) - MulDiv(top, dpi, 96),
+                        "incorrect DPI-scaled row height");
+                if (i && !(primary && i == 4)) require(row.top == last, "adjacent hit targets have a gap or overlap");
+                last = row.bottom;
+            }
+        };
+        constexpr int tasks[]{201, 202, 203, 204, kPanelPauseId, kPanelOverlayId, 104, 105};
+        constexpr int colors[]{301, 302, 303};
+        check(root, tasks, static_cast<int>(std::size(tasks)), true);
+        check(sub, colors, static_cast<int>(std::size(colors)), false);
+        hideTrayPanel();
+    }
+}
+
 void exercise(HWND host, HWND other, TestHost& state) {
     constexpr POINT anchor{400, 300};
     const StarOptions options{};
@@ -416,6 +447,7 @@ DWORD WINAPI testThread(void* desktop) {
         other = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 50, 50, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         require(host && other, "failed to create test windows");
         ShowWindow(other, SW_SHOWNOACTIVATE);
+        testRowDensity(host);
         exercise(host, other, state);
         testHoverHelp(host, state);
         testSaveFeedback(host, state);

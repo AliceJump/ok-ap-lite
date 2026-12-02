@@ -42,6 +42,8 @@ struct Overlay {
     UINT taskbarCreated{}, trayRetries{};
     bool trayV4{}, pinned{}, trayReady{};
     DWORD dismissedOnPress{};
+    UINT touchPressButton{};
+    DWORD touchPressTime{};
     HWINEVENTHOOK hook{};
     ScreenReader screen;
     GameKeys keys;
@@ -328,7 +330,32 @@ bool trayBounds(RECT& r) {
     return shell.bounds && SUCCEEDED(shell.bounds(&id, &r));
 }
 
-void openPanel(bool rightClick = false, std::optional<POINT> position = {}) {
+std::optional<MenuDensity> currentTrayDensity() {
+    INPUT_MESSAGE_SOURCE source{};
+    if (!GetCurrentInputMessageSource(&source)) source.deviceType = IMDT_UNAVAILABLE;
+    if (source.deviceType == IMDT_TOUCH) return MenuDensity::touch;
+    if (source.deviceType == IMDT_MOUSE || source.deviceType == IMDT_UNAVAILABLE) {
+        // Promoted pen and touch mouse messages share the tablet signature.
+        // Bit 7 distinguishes a finger from a pen.
+        const auto extra = static_cast<ULONG_PTR>(GetMessageExtraInfo());
+        if ((extra & 0xffffff00u) == 0xff515700u)
+            return (extra & 0x80u) ? MenuDensity::touch : MenuDensity::compact;
+    }
+    if (source.deviceType == IMDT_UNAVAILABLE) return {};
+    return MenuDensity::compact;
+}
+
+MenuDensity finishTrayPress(UINT button) {
+    const auto source = currentTrayDensity();
+    // Explorer's subsequent SELECT / CONTEXTMENU may have no input source.
+    const bool sameTouch = app.touchPressButton == button &&
+                           GetTickCount() - app.touchPressTime <= GetDoubleClickTime() + 500;
+    app.touchPressButton = 0;
+    return source.value_or(sameTouch ? MenuDensity::touch : MenuDensity::compact);
+}
+
+void openPanel(bool rightClick = false, std::optional<POINT> position = {},
+               MenuDensity density = MenuDensity::compact) {
     RECT r{};
     bool haveIcon = trayBounds(r) && !IsRectEmpty(&r);
     POINT pt{};
@@ -344,7 +371,7 @@ void openPanel(bool rightClick = false, std::optional<POINT> position = {}) {
         haveIcon = true;
     }
     showTrayPanel(app.window, pt, app.tasks, app.displayTitle(), app.pinned, app.options,
-                  haveIcon ? &r : nullptr, app.commands());
+                  haveIcon ? &r : nullptr, app.commands(), density);
 }
 
 void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG, DWORD, DWORD eventTime) {
@@ -511,6 +538,7 @@ bool changeOption(OptionId id, int value) {
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
     if (app.taskbarCreated && message == app.taskbarCreated) {
+        app.touchPressButton = 0;
         app.trayRetries = 0;
         publishIcon();
         return 0;
@@ -546,6 +574,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         }
         case kShowPanel:
+            app.touchPressButton = 0;
             openPanel();
             return 0;
         case kPanelTrackingChanged:
@@ -563,6 +592,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         }
         case WM_HOTKEY:
+            app.touchPressButton = 0;
             if (w == kLockHotkey && app.lockKeyReady)
                 changeLayer(app.layerMode==LayerMode::editing ? LayerMode::locked : LayerMode::editing);
             else if (w == kPauseHotkey && app.pauseKeyReady) togglePause();
@@ -605,17 +635,26 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             const UINT event = LOWORD(l);
             if (app.trayV4 && HIWORD(l) != kTrayId) return 0;
             if (!app.trayV4 && w != kTrayId) return 0;
+            if (event == WM_LBUTTONDOWN || event == WM_RBUTTONDOWN ||
+                event == WM_LBUTTONDBLCLK || event == WM_RBUTTONDBLCLK) {
+                const UINT button = (event == WM_LBUTTONDOWN || event == WM_LBUTTONDBLCLK) ? WM_LBUTTONDOWN : WM_RBUTTONDOWN;
+                app.touchPressButton = currentTrayDensity() == MenuDensity::touch ? button : 0;
+                app.touchPressTime = GetTickCount();
+            }
             if (event == WM_LBUTTONDOWN && trayPanelVisible()) app.dismissedOnPress = GetTickCount();
             if (event == (app.trayV4 ? NIN_SELECT : WM_LBUTTONUP) || event == NIN_KEYSELECT) {
+                const auto density = event == NIN_KEYSELECT ? MenuDensity::compact : finishTrayPress(WM_LBUTTONDOWN);
+                app.touchPressButton = 0;
                 const bool dismissed = event != NIN_KEYSELECT && app.dismissedOnPress &&
                     GetTickCount() - app.dismissedOnPress <= GetDoubleClickTime() + 500;
                 app.dismissedOnPress = 0;
                 if (dismissed || trayPanelVisible()) hideTrayPanel();
-                else if (app.trayV4) openPanel(false, POINT{GET_X_LPARAM(w), GET_Y_LPARAM(w)});
-                else openPanel();
+                else if (app.trayV4) openPanel(false, POINT{GET_X_LPARAM(w), GET_Y_LPARAM(w)}, density);
+                else openPanel(false, {}, density);
             } else if (event == (app.trayV4 ? WM_CONTEXTMENU : WM_RBUTTONUP)) {
+                const auto density = finishTrayPress(WM_RBUTTONDOWN);
                 app.dismissedOnPress = 0;
-                if (!trayPanelVisible()) openPanel(true);
+                if (!trayPanelVisible()) openPanel(true, {}, density);
             }
             return 0;
         }

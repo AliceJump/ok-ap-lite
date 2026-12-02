@@ -413,8 +413,6 @@ struct GameOverlay::View {
                 if (t.id == kStarId && !add(optionsId, L"展开星结选项")) return false;
             }
             if (!add(pauseId, L"暂停任务") || !add(lockId, L"锁定浮层")) return false;
-        } else {
-            SetWindowDisplayAffinity(window, 0x00000011);
         }
         setFonts(GetDpiForWindow(window));
         setNames();
