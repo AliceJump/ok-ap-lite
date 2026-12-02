@@ -51,8 +51,8 @@ void cancelDuringRecognition(Image picture) {
         observedCancellation |= result.status == OcrStatus::pending;
     }
     check(observedCancellation, "the running engine did not observe cancellation");
-    const Image small{picture.pixels, picture.stride, {0, 0, 200, 48}};
-    check(engine.recognize(small, 1., generation, generation.load()).status == OcrStatus::ready,
+    const Image crop{picture.pixels, picture.stride, {0, 0, 200, 48}};
+    check(engine.recognize(crop, 1., generation, generation.load()).status == OcrStatus::ready,
           "a new request could not use the same model after cancellation");
 }
 }
