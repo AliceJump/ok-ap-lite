@@ -188,6 +188,9 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
     case OptionId::ClaimDeleteMail:
         visit(o.claim.deleteReadMail);
         return true;
+    case OptionId::HomeOrderNormal:
+        visit(o.submitNormalOrders);
+        return true;
     case OptionId::DebugShotDelay:
         visit(o.debug.screenshotDelayMs);
         return true;
@@ -274,6 +277,7 @@ bool StarOptions::set(OptionId id, int value) {
            visitStar(*this, id, [&](auto& v) { v = static_cast<std::decay_t<decltype(v)>>(value); });
 }
 int TaskOptions::get(OptionId id) const {
+    if (id == OptionId::TeleportPoint) return waypoints::indexOf(debug.teleportPoint);
     if (id == OptionId::CommissionStage) {
         for (auto c : commissionChoices)
             if (commission.stage == c.label)
@@ -293,6 +297,10 @@ int TaskOptions::get(OptionId id) const {
 bool TaskOptions::set(OptionId id, int value) {
     if (!inRange(id, value))
         return false;
+    if (id == OptionId::TeleportPoint) {
+        debug.teleportPoint = waypoints::destinations[value].key;
+        return true;
+    }
     if (id == OptionId::CommissionStage) {
         commission.stage = optionChoiceLabel(id, value);
         return true;
@@ -320,6 +328,7 @@ namespace {
 TaskGroup debugGroup(OptionId id) {
     if(id==OptionId::DebugShotDelay)return TaskGroup::debugScreenshot;
     if(id==OptionId::DebugMethod)return TaskGroup::debugInteraction;
+    if(id==OptionId::TeleportPoint)return TaskGroup::debugTeleport;
     if(id>=OptionId::DebugV && id<=OptionId::DebugBandInterval)return TaskGroup::debugBands;
     if(id>=OptionId::DebugPage && id<=OptionId::DebugSettle)return TaskGroup::debugNavigation;
     return TaskGroup::none;
@@ -335,7 +344,8 @@ template<class Visit> void groupFields(TaskGroup group,Visit visit) {
     case TaskGroup::daily: scan(dailyOptionSpecs);break;
     case TaskGroup::commission: scan(commissionOptionSpecs);break;
     case TaskGroup::claim: scan(claimOptionSpecs);break;
-    case TaskGroup::debugScreenshot:case TaskGroup::debugInteraction:case TaskGroup::debugBands:case TaskGroup::debugNavigation:
+    case TaskGroup::homeOrders: scan(orderOptionSpecs);break;
+    case TaskGroup::debugTeleport:case TaskGroup::debugScreenshot:case TaskGroup::debugInteraction:case TaskGroup::debugBands:case TaskGroup::debugNavigation:
         for(const auto& spec:diagnosticSpecs)if(debugGroup(spec.id)==group)visit(spec);
         break;
     default:break;
@@ -348,7 +358,7 @@ TaskGroup optionGroup(OptionId id) {
     if(id==OptionId::LaunchGame)return TaskGroup::general;
     if(const auto g=debugGroup(id);g!=TaskGroup::none)return g;
     for(auto group:{TaskGroup::starLink,TaskGroup::sprint,TaskGroup::minigame,TaskGroup::collection,
-                     TaskGroup::general,TaskGroup::daily,TaskGroup::commission,TaskGroup::claim}) {
+                     TaskGroup::general,TaskGroup::daily,TaskGroup::commission,TaskGroup::claim,TaskGroup::homeOrders}) {
         bool found=false;groupFields(group,[&](const OptionSpec& s){found|=s.id==id;});
         if(found)return group;
     }
@@ -686,6 +696,7 @@ template <class Visit> void sections(Visit visit) {
     visit(L"Daily", dailyOptionSpecs);
     visit(L"Commission", commissionOptionSpecs);
     visit(L"Claim", claimOptionSpecs);
+    visit(L"HomeOrders", orderOptionSpecs);
     visit(L"Diagnostics", diagnosticSpecs);
 }
 struct SwitchField {
@@ -726,6 +737,7 @@ std::optional<std::wstring> optionValue(const TaskOptions& options, const Option
     if(spec.id==OptionId::StartStopKey)return options.startStopKey?optionChoiceLabel(spec.id,options.startStopKey):L"None";
     if (spec.id == OptionId::CommissionStage)
         return options.commission.stage;
+    if (spec.id == OptionId::TeleportPoint) return options.debug.teleportPoint;
     if (spec.id == OptionId::TreasurePresence) return unit_interval::format(options.minigames.treasureOptions.presenceThreshold);
     if (const auto* text = options.text(spec.id))
         return encodeText(*text);
@@ -838,6 +850,8 @@ AppSettings loadAppSettings() {
                 options.setText(spec.id, decodeText(*raw));
             else if (spec.id == OptionId::TreasurePresence) {
                 if (const auto n = readThreshold(*raw)) options.minigames.treasureOptions.presenceThreshold = *n;
+            } else if (spec.id == OptionId::TeleportPoint) {
+                options.debug.teleportPoint = std::wstring(trim(*raw));
             } else if (spec.id == OptionId::CommissionStage) {
                 const auto selected = trim(*raw);
                 for (auto c : commissionChoices)

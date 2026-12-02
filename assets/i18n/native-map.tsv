@@ -1,0 +1,18 @@
+source	en	ja	ko	es	zh-TW
+正在核对地图画面	Checking the map view	マップ画面を確認中	지도 화면 확인 중	Comprobando la vista del mapa	正在核對地圖畫面
+正在操作地图	Navigating the map	マップを操作中	지도 조작 중	Navegando por el mapa	正在操作地圖
+正在比对地图地形	Matching terrain to the map	マップの地形を照合中	지도 지형 대조 중	Comparando el terreno con el mapa	正在比對地圖地形
+地图定位组件或区域数据不可用，请在功能组件中修复。	Map localization or region data is unavailable. Repair the map component in Components.	マップ測位機能または地域データを利用できません。機能コンポーネントから修復してください。	지도 위치 인식 또는 지역 데이터를 사용할 수 없습니다. 기능 구성 요소에서 지도 구성 요소를 복구하세요.	La localización o los datos regionales no están disponibles. Repara el componente de mapas en Componentes.	地圖定位元件或區域資料無法使用，請在功能元件中修復。
+地图不在目录中。	This map is absent from the catalogue.	このマップは一覧にありません。	지도 목록에 없는 지역입니다.	El mapa no figura en el catálogo.	地圖不在目錄中。
+未能确认地图操作。	The map action could not be verified.	マップの操作結果を確認できませんでした。	지도 조작 결과를 확인할 수 없습니다.	No se pudo verificar la acción en el mapa.	未能確認地圖操作。
+当前地图为{0}，X={1}，Z={2}，朝向{3}°。	Current map: {0}. X={1}, Z={2}, heading {3}°.	現在のマップは{0}です。X={1}、Z={2}、向き{3}°。	현재 지도는 {0}입니다. X={1}, Z={2}, 방향 {3}°.	Mapa actual: {0}. X={1}, Z={2}, orientación {3}°.	目前地圖為{0}，X={1}，Z={2}，朝向{3}°。
+已确认区域地图	Region map verified	地域マップを確認しました	지역 지도 확인 완료	Mapa regional verificado	已確認區域地圖
+地图定位组件初始化超时	The map localization component timed out during initialization.	マップ測位機能の初期化がタイムアウトしました。	지도 위치 인식 구성 요소 초기화 시간이 초과되었습니다.	La inicialización de la localización del mapa agotó el tiempo de espera.	地圖定位元件初始化逾時
+地图定位组件无法读取底图或处理画面，请在功能组件中修复。	The map component could not load an atlas or process the image. Repair it in Components.	地図データの読み込みまたは画像処理に失敗しました。機能コンポーネントから修復してください。	지도 구성 요소에서 바탕 지도를 읽거나 이미지를 처리할 수 없습니다. 기능 구성 요소에서 복구하세요.	El componente no pudo cargar un atlas o procesar la imagen. Repáralo en Componentes.	地圖定位元件無法讀取底圖或處理畫面，請在功能元件中修復。
+地图「{0}」尚未解锁。	The map {0} is still locked.	マップ「{0}」は未解放です。	지도 ‘{0}’이(가) 아직 해금되지 않았습니다.	El mapa {0} aún está bloqueado.	地圖「{0}」尚未解鎖。
+传送点「{0}」未解锁或仅支持追踪。	The waypoint {0} is locked or only supports tracking.	「{0}」は未解放か、追跡のみ可能です。	‘{0}’ 지점이 잠겨 있거나 추적만 가능합니다.	El punto {0} está bloqueado o solo permite el seguimiento.	傳送點「{0}」未解鎖或僅支援追蹤。
+未能确认传送到「{0}」。	Could not verify arrival at {0}.	「{0}」への到着を確認できませんでした。	‘{0}’ 지점 도착을 확인할 수 없습니다.	No se ha podido confirmar la llegada a {0}.	未能確認傳送到「{0}」。
+已传送至「{0}」。当前地图为{1}，X={2}，Z={3}，朝向{4}°。	Arrived at {0} on {1}. X={2}, Z={3}, heading {4}°.	「{0}」に到着しました。現在のマップは{1}、X={2}、Z={3}、向きは{4}°です。	‘{0}’에 도착했습니다. 현재 지도는 {1}이며 X={2}, Z={3}, 방향은 {4}°입니다.	Has llegado a {0} en {1}. X={2}, Z={3}, orientación {4}°.	已傳送至「{0}」。目前地圖為{1}，X={2}，Z={3}，朝向{4}°。
+请重新选择有效的目标传送点。	Please select a valid destination waypoint.	有効なワープ先を選び直してください。	유효한 순간이동 지점을 다시 선택하세요.	Selecciona un punto de destino válido.	請重新選擇有效的目標傳送點。
+无法确认地图或玩家位置。	Could not verify the map or player position.	マップまたはプレイヤーの位置を確認できませんでした。	지도 또는 플레이어 위치를 확인할 수 없습니다.	No se ha podido verificar el mapa o la posición del jugador.	無法確認地圖或玩家位置。
+地图定位内存不足。	Not enough memory to localize the map.	マップ測位のメモリが不足しています。	지도 위치를 확인할 메모리가 부족합니다.	No hay memoria suficiente para localizar el mapa.	地圖定位記憶體不足。

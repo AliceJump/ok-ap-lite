@@ -57,8 +57,10 @@ constexpr UINT kForegroundChanged = WM_APP + 1;
 constexpr UINT kTrayCallback = WM_APP + 2;
 constexpr UINT kShowPanel = WM_APP + 3;
 constexpr UINT kLayerLayout = WM_APP + 27;
-constexpr UINT kCliRun = WM_APP + 90, kCliStatus = WM_APP + 91;
-constexpr UINT kCliPrepare=WM_APP+92, kCliTrigger=WM_APP+93, kTriggerCallerGone=WM_APP+94;
+constexpr UINT kLegacyCliRun=WM_APP+90, kCliStatus=WM_APP+91, kLegacyCliPrepare=WM_APP+92;
+constexpr UINT kCliTrigger=WM_APP+93, kTriggerCallerGone=WM_APP+94;
+constexpr UINT kCliRun=WM_APP+122, kCliPrepare=WM_APP+123;
+constexpr INT_PTR cliProtocol=3;
 constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
@@ -409,12 +411,15 @@ struct Overlay {
         const bool permitRhythm=!dailyRun.job() && effective.minigame && options.minigames.rhythm;
         const auto binding = screen.bind(game,permitRhythm);
         const bool rhythmOnly=binding==BindResult::rhythmOnly;
-        const bool qtIndependent=binding==BindResult::capturePending && dailyRun.job()==6 &&
+        const bool qtIndependent=binding==BindResult::capturePending && dailyRun.job()==jobs::interaction &&
                                  device::hasInteractionChild(game);
         if(binding==BindResult::capturePending && !qtIndependent) {
             // The device still owns this target and may be waiting for its next compositor frame.
             // Release due physical input without discarding the asynchronous capture session.
             auto delay=gameplay.pendingFrame(screen,keys,options,now);
+#if !defined(OKAP_STARTER)
+            dailyRun.waitingForCapture(now);
+#endif
             if(const auto due=dailyRun.releaseDue(keys,screen,now)) delay=std::min(delay,due);
             schedule(delay);
             return;
@@ -1005,7 +1010,7 @@ void manageDevice(OptionId id) {
 }
 
 UINT startJob(int job,bool menuToggle,unsigned hours=0) {
-    if (app.onlyTrigger || job<1 || job>8 || (menuToggle && job>4 && !app.debug)) return 0;
+    if (app.onlyTrigger || !jobs::valid(job) || (menuToggle && jobs::debug(job) && !app.debug)) return 0;
     if (app.dailyRun.job()) {
         if (!menuToggle || app.dailyRun.job()!=job) return 0;
         stopJob(L"任务已停止",3);
@@ -1067,7 +1072,7 @@ UINT runForwardedTrigger(int id,DWORD caller) {
     return app.jobSerial;
 }
 int prepareCli(int jobOrNegativeTrigger) {
-    if(!jobOrNegativeTrigger || jobOrNegativeTrigger>8 || app.dailyRun.job() || app.onlyTrigger || app.launcher.pending())return 3;
+    if(!jobOrNegativeTrigger || jobOrNegativeTrigger>jobs::teleport || app.dailyRun.job() || app.onlyTrigger || app.launcher.pending())return 3;
     components::Mask need{};
     if(jobOrNegativeTrigger>0)need=components::forJob(jobOrNegativeTrigger,app.options,app.language);
     else {
@@ -1148,7 +1153,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.layerMode = !app.headless && app.overlayPrefs.enabled ? LayerMode::locked : LayerMode::off;
             app.layer.setPosition(app.overlayPrefs.position);
             SetPropW(hwnd,L"OkAp.NativeJobs",reinterpret_cast<HANDLE>(1));
-            SetPropW(hwnd,L"OkAp.JobProtocol",reinterpret_cast<HANDLE>(2));
+            SetPropW(hwnd,L"OkAp.JobProtocol",reinterpret_cast<HANDLE>(cliProtocol));
             if(app.onlyTrigger && (components::forTask(app.onlyTrigger,app.options,app.language)&~app.installedComponents)) {
                 app.exitCode=5;PostMessageW(hwnd,WM_CLOSE,0,0);return 0;
             }
@@ -1306,6 +1311,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case kRunOneTime: return startJob(static_cast<int>(w),true);
         case kCliRun: return l>=0 && l<=12 ? startJob(static_cast<int>(w),false,static_cast<unsigned>(l)) : 0;
+        case kLegacyCliRun:
+            return l>=0 && l<=12 ? startJob(jobs::fromLegacy(static_cast<int>(w)),false,static_cast<unsigned>(l)) : 0;
+        case kLegacyCliPrepare:
+            return prepareCli(jobs::fromLegacy(static_cast<int>(static_cast<INT_PTR>(w))));
         case kCliPrepare: return prepareCli(static_cast<int>(static_cast<INT_PTR>(w)));
         case kCliTrigger: return runForwardedTrigger(static_cast<int>(w),static_cast<DWORD>(l));
         case kTriggerCallerGone:
@@ -1533,19 +1542,22 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
     return DefWindowProcW(hwnd, message, w, l);
 }
 int forwardJob(HWND first,const StartOptions& startup) {
-    if(!GetPropW(first,L"OkAp.JobProtocol"))return 3;
+    const auto protocol=reinterpret_cast<INT_PTR>(GetPropW(first,L"OkAp.JobProtocol"));
+    if(protocol!=2 && protocol!=cliProtocol)return 3;
+    const int peerJob=protocol==2 ? jobs::toLegacy(startup.job) : startup.job;
+    if(startup.job && !peerJob)return 3;
     DWORD pid{};GetWindowThreadProcessId(first,&pid);
     HANDLE owner=OpenProcess(SYNCHRONIZE,FALSE,pid);
     if(!owner)return 1;
     struct Close {HANDLE h;~Close(){CloseHandle(h);}} close{owner};
     AllowSetForegroundWindow(pid);
-    const int selection=startup.job ? startup.job : -startup.triggerId;
+    const int selection=peerJob ? peerJob : -startup.triggerId;
     const auto deadline=GetTickCount64()+15000;
     HWND target=first;
     for(;;) {
         DWORD current{};DWORD_PTR ready{};
-        if(target && GetWindowThreadProcessId(target,&current) && current==pid && GetPropW(target,L"OkAp.JobProtocol") &&
-           SendMessageTimeoutW(target,kCliPrepare,static_cast<WPARAM>(static_cast<INT_PTR>(selection)),0,SMTO_ABORTIFHUNG,2000,&ready)) {
+        if(target && GetWindowThreadProcessId(target,&current) && current==pid && reinterpret_cast<INT_PTR>(GetPropW(target,L"OkAp.JobProtocol"))==protocol &&
+           SendMessageTimeoutW(target,protocol==2?kLegacyCliPrepare:kCliPrepare,static_cast<WPARAM>(static_cast<INT_PTR>(selection)),0,SMTO_ABORTIFHUNG,2000,&ready)) {
             if(ready==1)break;
             if(ready!=2)return ready==5 ? 5 : 3;
         }
@@ -1553,8 +1565,8 @@ int forwardJob(HWND first,const StartOptions& startup) {
         target=FindWindowW(kClass,nullptr);
     }
     DWORD_PTR serial{};
-    const UINT msg=startup.job ? kCliRun : kCliTrigger;
-    const WPARAM id=static_cast<WPARAM>(startup.job ? startup.job : startup.triggerId);
+    const UINT msg=peerJob ? (protocol==2?kLegacyCliRun:kCliRun) : kCliTrigger;
+    const WPARAM id=static_cast<WPARAM>(peerJob ? peerJob : startup.triggerId);
     const LPARAM parameter=startup.job ? startup.timeoutHours : GetCurrentProcessId();
     if(!SendMessageTimeoutW(target,msg,id,parameter,SMTO_ABORTIFHUNG,5000,&serial) || !serial)return 3;
     if(startup.job && !startup.exitAfter)return 0;

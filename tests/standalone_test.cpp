@@ -69,6 +69,10 @@ DWORD WINAPI work(void* argument) {
         check(!FindWindowW(L"UnityWndClass",nullptr),"the private desktop must have no game");
         { Child invalid(c.exe,L"-h -t 99",c.name); check(invalid.finish()==2,"invalid CLI succeeded"); }
         { Child help(c.exe,L"-h --help",c.name); check(help.finish()==0,"noninteractive help failed"); }
+        for (const auto* selector:{L"HomeOrderTask",L"TestTeleportTask"}) {
+            Child missing(c.exe,std::wstring(L"--headless --exit --task ")+selector,c.name);
+            check(missing.finish()==5,"new optional job started without its required component");
+        }
         { Child missing(c.exe,L"-h -t 2 -e",c.name); check(missing.finish()==5,"missing component in a headless job must not prompt or idle"); }
         {
             Child app(c.exe,L"",c.name);

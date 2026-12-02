@@ -39,6 +39,7 @@ public:
     void releasePixels();
     void release();
     RECT screenRect(Rect region) const;
+    bool moveCursor(Point point);
     ClickResult press(Point point);
     bool scroll(Point point, int notches);
     ClickResult releaseButton();

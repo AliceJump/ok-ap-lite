@@ -19,6 +19,7 @@ PACKAGES = [
     ("ocr-ko", "韩文识别"),
     ("ocr-regex", "名称匹配规则"),
     ("ui-locales", "其他界面语言"),
+    ("maps", "地图定位与传送"),
 ]
 BLOCK = 256 * 1024
 

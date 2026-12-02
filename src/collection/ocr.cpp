@@ -31,14 +31,16 @@ struct Crop {
         return lang == l && scale == s && r.x == im.rect.x && r.y == im.rect.y && r.w == im.rect.w &&
                r.h == im.rect.h;
     }
-    bool stillVisible(Image im, const std::vector<OcrLine>& lines) const {
+    bool stillVisible(Image im, const std::vector<OcrLine>& lines, bool exact) const {
         int changed = 0;
         for (int y = 0; y < r.h; ++y) {
             auto* a = pixels.data() + r.w * y;
             auto* b = im.pixels + im.stride * y;
             for (int x = 0; x < r.w; ++x)
-                if ((a[x] ^ b[x]) & 0xffffff)
+                if ((a[x] ^ b[x]) & 0xffffff) {
+                    if (exact) return false;
                     ++changed;
+                }
         }
         if (!changed)
             return true;
@@ -189,6 +191,12 @@ void GameOcr::cancel() {
     collection::releaseRules();
 }
 OcrResult GameOcr::read(Image source, CollectionLanguage lang, double scale) {
+    return readSource(source,lang,scale,false);
+}
+OcrResult GameOcr::readExact(Image source, CollectionLanguage lang, double scale) {
+    return readSource(source,lang,scale,true);
+}
+OcrResult GameOcr::readSource(Image source, CollectionLanguage lang, double scale, bool exact) {
     if (!source || !std::isfinite(scale) || scale <= 0 || source.rect.w < 1 || source.rect.h < 1 ||
         source.stride < source.rect.w || source.rect.w > 16384 || source.rect.h > 16384)
         return {};
@@ -210,7 +218,7 @@ OcrResult GameOcr::read(Image source, CollectionLanguage lang, double scale) {
         }
         if (i->result.status == OcrStatus::unavailable && now - i->at < idle)
             return i->result;
-        if (now - i->at <= reuse && i->crop->stillVisible(source, i->result.lines))
+        if (now - i->at <= reuse && i->crop->stillVisible(source, i->result.lines, exact))
             return i->result;
         i = state.results.erase(i);
     }

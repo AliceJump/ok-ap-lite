@@ -21,11 +21,11 @@ std::optional<Message> Events::start(unsigned serial, int job, const diagnostics
     round_ = 0;
     std::wstring text;
     switch (job) {
-    case 1: text = i18n::tr(L"开始执行日常任务"); break;
-    case 5: return {}; // the upstream screenshot task only notifies when saving finishes
-    case 6: text = i18n::format(L"测试输入方式：{0}", {optionChoiceLabel(OptionId::DebugMethod, int(options.method))}); break;
-    case 7: text = i18n::tr(options.autoOverlay ? L"颜色带检测已开始，覆盖层正在画框" : L"颜色带检测已开始，覆盖层未开启"); break;
-    case 8: text = i18n::format(L"开始导航前往{0}", {i18n::tr(optionChoiceLabel(OptionId::DebugPage, int(options.target)))}); break;
+    case jobs::daily: text = i18n::tr(L"开始执行日常任务"); break;
+    case jobs::screenshot: return {}; // the upstream screenshot task only notifies when saving finishes
+    case jobs::interaction: text = i18n::format(L"测试输入方式：{0}", {optionChoiceLabel(OptionId::DebugMethod, int(options.method))}); break;
+    case jobs::bands: text = i18n::tr(options.autoOverlay ? L"颜色带检测已开始，覆盖层正在画框" : L"颜色带检测已开始，覆盖层未开启"); break;
+    case jobs::navigation: text = i18n::format(L"开始导航前往{0}", {i18n::tr(optionChoiceLabel(OptionId::DebugPage, int(options.target)))}); break;
     default: text = i18n::tr(L"任务已开始"); break;
     }
     return Message{title(job), std::move(text), false, true};

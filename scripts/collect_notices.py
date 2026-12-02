@@ -30,10 +30,12 @@ SOURCE_DOCS = {
     "src/jenga/vision/licenses/zlib.txt": "licenses/opencv/zlib.txt",
     "third_party/notices/OpenCV-license-change.txt": "licenses/opencv/OpenCV-license-change.txt",
     "third_party/notices/OpenCV-module-source-notices.txt": "licenses/opencv/OpenCV-module-source-notices.txt",
+    "src/map/vision/licenses/OpenCV-map-module-notices.txt": "licenses/opencv/OpenCV-map-module-notices.txt",
+    "third_party/notices/OpenCC.txt": "licenses/opencc/LICENSE.txt",
     "third_party/notices/ok-script-3.0.14.txt": "licenses/ok-script/LICENSE.txt",
 }
 OPENCV = "49486f61fb25722cbcf586b7f4320921d46fb38e"
-UPSTREAM = "be97f3f2f7f6dba55f2ac1d3f07091fa7f04f3ca"
+UPSTREAM = "10da24a4fef70eb3fb0861b6f414064fdec557db"
 
 
 def digest(data):

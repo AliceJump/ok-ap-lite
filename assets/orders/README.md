@@ -1,0 +1,3 @@
+The order labels and source patterns come from the game assistant's six-locale home-order dictionary. [Source dictionary](https://github.com/longer-sausage/ok-ap/blob/10da24a4fef70eb3fb0861b6f414064fdec557db/assets/lang/home_order.json)
+
+The two TSV files are the text exports of OpenCC 1.2.0's `TSCharacters.ocd2` and `TSPhrases.ocd2`. To regenerate an export, use `opencc_dict -i TSCharacters.ocd2 -o TSCharacters.tsv -f ocd2 -t text` and repeat with `TSPhrases`. The build turns the default alternatives and longest matching phrases into read-only tables for the optional order reader. [OpenCC license](../../third_party/notices/OpenCC.txt)

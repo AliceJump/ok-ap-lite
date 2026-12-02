@@ -1,0 +1,3 @@
+These recorded order, material, and workshop images come from the upstream home-order regression suite at commit `10da24a4fef70eb3fb0861b6f414064fdec557db`. The tests place each crop back at its original position on a 1920 × 1080 canvas. The Japanese fixtures are read through the installed native text detector and recognizer. [Upstream fixtures](https://github.com/longer-sausage/ok-ap/tree/10da24a4fef70eb3fb0861b6f414064fdec557db/tests/fixtures/home_orders)
+
+`board-marker.png` is the 110 × 109 crop at (35, 897) of the upstream order-board screenshot. It includes the annotated board indicator and its surrounding pixels. [Original screenshot](https://github.com/longer-sausage/ok-ap/blob/10da24a4fef70eb3fb0861b6f414064fdec557db/ok_templates/screenshot_20261202_023352.png)

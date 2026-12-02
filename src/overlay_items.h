@@ -24,7 +24,7 @@ inline std::vector<Entry> pageEntries(PanelPage page, bool debug) {
         for (const auto& task : trayTasks)
             result.push_back({task.id, task.name, task.shortName, task.description, task.group, Kind::trigger});
     } else if (page == PanelPage::daily) {
-        const std::size_t count = debug ? std::size(panel::dailyItems) : 4;
+        const std::size_t count = panel::dailyItemCount(debug);
         for (std::size_t i = 0; i < count; ++i) {
             const auto& t = panel::dailyItems[i];
             result.push_back({t.id, t.name, t.name, t.help, t.group, Kind::daily});

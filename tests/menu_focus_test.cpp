@@ -492,8 +492,13 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
                 visibleSubmenu() == side,
             "editing a blacklist lost text or its side window");
     cycle(PanelPage::daily, L"日常");
-    require(GetDlgItem(root, firstDailyId + 3) && !GetDlgItem(root, 201) && !GetDlgItem(root, firstDailyId + 4),
+    require(GetDlgItem(root, firstDailyId + 4) && !GetDlgItem(root, 201) && !GetDlgItem(root, firstDailyId + 5),
             "production daily page mixed debug jobs or trigger tasks");
+    SendDlgItemMessageW(root, firstDailyId+4, WM_KEYDOWN, VK_RIGHT, 0);
+    side=visibleSubmenu();
+    require(side && !state.options.submitNormalOrders,"incorrect ordinary order default");
+    SendMessageW(requiredRow(side,static_cast<int>(OptionId::HomeOrderNormal)),BM_CLICK,0,0);
+    require(state.options.submitNormalOrders,"order settings not routed from production menu");
     SendDlgItemMessageW(root, firstDailyId + 2, WM_KEYDOWN, VK_RIGHT, 0);
     side = visibleSubmenu();
     require(side && GetWindow(side, GW_OWNER) == root, "commission side options not owned by the root");
@@ -565,7 +570,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     RECT headerBefore = windowBounds(header), fixed[4]{};
     for (int i = 0; i < 4; ++i)
         fixed[i] = windowBounds(footer[i]);
-    require(!IsWindowVisible(requiredRow(root, firstDailyId + 7)), "test viewport did not require body scrolling");
+    require(!IsWindowVisible(requiredRow(root, firstDailyId + 9)), "test viewport did not require body scrolling");
     SendMessageW(root, WM_VSCROLL, SB_BOTTOM, 0);
     permanent();
     RECT headerAfter = windowBounds(header);
@@ -574,10 +579,21 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
         auto r = windowBounds(footer[i]);
         require(EqualRect(&fixed[i], &r), "scroll moved permanent command");
     }
-    auto tail = windowBounds(requiredRow(root, firstDailyId + 7));
-    require(IsWindowVisible(requiredRow(root, firstDailyId + 7)) && tail.top >= headerAfter.bottom &&
+    auto tail = windowBounds(requiredRow(root, firstDailyId + 9));
+    require(IsWindowVisible(requiredRow(root, firstDailyId + 9)) && tail.top >= headerAfter.bottom &&
                 tail.bottom <= fixed[0].top,
             "last daily row is obscured by fixed controls");
+    SendDlgItemMessageW(root,firstDailyId+9,WM_KEYDOWN,VK_RIGHT,0);
+    side=visibleSubmenu();
+    sideClick(static_cast<int>(OptionId::TeleportPoint));
+    const auto waypoints=optionChoices(OptionId::TeleportPoint);
+    const auto home=std::find_if(waypoints.begin(),waypoints.end(),[](auto& p){return std::wstring_view(p.group)==L"家园";});
+    require(home!=waypoints.end(),"home map group missing");
+    sideClick(groupBase+home->value);
+    sideClick(valueBase+home->value);
+    require(state.options.debug.teleportPoint==lite::waypoints::destinations[home->value].key &&
+            std::wstring_view(state.options.choiceLabel(OptionId::TeleportPoint))==home->label,"teleport did not retain stable ID");
+    SendDlgItemMessageW(side,static_cast<int>(OptionId::TeleportPoint),WM_KEYDOWN,VK_ESCAPE,0);
     SendMessageW(root, WM_MOUSEWHEEL, MAKEWPARAM(0, 8 * WHEEL_DELTA), 0);
     require(IsWindowVisible(requiredRow(root, firstDailyId)), "body did not scroll back to beginning");
     state.commands.runningOneTime = 2;

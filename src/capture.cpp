@@ -244,25 +244,25 @@ RECT ScreenReader::screenRect(Rect r) const {
             origin_.x + MulDiv(r.x + r.w, client_.cx, 1920), origin_.y + MulDiv(r.y + r.h, client_.cy, 1080)};
 }
 
-ClickResult ScreenReader::press(Point p) {
-    if (pressed_ || originalCursor_ || previewOnly_ || !referenceAspect_ || !stillCurrent() || p.x < 0 ||
-        p.x >= 1920 || p.y < 0 || p.y >= 1080)
-        return ClickResult::skipped;
-    const int x = MulDiv(p.x, client_.cx, 1920);
-    const int y = MulDiv(p.y, client_.cy, 1080);
-    const POINT screenPoint{origin_.x + x, origin_.y + y};
-    if (GetAncestor(WindowFromPoint(screenPoint), GA_ROOT) != game_) return ClickResult::skipped;
-    // Match the regular interaction backend: Unity reads the cursor in addition
-    // to the posted client coordinates. Restore it only if the user hasn't moved.
+bool ScreenReader::moveCursor(Point p) {
+    if (pressed_ || previewOnly_ || !referenceAspect_ || !stillCurrent() ||
+        p.x<0 || p.x>=1920 || p.y<0 || p.y>=1080) return false;
+    const POINT target{origin_.x+MulDiv(p.x,client_.cx,1920),origin_.y+MulDiv(p.y,client_.cy,1080)};
     POINT previous{};
-    if (!GetCursorPos(&previous) || !SetCursorPos(screenPoint.x, screenPoint.y)) return ClickResult::skipped;
-    originalCursor_ = previous;
-    clickCursor_ = screenPoint;
-    const LPARAM position = MAKELPARAM(x, y);
-    if (!stillCurrent()) {
-        finishCursorMove();
-        return ClickResult::skipped;
-    }
+    if (GetAncestor(WindowFromPoint(target),GA_ROOT)!=game_ || !GetCursorPos(&previous)) return false;
+    // If the user takes the pointer back during a drag, stop moving it.
+    if (originalCursor_ && (previous.x!=clickCursor_.x || previous.y!=clickCursor_.y)) return false;
+    if (!SetCursorPos(target.x,target.y)) return false;
+    if (!originalCursor_) originalCursor_=previous;
+    clickCursor_=target;
+    if (stillCurrent()) return true;
+    finishCursorMove();
+    return false;
+}
+
+ClickResult ScreenReader::press(Point p) {
+    if (originalCursor_ || !moveCursor(p)) return ClickResult::skipped;
+    const LPARAM position=MAKELPARAM(clickCursor_.x-origin_.x,clickCursor_.y-origin_.y);
     DWORD pid{};
     const DWORD thread = GetWindowThreadProcessId(game_, &pid);
     if (thread && PostMessageW(game_, WM_LBUTTONDOWN, MK_LBUTTON, position)) {

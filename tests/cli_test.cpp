@@ -1,4 +1,5 @@
 #include "command_line.h"
+#include "job_numbers.h"
 #include "tray_panel.h"
 #include <cstdio>
 #include <initializer_list>
@@ -28,10 +29,12 @@ int main() {
         {L"src.tasks.onetime.home_daily_task.HomeDailyTask", L"家园每日", 2},
         {L"src.tasks.onetime.commission_daily_task.CommissionDailyTask", L"委托每日", 3},
         {L"src.tasks.onetime.claim_daily_task.ClaimDailyTask", L"每日收菜", 4},
-        {L"src.tasks.test.test_screenshot_task.TestScreenshotTask", L"截图测试", 5},
-        {L"src.tasks.test.test_interaction_task.TestInteractionTask", L"输入方式测试", 6},
-        {L"src.tasks.test.test_treasure_band_task.TestTreasureBandTask", L"颜色带检测", 7},
-        {L"src.tasks.test.test_ui_navigate_task.TestUINavigateTask", L"UI导航测试", 8},
+        {L"src.tasks.onetime.home_order_task.HomeOrderTask", L"一键家园订单", 5},
+        {L"src.tasks.test.test_screenshot_task.TestScreenshotTask", L"截图测试", 6},
+        {L"src.tasks.test.test_interaction_task.TestInteractionTask", L"输入方式测试", 7},
+        {L"src.tasks.test.test_treasure_band_task.TestTreasureBandTask", L"颜色带检测", 8},
+        {L"src.tasks.test.test_ui_navigate_task.TestUINavigateTask", L"UI导航测试", 9},
+        {L"src.tasks.test.test_teleport_task.TestTeleportTask", L"传送测试", 10},
     };
     for (const auto& entry : jobs) {
         const auto number = std::to_wstring(entry.target);
@@ -41,6 +44,11 @@ int main() {
                   "one-time index, upstream module path or display name");
         }
     }
+    check(parse({L"tool", L"-t", L"00010"}).job==10 && !parse({L"tool",L"-t",L"11"}).valid &&
+          parse({L"tool",L"--task=農園の注文を一括納品"}).job==5 &&
+          parse({L"tool",L"--task=Prueba de teletransporte"}).job==10,"two-digit task and translated names");
+    check(lite::jobs::fromLegacy(5)==6 && lite::jobs::fromLegacy(8)==9 && lite::jobs::toLegacy(5)==0 &&
+          lite::jobs::toLegacy(10)==0 && lite::jobs::toLegacy(7)==6,"older tray must not dispatch a different task");
     const Entry triggers[]{
         {L"src.tasks.trigger.auto_combat_task.AutoCombatTask", L"自动战斗", kCombatId},
         {L"src.tasks.trigger.skip_dialog_task.SkipDialogTask", L"跳剧情", kDialogId},
@@ -59,11 +67,11 @@ int main() {
     }
     check(parse({L"tool", L"--task=old.install.hOmEdAiLyTaSk"}).job == 2,
           "renamed module resolves by stable class");
-    check(parse({L"tool", L"-t", L" TestScreenshot "}).job == 5,
+    check(parse({L"tool", L"-t", L" TestScreenshot "}).job == 6,
           "unique partial class and surrounding whitespace");
-    check(parse({L"tool", L"-t", L"交互测试"}).job == 6 &&
-          parse({L"tool", L"-t", L"宝箱条带测试"}).job == 7 &&
-          parse({L"tool", L"-t", L"界面导航测试"}).job == 8, "native tray labels");
+    check(parse({L"tool", L"-t", L"交互测试"}).job == 7 &&
+          parse({L"tool", L"-t", L"宝箱条带测试"}).job == 8 &&
+          parse({L"tool", L"-t", L"界面导航测试"}).job == 9, "native tray labels");
     check(parse({L"tool", L"-t=Home Daily"}).job == 2 &&
           parse({L"tool", L"-t", L"cOmMiSsIoN DaIlY"}).job == 3 &&
           parse({L"tool", L"-he", L"--task=007"}).job == 7, "English and attached forms");
@@ -72,7 +80,7 @@ int main() {
           parse({L"tool", L"-ht", L"自動戦闘"}).triggerId == kCombatId &&
           parse({L"tool", L"-ht", L"Star Link Assist"}).triggerId == kStarId,
           "localized and unique partial trigger aliases");
-    for (const auto* invalid : {L"0", L"-1", L"9", L"111", L"名称", L"", L"  ", L"Task", L"Daily", L"每日", L"自动"})
+    for (const auto* invalid : {L"0", L"-1", L"11", L"111", L"名称", L"", L"  ", L"Task", L"Daily", L"每日", L"自动"})
         check(!parse({L"tool", L"--headless", L"--task", invalid}).valid,
               "out-of-range, unknown or ambiguous selector accepted");
     check(parse({L"tool", L"-t1", L"--timeout-hours=12"}).timeoutHours == 12 &&
@@ -85,7 +93,7 @@ int main() {
           !parse({L"tool", L"--task", L"2", L"-t1"}).valid &&
           parse({L"tool", L"--help"}).help && !parse({L"tool", L"-h"}).help,
           "missing values, conflicting task selectors and help");
-    for (const auto* component : {L"runtime", L"vision", L"ocr-core", L"ocr-main", L"ocr-ko", L"ocr-regex", L"ui-locales", L"all"}) {
+    for (const auto* component : {L"runtime", L"vision", L"ocr-core", L"ocr-main", L"ocr-ko", L"ocr-regex", L"ui-locales", L"maps", L"all"}) {
         const auto install = parse({L"tool", L"--install-component", component, L"--package-dir",
                                     L"D:\\离线 组件", L"-h"});
         check(install.valid && install.installComponent == component && install.headless &&

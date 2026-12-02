@@ -99,6 +99,7 @@ Value minigames(Input& input) {
     return target;
 }
 int choice(OptionId id, const std::wstring& raw) {
+    if (id == OptionId::TeleportPoint) return waypoints::indexOf(raw);
     if (id == OptionId::StartStopKey && raw == L"None")
         return 0;
     if (id == OptionId::DebugPage) {
@@ -117,7 +118,8 @@ int choice(OptionId id, const std::wstring& raw) {
                                          L"page_shop",
                                          L"page_active",
                                          L"page_big_month_card",
-                                         L"page_login"};
+                                         L"page_login",
+                                         L"page_home_order"};
         for (size_t i = 0; i < std::size(names); ++i)
             if (raw == names[i])
                 return static_cast<int>(i) + 1;
@@ -217,6 +219,8 @@ bool collectTasks(Input& input, Value& daily) {
     options(daily, dailyOptionSpecs);
     options(input.task(L"CommissionDailyTask"), commissionOptionSpecs);
     options(input.task(L"ClaimDailyTask"), claimOptionSpecs);
+    options(input.task(L"HomeOrderTask"), orderOptionSpecs);
+    options(input.task(L"TestTeleportTask"), diagnosticSpecs, int(OptionId::TeleportPoint), int(OptionId::TeleportPoint));
     options(input.task(L"TestScreenshotTask"), diagnosticSpecs, int(OptionId::DebugShotDelay),
             int(OptionId::DebugShotDelay));
     options(input.task(L"TestInteractionTask"), diagnosticSpecs, int(OptionId::DebugMethod),

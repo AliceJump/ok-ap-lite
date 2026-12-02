@@ -4,7 +4,7 @@ ok-ap-lite 的项目许可为 GNU Affero General Public License v3。GitHub Rele
 
 ## 上游项目和素材
 
-本项目从 `longer-sausage/ok-ap` 的固定提交 `be97f3f2f7f6dba55f2ac1d3f07091fa7f04f3ca` 移植游戏任务、识别方法和配置。模板、回归画面和游戏标识中涉及的游戏作品，其权利归对应权利人所有。[上游源码与贡献者](https://github.com/longer-sausage/ok-ap/tree/be97f3f2f7f6dba55f2ac1d3f07091fa7f04f3ca) · [上游许可](https://github.com/longer-sausage/ok-ap/blob/be97f3f2f7f6dba55f2ac1d3f07091fa7f04f3ca/LICENSE)
+本项目从 `longer-sausage/ok-ap` 的固定提交 `10da24a4fef70eb3fb0861b6f414064fdec557db` 移植游戏任务、识别方法和配置。模板、回归画面和游戏标识中涉及的游戏作品，其权利归对应权利人所有。[上游源码与贡献者](https://github.com/longer-sausage/ok-ap/tree/10da24a4fef70eb3fb0861b6f414064fdec557db) · [上游许可](https://github.com/longer-sausage/ok-ap/blob/10da24a4fef70eb3fb0861b6f414064fdec557db/LICENSE)
 
 上游的自动化框架是 ok-script。原生移植参考了它的任务接口、截图与配置约定。感谢 ok-oldking 及贡献者。`ok-script 3.0.14` 的发布方文本为 Apache License 2.0 加 Commons Clause v1.0 和附加条款。托盘菜单的操作和动效参考了 AliceJump 的 codex-muti。[ok-script 项目](https://github.com/ok-oldking/ok-script) · [该版本框架声明](third_party/notices/ok-script-3.0.14.txt) · [codex-muti](https://github.com/AliceJump/codex-muti)
 
@@ -31,3 +31,7 @@ ok-ap-lite 的项目许可为 GNU Affero General Public License v3。GitHub Rele
 Windows 发布流程使用 MSVC。使用仓库支持的 Zig 0.14.1 自行构建时，对应的 LLVM libc++、libc++abi、libunwind、MinGW-w64 和 Zig 运行时代码保留其原有条款。LLVM 文件包含 LLVM exception 和相应旧许可，MinGW-w64 的例外和不同组成部分见其 COPYING。[Zig 固定源码](https://github.com/ziglang/zig/tree/0.14.1) · [各工具链随附声明](third_party/notices/toolchains)
 
 在已准备好依赖的 Windows 构建目录，可单独运行 `python scripts/collect_notices.py --ocr-dir build/ocr --output build/THIRD_PARTY_NOTICES.zip` 重新生成同一套许可附件。
+
+## 家园订单与地图组件
+
+订单名称转换使用 OpenCC 1.2.0 的简繁词条。地图组件使用上游公开的底图、投影和点位，构建时生成参考特征。定位 DLL 使用 OpenCV 的 features2d、FLANN 和 calib3d。[OpenCC 许可](third_party/notices/OpenCC.txt) · [地图视觉模块声明](src/map/vision/licenses/OpenCV-map-module-notices.txt)

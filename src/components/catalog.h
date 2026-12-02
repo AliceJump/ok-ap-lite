@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace lite::components {
-enum class PackId { runtime, vision, ocrCore, ocrMain, ocrKo, ocrRegex, uiLocales };
+enum class PackId { runtime, vision, ocrCore, ocrMain, ocrKo, ocrRegex, uiLocales, maps };
 struct Package {
     PackId id{};
     std::wstring name, asset;

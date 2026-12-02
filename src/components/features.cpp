@@ -1,4 +1,5 @@
 #include "features.h"
+#include "../job_numbers.h"
 #include "../i18n/locale.h"
 #include "../collection/requirements.h"
 namespace lite::components {
@@ -16,7 +17,7 @@ Mask installedMask() {
 }
 std::vector<PackId> asList(Mask mask) {
     std::vector<PackId> out;
-    for(auto id:{PackId::runtime,PackId::vision,PackId::ocrCore,PackId::ocrMain,PackId::ocrKo,PackId::ocrRegex,PackId::uiLocales})
+    for(auto id:{PackId::runtime,PackId::vision,PackId::ocrCore,PackId::ocrMain,PackId::ocrKo,PackId::ocrRegex,PackId::uiLocales,PackId::maps})
         if(mask&bit(id))out.push_back(id);
     return out;
 }
@@ -30,10 +31,12 @@ Mask forTask(int id,const TaskOptions& o,CollectionLanguage language) {
 Mask forJob(int job,const TaskOptions& o,CollectionLanguage lang) {
     Mask mask=runtime();
     // Frame navigation and the daily/shop indicators live in the vision pack.
-    if(job<=4 || job==8)mask|=bit(PackId::vision);
-    if(job==3 || (job==1 && (o.daily.multi || o.daily.commission)) ||
-       (job==6 && o.debug.method!=diagnostics::Method::post && o.debug.method!=diagnostics::Method::foregroundPost))
+    if(job<=jobs::homeOrders || job==jobs::navigation || job==jobs::teleport)mask|=bit(PackId::vision);
+    if(job==jobs::teleport)mask|=bit(PackId::maps);
+    if(job==jobs::commission || (job==jobs::daily && (o.daily.multi || o.daily.commission)) ||
+       (job==jobs::interaction && o.debug.method!=diagnostics::Method::post && o.debug.method!=diagnostics::Method::foregroundPost))
         mask|=ocr(lang,true);
+    if(job==jobs::homeOrders || job==jobs::teleport)mask|=ocr(lang,job==jobs::teleport);
     return mask;
 }
 Mask forField(OptionId id,int value,const TaskOptions& o,CollectionLanguage lang) {

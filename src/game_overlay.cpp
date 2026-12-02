@@ -407,7 +407,7 @@ struct GameOverlay::View {
         if(id>=overlay::groupFirst)return L"›";
         const auto* spec=optionSpec(static_cast<OptionId>(id));
         if(!spec || spec->isToggle())return {};
-        if(spec->editor==EditorKind::choice)return optionChoiceLabel(spec->id,options.get(spec->id));
+        if(spec->editor==EditorKind::choice)return options.choiceLabel(spec->id);
         if(spec->editor==EditorKind::text) {
             const auto* current=options.text(spec->id);return current && !current->empty()?L"已设置":L"编辑";
         }

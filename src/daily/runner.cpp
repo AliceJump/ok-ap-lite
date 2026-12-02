@@ -331,7 +331,9 @@ Tick DailyRunner::step(Frame& f, const DailyOptions& opt, const CommissionOption
 int DailyRunner::runningSubtask() const {
     return state_->phase==State::Phase::run && state_->task<3 ? static_cast<int>(state_->task)+2 : 0;
 }
+void DailyRunner::missingFrame() { state_->home.missingFrame(); }
 void DailyRunner::acknowledge(bool sent) {
+    if (runningSubtask()==2) state_->home.acknowledge(sent);
     if (state_->loginAction)
         state_->switcher.acknowledge(sent);
     if (state_->claimAction)

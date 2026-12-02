@@ -33,11 +33,11 @@ void businessEvents() {
     check(failure && failure->warning && failure->body==L"等待文字识别超时" && !state.finish(1,1,true,L"repeat"),
           "terminal status/failure dedup");
     check(state.report(1,L"写入日常汇总失败").has_value() && !state.report(1,L"写入日常汇总失败"),"report warning once");
-    check(!state.start(2,5,options) && state.finish(2,5,false,L"调试截图已保存"),"one screenshot notification");
+    check(!state.start(2,6,options) && state.finish(2,6,false,L"调试截图已保存"),"one screenshot notification");
     options.method=diagnostics::Method::altClick;
-    check(state.start(3,6,options)->body.find(L"alt_click")!=std::wstring::npos,"interaction diagnostic method");
+    check(state.start(3,7,options)->body.find(L"alt_click")!=std::wstring::npos,"interaction diagnostic method");
     options.target=daily::Page::home;
-    check(state.start(4,8,options)->body.find(L"家园")!=std::wstring::npos,"navigation target");
+    check(state.start(4,9,options)->body.find(L"家园")!=std::wstring::npos,"navigation target");
     check(state.start(5,2,options) && state.finish(5,2,false,L"完成"),"standalone daily task");
     using Event=TreasureEvent;
     for(int i=0;i<10000;++i) check(!state.treasure(Event::none,nullptr),"idle treasure notification");

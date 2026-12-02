@@ -22,6 +22,8 @@
 | --- | --- |
 | 跳剧情、星结、按图标收集、冲刺 | 主程序即可运行。 |
 | 自动战斗和角色管理、音游、宝箱开锁 | 高级任务组件。在同一个托盘进程中启用。 |
+| 一键家园订单 | 高级任务、复杂图像识别、文字检测及所选语种的识别模型。 |
+| 地图传送测试 | 另按需安装「地图定位与传送」及名称匹配组件。可从四张地图共 44 个点位中选择。 |
 | 祖赞卡之梯、日常页面识别 | 高级任务及复杂图像识别组件。 |
 | 物品名称过滤、委托文字、多账号识别 | 文字检测与推理引擎、所选语言的识别模型。需要正则匹配的任务还会列出名称匹配组件。 |
 
@@ -43,9 +45,10 @@
 | 一次性任务 | 执行内容 |
 | --- | --- |
 | 一键日常 | 按家园每日、委托每日、每日收菜的顺序执行已勾选的项目。首次配置默认勾选家园每日。可按账号执行，并生成包含成功、失败、跳过和未处理项目的汇总报告。 |
-| 家园每日 | 进入家园，处理升级提示并领取建筑和牧场产出，完成后回到主界面。 |
+| 家园每日 | 进入家园，建筑、牧场各领取一次。等待收获画面或升级提示，完成后回到主界面。 |
 | 委托每日 | 从基础材料、首领挑战、武备获取三类共 20 关中选择目标。体力足够时重复挑战。默认由助手战斗，也可选择游戏内自动战斗。请先通关目标副本解锁托管，并在游戏设置开启自动领取原初之流宝箱。 |
 | 每日收菜 | 依次领取邮件、免费惊喜盒子、日常与周常活跃、大月卡任务与奖励。商店要求识别已选的限时珍藏和免费领取按钮。「删除已读邮件」可单独关闭。 |
+| 一键家园订单 | 独立运行，默认处理中、高级订单。按库存、递归配方和生产队列预留整单所需材料，在可用建筑并行制作。勾选「提交普通订单」后会提交材料齐全的普通订单。 |
 
 - **从上游导入**会打开目录选择器。选择原版 ok-ap 的目录后可预览能合并的任务开关、参数、账号名单及角色头像数量，确认后只补入本地缺少的项目。账号只导入用户名和任务覆盖。
 - **通用设置**可以启用随助手启动游戏、游戏退出时关闭助手或游戏在后台时静音。后台静音只调整游戏的音频会话。可另外选择 F9 至 F12 作为启停键，或选「无」。增大触发任务之间的等待间隔可以减少扫描频率。
@@ -89,12 +92,14 @@ Windows PowerShell 示例。
 | 编号 | 任务 |
 | --- | --- |
 | 1–4 | 依次为一键日常、家园每日、委托每日、每日收菜。 |
-| 5 | 截图测试。等待设置的延迟后，保存游戏客户区的截图。 |
-| 6 | 交互测试。通过 `post`、`foreground_post`、`pynput`、`pydirect` 或 `alt_click` 对应的原生输入方式，点击已识别的账号切换控件。 |
-| 7 | 宝箱条带测试。绿色是检测区，红色是命中的条带，蓝色是被过滤的候选。可调阈值和保存首张命中截图。 |
-| 8 | 界面导航测试。选择目标页面、超时和每次切换后的等待时间。 |
+| 5 | 一键家园订单。 |
+| 6 | 截图测试。等待设置的延迟后，保存游戏客户区的截图。 |
+| 7 | 交互测试。通过 `post`、`foreground_post`、`pynput`、`pydirect` 或 `alt_click` 对应的原生输入方式，点击已识别的账号切换控件。 |
+| 8 | 宝箱条带测试。绿色是检测区，红色是命中的条带，蓝色是被过滤的候选。可调阈值和保存首张命中截图。 |
+| 9 | 界面导航测试。选择目标页面、超时和每次切换后的等待时间。 |
+| 10 | 传送测试。选择地图和传送点，核对实际到达的区域、世界坐标 X/Z 和朝向。 |
 
-`--debug` 会在「日常」里显示 5–8 号工具。调试模式下，`Ctrl + Alt + S` 手动截图，`Ctrl + Alt + D` 保存助手自身的线程诊断。「管理 → 导出日志」可将日志和截图打成 ZIP，相同图片只保留一份。带检测框的截图将坐标保存在同名的 `_boxes.json` 中。需要恢复重复图片并重新画框时，可在装有 Python 和 Pillow 的环境运行 `python scripts/restore_log_screenshots.py <ZIP路径>`。[恢复脚本](scripts/restore_log_screenshots.py)
+`--debug` 会在「日常」里显示 6–10 号工具。调试模式下，`Ctrl + Alt + S` 手动截图，`Ctrl + Alt + D` 保存助手自身的线程诊断。「管理 → 导出日志」可将日志和截图打成 ZIP，相同图片只保留一份。带检测框的截图将坐标保存在同名的 `_boxes.json` 中。需要恢复重复图片并重新画框时，可在装有 Python 和 Pillow 的环境运行 `python scripts/restore_log_screenshots.py <ZIP路径>`。[恢复脚本](scripts/restore_log_screenshots.py)
 
 ## 本地数据
 
@@ -125,6 +130,6 @@ py -3.12 -m venv .venv
 
 ## 来源与许可
 
-AliceJump 将 `longer-sausage/ok-ap` 的任务和识别逻辑移植为独立 Win32 程序。当前迁移基线是上游提交 `be97f3f`。图像模板、参考画面和对应测试来自上游，框架行为参考 ok-script，托盘交互参考 codex-muti。游戏画面与标识归各自权利人所有。[上游源码快照](https://github.com/longer-sausage/ok-ap/tree/be97f3f2f7f6dba55f2ac1d3f07091fa7f04f3ca) · [上游使用说明](https://github.com/longer-sausage/ok-ap/blob/be97f3f2f7f6dba55f2ac1d3f07091fa7f04f3ca/README.md) · [ok-script](https://github.com/ok-oldking/ok-script) · [codex-muti](https://github.com/AliceJump/codex-muti)
+AliceJump 将 `longer-sausage/ok-ap` 的任务和识别逻辑移植为独立 Win32 程序。当前迁移基线是上游提交 `10da24a`。图像模板、参考画面和对应测试来自上游，框架行为参考 ok-script，托盘交互参考 codex-muti。游戏画面与标识归各自权利人所有。[上游源码快照](https://github.com/longer-sausage/ok-ap/tree/10da24a4fef70eb3fb0861b6f414064fdec557db) · [上游使用说明](https://github.com/longer-sausage/ok-ap/blob/10da24a4fef70eb3fb0861b6f414064fdec557db/README.md) · [ok-script](https://github.com/ok-oldking/ok-script) · [codex-muti](https://github.com/AliceJump/codex-muti)
 
 本项目代码采用 GNU Affero General Public License v3。OpenCV、ONNX Runtime、PaddleOCR 模型、PCRE2、Microsoft VC 运行库及其依赖按各自许可分发。构建脚本记录下载来源、校验值和随包许可。[项目许可证](LICENSE) · [视觉组件许可](src/jenga/vision/licenses) · [OCR 资源与许可](scripts/prepare_ocr.py)

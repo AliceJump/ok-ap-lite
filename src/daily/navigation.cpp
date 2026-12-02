@@ -26,6 +26,7 @@ const Edge edges[]{
     {Page::buildings,Page::crafting,{},"home_building_crafting_table"}, key(Page::crafting,Page::buildings,0x1b),
     {Page::buildings,Page::pot,{},"home_building_pot"}, key(Page::pot,Page::buildings,0x1b),
     click(Page::home,Page::restaurant,.7229,.8731,.7510,.9083), key(Page::restaurant,Page::home,0x1b),
+    click(Page::home,Page::homeOrder,.7917,.8769,.8130,.9120), key(Page::homeOrder,Page::home,0x1b),
     key(Page::main,Page::commission,0x73), key(Page::commission,Page::main,0x1b),
     key(Page::material,Page::commission,0x1b), key(Page::boss,Page::commission,0x1b), key(Page::equipment,Page::commission,0x1b),
     click(Page::commission,Page::material,.6635,.6713,.7042,.7074),
@@ -58,7 +59,7 @@ std::array<const Edge*,size> routes(Page destination) {
 
 const wchar_t* Navigation::name(Page page) {
     constexpr const wchar_t* names[]{L"未知",L"主界面",L"菜单",L"家园",L"家园建筑",L"制作台",L"烹饪锅",L"餐厅",
-        L"委托",L"材料委托",L"首领委托",L"装备委托",L"邮件",L"商店",L"活跃",L"大月卡",L"登录"};
+        L"委托",L"材料委托",L"首领委托",L"装备委托",L"邮件",L"商店",L"活跃",L"大月卡",L"登录",L"家园订单"};
     static_assert(std::size(names)==size);
     return static_cast<std::size_t>(page)<size ? names[static_cast<std::size_t>(page)] : names[0];
 }
@@ -71,6 +72,7 @@ bool Navigation::visible(Frame& f,Page page) {
         case Page::main: return seen("char_button",{},Filter::white);
         case Page::menu: return seen("menu_backpack",relative(.55,.85,.65,.95),Filter::white) || earlyHome(f).has_value();
         case Page::home: return seen("home_kibo_manage");
+        case Page::homeOrder: return seen("home_order_sell");
         case Page::buildings: return seen("home_building_check");
         case Page::crafting: return seen("home_building_crafting_table",relative(.1224,.3454,.2010,.4389),Filter::color,.6);
         case Page::pot: return seen("home_building_pot",relative(.1224,.3454,.2010,.4389),Filter::color,.6);

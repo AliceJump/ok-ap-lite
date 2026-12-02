@@ -75,6 +75,7 @@ enum class OptionId : int {
     CommissionStage = 525,
     CommissionAuto,
     ClaimDeleteMail,
+    HomeOrderNormal,
     DebugShotDelay = 550,
     DebugMethod,
     DebugV,
@@ -89,7 +90,8 @@ enum class OptionId : int {
     DebugBandInterval,
     DebugPage,
     DebugTimeout,
-    DebugSettle
+    DebugSettle,
+    TeleportPoint
 };
 
 enum class TaskGroup {
@@ -106,7 +108,9 @@ enum class TaskGroup {
     debugScreenshot,
     debugInteraction,
     debugBands,
-    debugNavigation
+    debugNavigation,
+    homeOrders,
+    debugTeleport
 };
 enum class EditorKind { value, text, choice, command };
 
@@ -229,7 +233,11 @@ inline constexpr OptionSpec commissionOptionSpecs[]{
      L"关闭时由助手战斗，通关后开启游戏内自动战斗领取奖励。"}};
 inline constexpr OptionSpec claimOptionSpecs[]{
     {OptionId::ClaimDeleteMail, L"删除已读邮件", 0, 1, L"DeleteReadMail", L"领取邮件奖励后清理已读邮件。"}};
+inline constexpr OptionSpec orderOptionSpecs[]{
+    {OptionId::HomeOrderNormal, L"提交普通订单", 0, 1, L"SubmitNormal", L"提交材料齐全的普通订单，缺少材料的普通订单留在看板上。"}};
 inline constexpr OptionSpec diagnosticSpecs[]{
+    {OptionId::TeleportPoint, L"目标传送点", 0, static_cast<int>(std::size(waypoints::destinations)) - 1, L"TeleportPoint",
+     L"按地图选择目的地，传送后核对玩家的位置。", 1, EditorKind::choice},
     {OptionId::DebugShotDelay, L"截图延迟(秒)", 0, maxSettingValue, L"ScreenshotDelayMs",
      L"等待后截取当前游戏画面。", 100, EditorKind::value, 1000},
     {OptionId::DebugMethod, L"点击方式", 0, 4, L"InteractionMethod", L"选择交互测试使用的点击方式。", 1,
@@ -286,7 +294,7 @@ inline constexpr OptionChoice pageChoices[]{
     {1, L"主界面"},        {2, L"菜单"},           {3, L"家园"},           {4, L"家园建筑"},
     {5, L"制造台"},        {6, L"饲养锅"},         {7, L"餐厅"},           {8, L"委托"},
     {9, L"委托·基础材料"}, {10, L"委托·首领挑战"}, {11, L"委托·武备获取"}, {12, L"邮件"},
-    {13, L"商店"},         {14, L"活跃度"},        {15, L"大月卡"},        {16, L"登录"}};
+    {13, L"商店"},         {14, L"活跃度"},        {15, L"大月卡"},        {16, L"登录"}, {static_cast<int>(daily::Page::homeOrder), L"家园订单"}};
 inline constexpr auto commissionChoices = [] {
     std::array<OptionChoice, daily::commissionStages.size()> choices{};
     for (std::size_t i = 0; i < choices.size(); ++i) {
@@ -298,7 +306,16 @@ inline constexpr auto commissionChoices = [] {
     }
     return choices;
 }();
+inline constexpr auto teleportChoices = [] {
+    std::array<OptionChoice, std::size(waypoints::destinations)> result{};
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const auto& point = waypoints::destinations[i];
+        result[i] = {static_cast<int>(i), point.name, point.area};
+    }
+    return result;
+}();
 inline constexpr ChoiceList optionChoices(OptionId id) {
+    if (id == OptionId::TeleportPoint) return {teleportChoices.data(), teleportChoices.size()};
     if(id==OptionId::StartStopKey)return {startStopChoices,std::size(startStopChoices)};
     if(id==OptionId::UiLanguage)return {uiLanguages,std::size(uiLanguages)};
     if (id == OptionId::CaptureMode)
@@ -360,6 +377,7 @@ inline constexpr auto visibleStarOptions = [] {
 inline constexpr const OptionSpec* optionSpec(OptionId id) {
     if (id == OptionId::CharacterLibrary)
         return &characterLibraryRow;
+    if (id == OptionId::HomeOrderNormal) return &orderOptionSpecs[0];
     for (const auto& spec : collectionOptionSpecs)
         if (spec.id == id)
             return &spec;
@@ -432,10 +450,16 @@ struct TaskOptions {
     daily::DailyOptions daily;
     daily::CommissionOptions commission;
     daily::ClaimOptions claim;
+    bool submitNormalOrders{};
     diagnostics::Options debug;
 
     int get(OptionId id) const;
     bool set(OptionId id, int value);
+    const wchar_t* choiceLabel(OptionId id) const {
+        const auto index=get(id);
+        if(id==OptionId::TeleportPoint && index<0) return debug.teleportPoint.c_str();
+        return optionChoiceLabel(id,index);
+    }
     const std::wstring* text(OptionId id) const;
     bool setText(OptionId id, const std::wstring& value);
 };
@@ -480,6 +504,10 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
                 continue;
             append(spec.id);
         }
+    else if (group == TaskGroup::homeOrders)
+        append(OptionId::HomeOrderNormal);
+    else if (group == TaskGroup::debugTeleport)
+        append(OptionId::TeleportPoint);
     else if (group == TaskGroup::debugScreenshot)
         append(OptionId::DebugShotDelay);
     else if (group == TaskGroup::debugInteraction)

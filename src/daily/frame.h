@@ -15,11 +15,13 @@ public:
     std::optional<Rect> find(const char* feature, Rect area = {}, Filter filter = Filter::color,
                              double threshold = .8) override;
     std::vector<TextHit> ocr(Rect area) override;
+    std::vector<TextHit> ocrExact(Rect area) override;
     Reader& pixels() override { return *this; }
     bool maskSnapshotLogin(const Image& image) override;
     bool loading() override;
     std::optional<Rect> geometry(const char* feature) override;
 private:
+    std::vector<TextHit> readText(Rect area,bool exact);
     Image read(Rect area) override;
     bool snapshotPhysical(const Snapshot& save) override {
         return source_ ? source_->snapshotPhysical(save) : Reader::snapshotPhysical(save);

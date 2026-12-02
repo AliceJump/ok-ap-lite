@@ -3,13 +3,14 @@
 namespace lite::daily {
 Tick Session::advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language, const diagnostics::Options& debug,
                       const DailyOptions& daily, const CommissionOptions& commission,
-                      const ClaimOptions& claim, AccountStore& accounts, std::uint64_t now) {
+                      const ClaimOptions& claim, bool submitNormalOrders, AccountStore& accounts, std::uint64_t now) {
     activeTime(now);
+    waitingSince_.reset();
     // Screenshots, the Qt account-switch marker and treasure-band diagnostics
     // use the base detectors. The three OCR input methods request OCR directly.
-    if ((job_<=4 || job_==8) && !vision_.load()) return {Status::failed,{},0,L"无法加载日常识别模块"};
+    if ((job_<=jobs::homeOrders || job_==jobs::navigation || job_==jobs::teleport) && !vision_.load()) return {Status::failed,{},0,L"无法加载日常识别模块"};
     Reader* source=&screen;
-    if(job_==6){
+    if(job_==jobs::interaction){
         if(!interactionStarted_)interactionStarted_=elapsed_;
         if(elapsed_-*interactionStarted_>=10000)return {Status::failed,{},0,L"输入测试未在十秒内取得已选窗口控件"};
         const auto selected=device::findInteractionTarget(target);
@@ -26,7 +27,7 @@ Tick Session::advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLangu
         interactionTarget_=selected;
     }
     const auto image=source->read({0,0,1920,1080});
-    if (!image) return {Status::running,{},100,L"等候游戏画面"};
+    if (!image) { missingFrame(); return {Status::running,{},100,L"等候游戏画面"}; }
     NativeFrame frame(vision_,ocr,language,image,source);
     try {
         Tick out;
@@ -35,13 +36,19 @@ Tick Session::advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLangu
             case 2: out=home_.step(frame,navigation_,elapsed_); break;
             case 3: out=commission_.step(frame,navigation_,commission,elapsed_); break;
             case 4: out=claim_.step(frame,navigation_,claim,elapsed_); break;
-            case 5: case 6: case 7: case 8:
+            case jobs::homeOrders:
+                if (!orders_) orders_=std::make_unique<orders::Task>();
+                out=orders_->step(frame,navigation_,submitNormalOrders,elapsed_); break;
+            case jobs::teleport:
+                if (!teleport_) teleport_=std::make_unique<map::Teleport>();
+                out=teleport_->step(frame,debug.teleportPoint,elapsed_); break;
+            case jobs::screenshot: case jobs::interaction: case jobs::bands: case jobs::navigation:
                 if (!diagnostic_) {
                     diagnostic_ = std::make_unique<diagnostics::Run>();
                     diagnostic_->start(static_cast<diagnostics::Tool>(job_),debug,elapsed_);
                 }
                 out=diagnostic_->step(frame,navigation_,elapsed_);
-                if (job_==7 && debug.autoOverlay && out.status==Status::running) bands_.update(target,diagnostic_->boxes());
+                if (job_==jobs::bands && debug.autoOverlay && out.status==Status::running) bands_.update(target,diagnostic_->boxes());
                 else bands_.hide();
                 break;
             default: return {Status::failed,{},0,L"未知的日常任务"};
@@ -59,8 +66,15 @@ Tick Session::advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLangu
 
 void Session::acknowledge(bool sent) {
     if (job_==1) runner_.acknowledge(sent);
-    if (job_==4) claim_.acknowledge(sent);
+    if (job_==jobs::home) home_.acknowledge(sent);
+    if (job_==jobs::claim) claim_.acknowledge(sent);
+    if (orders_) orders_->acknowledge(sent);
+    if (teleport_) teleport_->acknowledge(sent);
     if (diagnostic_) diagnostic_->acknowledge(sent);
 }
-void Session::cancel() { if (job_==1) runner_.cancel(); }
+void Session::cancel() {
+    if (job_==jobs::daily) runner_.cancel();
+    if (orders_) orders_->cancel();
+    if (teleport_) teleport_->cancel();
+}
 } // namespace lite::daily

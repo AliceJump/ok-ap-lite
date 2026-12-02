@@ -2,6 +2,7 @@
 
 #include "session.h"
 #include "fight.h"
+#include "gesture.h"
 #include "gameplay.h"
 
 namespace lite::daily {
@@ -11,6 +12,7 @@ public:
     int job() const { return session_ ? session_->job() : 0; }
     int runningSubtask() const { return session_ ? session_->runningSubtask() : 0; }
     void start(int task);
+    void waitingForCapture(std::uint64_t now) { if(session_)session_->waitingForCapture(now); }
     void stop(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr);
     void suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr);
     unsigned releaseDue(GameKeys& keys, ScreenReader& screen, std::uint64_t now);
@@ -27,7 +29,8 @@ private:
     std::wstring reportIssue_;
     WORD held_{};
     std::uint64_t releaseAt_{}, restoreAt_{}, next_{};
-    bool clicked_{};
+    bool clicked_{}, confirmOnRelease_{};
     DelegatedFight fight_;
+    Gesture gesture_;
 };
 } // namespace lite::daily

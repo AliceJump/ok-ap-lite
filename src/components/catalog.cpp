@@ -8,7 +8,7 @@
 namespace lite::components {
 namespace {
 namespace fs=std::filesystem;
-constexpr const wchar_t* ids[]{L"runtime",L"vision",L"ocr-core",L"ocr-main",L"ocr-ko",L"ocr-regex",L"ui-locales"};
+constexpr const wchar_t* ids[]{L"runtime",L"vision",L"ocr-core",L"ocr-main",L"ocr-ko",L"ocr-regex",L"ui-locales",L"maps"};
 struct Index { std::wstring tag; std::vector<Description> packages; };
 struct Invalid {};
 class Bytes {

@@ -26,10 +26,12 @@ constexpr TaskName oneTimeTasks[]{
     {2, L"HomeDailyTask", {panel::dailyItems[1].name, L"Home Daily", L"家園每日", L"ホームデイリー", L"홈 데일리", L"Diario del hogar"}},
     {3, L"CommissionDailyTask", {panel::dailyItems[2].name, L"Commission Daily", L"委託每日", L"依頼デイリー", L"의뢰 데일리", L"Encargo diario"}},
     {4, L"ClaimDailyTask", {panel::dailyItems[3].name, L"Daily Claim", L"デイリー報酬受け取り", L"일일 보상 수령", L"Recompensa diaria"}},
-    {5, L"TestScreenshotTask", {panel::dailyItems[4].name, L"Screenshot Test", L"截圖測試", L"スクリーンショットテスト", L"스크린샷 테스트", L"Prueba de captura"}},
-    {6, L"TestInteractionTask", {panel::dailyItems[5].name, L"输入方式测试", L"Interaction Test", L"Input Test"}},
-    {7, L"TestTreasureBandTask", {panel::dailyItems[6].name, L"颜色带检测", L"Treasure Band Test", L"Lock Band Test"}},
-    {8, L"TestUINavigateTask", {panel::dailyItems[7].name, L"UI导航测试", L"UI Navigation Test"}},
+    {5, L"HomeOrderTask", {panel::dailyItems[4].name, L"Homestead orders", L"一鍵家園訂單", L"農園の注文を一括納品", L"홈 주문 일괄 납품", L"Pedidos del hogar", L"Home Orders"}},
+    {6, L"TestScreenshotTask", {panel::dailyItems[5].name, L"Screenshot Test", L"截圖測試", L"スクリーンショットテスト", L"스크린샷 테스트", L"Prueba de captura"}},
+    {7, L"TestInteractionTask", {panel::dailyItems[6].name, L"输入方式测试", L"Interaction Test", L"Input Test"}},
+    {8, L"TestTreasureBandTask", {panel::dailyItems[7].name, L"颜色带检测", L"Treasure Band Test", L"Lock Band Test"}},
+    {9, L"TestUINavigateTask", {panel::dailyItems[8].name, L"UI导航测试", L"UI Navigation Test"}},
+    {10, L"TestTeleportTask", {panel::dailyItems[9].name, L"Teleport Test", L"傳送測試", L"ワープテスト", L"순간이동 테스트", L"Prueba de teletransporte"}},
 };
 static_assert(std::size(oneTimeTasks) == std::size(panel::dailyItems));
 
@@ -80,11 +82,12 @@ int resolveTarget(View value, bool headless) {
         return 0;
     value = value.substr(first, value.find_last_not_of(L" \t\r\n") - first + 1);
     if (std::all_of(value.begin(), value.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; })) {
-        const auto digit = value.find_first_not_of(L'0');
-        if (digit == View::npos || value.size() - digit != 1)
-            return 0;
-        const int index = value[digit] - L'0';
-        return index <= static_cast<int>(std::size(oneTimeTasks)) ? index : 0;
+        int index = 0;
+        for (wchar_t c : value) {
+            index = index * 10 + (c - L'0');
+            if (index > static_cast<int>(std::size(oneTimeTasks))) return 0;
+        }
+        return index;
     }
     const int oneTime = namedTarget(oneTimeTasks, value);
     return oneTime != 0 || !headless ? oneTime : namedTarget(triggerTasks, value);
@@ -132,7 +135,7 @@ StartOptions parseArgs(int count, const wchar_t* const* args) {
                     if (options.valid) options.packageDirectory = value;
                 } else {
                     constexpr View components[]{L"runtime", L"vision", L"ocr-core", L"ocr-main",
-                                                L"ocr-ko", L"ocr-regex", L"ui-locales", L"all"};
+                                                L"ocr-ko", L"ocr-regex", L"ui-locales", L"maps", L"all"};
                     const auto component = std::find_if(std::begin(components), std::end(components),
                                                         [&](View name) { return sameName(name, value); });
                     options.valid = options.installComponent.empty() && component != std::end(components);
@@ -202,7 +205,7 @@ void showUsage(bool error,bool headless) {
     auto line=[&](const wchar_t* flag,const wchar_t* label){
         message+=flag;message+=L"  ";message+=i18n::tr(label);message+=L"\r\n";
     };
-    line(L"-t, --task",L"使用 1–8 的编号、任务名、类名或完整模块路径选择任务");
+    line(L"-t, --task",L"使用 1–10 的编号、任务名、类名或完整模块路径选择任务");
     line(L"-e, --exit",L"一次性任务完成后退出");
     line(L"-h, --headless",L"无界面运行，可按名称单独启动常驻任务");
     line(L"--debug",L"在任务列表显示诊断工具");
@@ -213,7 +216,7 @@ void showUsage(bool error,bool headless) {
         message+=std::to_wstring(i+1)+L" "+i18n::tr(panel::dailyItems[i].name);
         message+=i%4==3?L"\r\n":L"  ";
     }
-    message+=L"\r\nruntime, vision, ocr-core, ocr-main, ocr-ko, ocr-regex, ui-locales, all\r\n\r\n"
+    message+=L"\r\nruntime, vision, ocr-core, ocr-main, ocr-ko, ocr-regex, ui-locales, maps, all\r\n\r\n"
              L"ok-ap-tray.exe --headless --task AutoCombatTask\r\n"
              L"ok-ap-tray.exe --task src.tasks.onetime.daily_task.DailyTask --exit\r\n";
     writeCommandResult(message,error,headless);

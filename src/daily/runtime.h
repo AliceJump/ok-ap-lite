@@ -7,7 +7,7 @@
 namespace lite::daily {
 enum class Filter { color, gray, white, inverseWhite, red, contrast };
 enum class Page { unknown, main, menu, home, buildings, crafting, pot, restaurant, commission,
-                  material, boss, equipment, mail, shop, activity, pass, login, count };
+                  material, boss, equipment, mail, shop, activity, pass, login, homeOrder, count };
 
 struct TextHit { std::wstring text; double confidence; Rect box; };
 
@@ -21,17 +21,21 @@ public:
     virtual bool maskSnapshotLogin(const Image&) { return false; }
     virtual bool loading() = 0;
     virtual std::optional<Rect> geometry(const char*) { return {}; }
+    virtual std::vector<TextHit> ocrExact(Rect area) { return ocr(area); }
 };
 
 struct Action {
-    enum class Kind { none, key, click, scroll, fight };
+    enum class Kind { none, key, click, scroll, fight, drag, altClick };
     Kind kind{};
     Point position{};
     int value{};
     unsigned holdMs = 10;
     std::uint64_t activeDeadline{};
+    Point end{};
     static Action key(int vk, unsigned holdMs = 10) { return {Kind::key, {}, vk, holdMs}; }
     static Action click(Point p) { return {Kind::click, p, 0}; }
+    static Action drag(Point from, Point to, unsigned durationMs) { return {Kind::drag, from, 0, durationMs, 0, to}; }
+    static Action altClick(Point p) { return {Kind::altClick, p}; }
     static Action scroll(Point p, int notches) { return {Kind::scroll, p, notches}; }
     static Action fight(std::uint64_t deadline) { return {Kind::fight, {}, 0, 0, deadline}; }
 };

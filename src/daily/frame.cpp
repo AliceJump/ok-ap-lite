@@ -39,9 +39,17 @@ std::optional<Rect> NativeFrame::find(const char* feature,Rect area,Filter filte
 }
 
 std::vector<TextHit> NativeFrame::ocr(Rect area) {
+    return readText(area,false);
+}
+std::vector<TextHit> NativeFrame::ocrExact(Rect area) {
+    return readText(area,true);
+}
+std::vector<TextHit> NativeFrame::readText(Rect area,bool exact) {
     const auto region=read(area);
     if (!region) return {};
-    auto result=ocr_.read(region,language_);
+    if (exact && (region.rect.x!=area.x || region.rect.y!=area.y ||
+                  region.rect.w!=area.w || region.rect.h!=area.h)) return {};
+    auto result=exact ? ocr_.readExact(region,language_) : ocr_.read(region,language_);
     if (result.status==OcrStatus::pending) throw OcrPending{};
     if (result.status==OcrStatus::unavailable) throw OcrUnavailable{};
     std::vector<TextHit> hits;

@@ -3,6 +3,21 @@
 #include <algorithm>
 
 namespace lite::daily {
+namespace {
+struct WindowGesture final : GesturePort {
+    GameKeys& keys;
+    ScreenReader& screen;
+    WindowGesture(GameKeys& k,ScreenReader& s) : keys(k),screen(s) {}
+    bool current() const override { return screen.stillCurrent(); }
+    bool move(Point p) override { return screen.moveCursor(p); }
+    bool left(bool down) override { return keys.setTaskKey(VK_LBUTTON,down); }
+    bool alt(bool down) override { return keys.setTaskKey(VK_LMENU,down); }
+    bool altHeld() const override { return (GetAsyncKeyState(VK_MENU)&0x8000)!=0; }
+    bool click(Point p) override { return screen.press(p)==ClickResult::posted; }
+    bool releaseClick() override { return screen.releaseButton()==ClickResult::posted; }
+    void restoreCursor() override { screen.finishCursorMove(); }
+};
+}
 void Controller::start(int task) {
     session_=std::make_unique<Session>(task);
     status_=L"ok-ap · 等待日常任务";
@@ -11,15 +26,23 @@ void Controller::start(int task) {
 
 void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr) {
     if (!session_) return;
+    if (gesture_.active()) {
+        WindowGesture port(keys,screen);
+        gesture_.cancel(port);
+    }
     if (held_) keys.setTaskKey(held_,false);
-    if (clicked_) screen.releaseButton();
+    if (clicked_) {
+        const auto release=screen.releaseButton();
+        if (confirmOnRelease_ && (session_->job()==jobs::home || session_->runningSubtask()==jobs::home))
+            session_->acknowledge(release==ClickResult::posted);
+    }
     screen.finishCursorMove();
     gameplay.reset(keys);
     keys.setExclusive(false);
     ocr.cancel();
     session_->suspend(realtime::nowMs());
     held_=0;
-    clicked_=false;
+    clicked_=confirmOnRelease_=false;
     fight_.clear();
     releaseAt_=restoreAt_=next_=0;
 }
@@ -31,10 +54,21 @@ void Controller::stop(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, 
 }
 
 unsigned Controller::releaseDue(GameKeys& keys,ScreenReader& screen,std::uint64_t now) {
+    if (gesture_.active()) {
+        WindowGesture port(keys,screen);
+        const auto update=gesture_.advance(port,now);
+        if(update.delivered && session_)session_->acknowledge(*update.delivered);
+        if(update.waitMs)return update.waitMs;
+    }
     if(releaseAt_) {
         if(now<releaseAt_) return static_cast<unsigned>(releaseAt_-now);
         if(held_) keys.setTaskKey(held_,false);
-        if(clicked_) { screen.releaseButton(); restoreAt_=now+100; }
+        if(clicked_) {
+            const auto release=screen.releaseButton();
+            if(confirmOnRelease_ && session_)session_->acknowledge(release==ClickResult::posted);
+            confirmOnRelease_=false;
+            restoreAt_=now+100;
+        }
         held_=0; clicked_=false; releaseAt_=0;
     }
     if(restoreAt_) {
@@ -66,7 +100,7 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
     });
     if(delegated) return {*delegated};
     if (now<next_) return wait(next_);
-    const auto tick=session_->advance(game,screen,ocr,language,options.debug,options.daily,options.commission,options.claim,accounts,now);
+    const auto tick=session_->advance(game,screen,ocr,language,options.debug,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now);
     round_ = session_->nextFinishedRound();
     if (session_->job() == 1 && tick.status != Status::running) reportIssue_ = session_->reportIssue();
     if (tick.detail && *tick.detail) status_=std::wstring(L"ok-ap · ")+tick.detail;
@@ -87,14 +121,21 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
             if (!sent) held_=0;
             break;
         case Action::Kind::click:
-            if(session_->job()==6) sent=diagnostics::dispatchClick(session_->interactionTarget(),a.position,options.debug.method);
+            if(session_->job()==jobs::interaction) sent=diagnostics::dispatchClick(session_->interactionTarget(),a.position,options.debug.method);
             else clicked_=sent=screen.press(a.position)==ClickResult::posted;
             break;
+        case Action::Kind::drag: case Action::Kind::altClick: {
+            WindowGesture port(keys,screen);
+            if(gesture_.start(a,port,realtime::nowMs()))return {20};
+            break;
+        }
         case Action::Kind::scroll: sent=screen.scroll(a.position,a.value); break;
         case Action::Kind::fight: fight_.begin(a.activeDeadline); sent=fight_.active(); break;
         default: break;
     }
-    session_->acknowledge(sent);
+    confirmOnRelease_=clicked_ && (session_->job()==jobs::homeOrders || session_->job()==jobs::teleport ||
+        session_->job()==jobs::home || session_->runningSubtask()==jobs::home);
+    if (!confirmOnRelease_) session_->acknowledge(sent);
     if (held_ || clicked_) { releaseAt_=realtime::nowMs()+a.holdMs; return wait(releaseAt_); }
     return fight_.active() ? ControllerTick{1} : wait(next_);
 }

@@ -5,9 +5,9 @@ if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "okap-vision requires an x64 Windows toolchain")
 endif()
 
-# The game exposes pixels. These tasks use image processing and Telea inpainting.
-# Camera, GUI, DNN, image codecs, OpenCL and Python plugins are not needed.
-set(BUILD_LIST "core,imgproc,photo" CACHE STRING "" FORCE)
+# Build both optional DLLs against this tree. Only the map target links feature
+# descriptors and geometric registration; the ordinary vision package keeps its current modules.
+set(BUILD_LIST "core,imgproc,photo,flann,features2d,calib3d" CACHE STRING "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(OPENCV_PYTHON_SKIP_DETECTION ON CACHE BOOL "" FORCE)
 set(BUILD_WITH_STATIC_CRT ON CACHE BOOL "" FORCE)
@@ -49,3 +49,5 @@ endif()
 set_target_properties(okap_vision PROPERTIES PREFIX "" OUTPUT_NAME "okap-vision"
     RUNTIME_OUTPUT_DIRECTORY "${OKAP_OUTPUT_DIRECTORY}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OKAP_OUTPUT_DIRECTORY}")
+
+add_subdirectory("${root}/src/map/vision" "${CMAKE_CURRENT_BINARY_DIR}/map")

@@ -105,7 +105,7 @@ TaskGroup groupFor(int id) {
 bool sideLocked() { return optionsLocked(groupFor(sideOwnerRow),switches,commands); }
 bool hasOptions(int id) { return groupFor(id)!=TaskGroup::none; }
 int bodyCount() {
-    if(page==PanelPage::daily) return commands.debug ? static_cast<int>(std::size(panel::dailyItems)) : 4;
+    if(page==PanelPage::daily) return static_cast<int>(panel::dailyItemCount(commands.debug));
     if(page==PanelPage::manage)
         return static_cast<int>(std::size(panel::management)+(commands.debug?std::size(panel::debugManagement):0));
     return taskRows;
@@ -436,7 +436,7 @@ int measureWidth(const Popup& pane) {
             auto include=[&](const panel::PageItem& row) {
                 maxRowW=std::max(maxRowW,ui::textWidth(pane.font,row.name)+px(pane.hwnd,hasOptions(row.id)?35+splitWidth:38));
             };
-            const std::size_t visible=commands.debug?std::size(panel::dailyItems):4;
+            const std::size_t visible=panel::dailyItemCount(commands.debug);
             for(std::size_t i=0;i<visible;++i)include(panel::dailyItems[i]);
             for(const auto& row:panel::management)include(row);
         }
@@ -454,7 +454,7 @@ int measureWidth(const Popup& pane) {
             const int extra = hasOptions(id) ? (35 + splitWidth) : (spec && !spec->isToggle() ? 68 : 38);
             maxRowW = std::max(maxRowW, labelW + px(pane.hwnd, extra));
             if(i18n::lookup && spec && spec->editor==EditorKind::choice) {
-                const auto* name=optionChoiceLabel(spec->id,options.get(spec->id));
+                const auto* name=options.choiceLabel(spec->id);
                 maxRowW=std::max(maxRowW,labelW+ui::textWidth(pane.smallFont,name)+px(pane.hwnd,43));
             }
         }
@@ -909,7 +909,7 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
         } else if (const auto* spec=optionSpec(static_cast<OptionId>(id)); spec && spec->editor==EditorKind::command) {
             look.mark = menu::RowMark::none;
         } else if (const auto* spec = optionSpec(static_cast<OptionId>(id)); spec && !spec->isToggle()) {
-            if(spec->editor==EditorKind::choice) value=optionChoiceLabel(spec->id,options.get(spec->id));
+            if(spec->editor==EditorKind::choice) value=options.choiceLabel(spec->id);
             else if(spec->editor==EditorKind::text) {
                 const auto* text=options.text(spec->id);
                 value=text && !text->empty() ? L"已设置" : L"未设置";

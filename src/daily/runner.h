@@ -21,6 +21,7 @@ class DailyRunner {
               const ClaimOptions& claim, AccountStore& accounts, std::uint64_t activeMs);
     int runningSubtask() const; // task registry number while a daily subtask is executing
     void acknowledge(bool sent);
+    void missingFrame();
     void cancel(const wchar_t* reason = L"任务已停止");
     void reset();
     const std::vector<RoundResult>& rounds() const;

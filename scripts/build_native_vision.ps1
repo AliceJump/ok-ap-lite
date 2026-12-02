@@ -72,7 +72,7 @@ if ($Zig) {
 }
 & $cmake @options
 if ($LASTEXITCODE) { throw 'Native vision CMake configuration failed.' }
-& $cmake --build $build --config Release --target okap_vision --parallel $Jobs
+& $cmake --build $build --config Release --target okap_vision okap_map --parallel $Jobs
 if ($LASTEXITCODE) { throw 'Native vision build failed.' }
 $dll = Join-Path $out 'okap-vision.dll'
 $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()

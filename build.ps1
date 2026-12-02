@@ -22,6 +22,9 @@ $pythonExe = Get-Command $Python -CommandType Application -ErrorAction Stop | Se
 & $pythonExe (Join-Path $root 'scripts/generate_templates.py') --output (Join-Path $include 'templates.inc')
 if ($LASTEXITCODE) { throw 'Template generation failed. Install requirements-build.txt in the build environment.' }
 
+& $pythonExe (Join-Path $root 'scripts/generate_order_text.py') --output (Join-Path $include 'order_text.inc')
+if ($LASTEXITCODE) { throw 'Preparing order text failed.' }
+
 Copy-Item -LiteralPath (Join-Path $root 'assets/tray.ico') -Destination (Join-Path $out 'tray.ico')
 $rc = Join-Path $out 'tray.rc'
 
@@ -64,17 +67,23 @@ $importFiles = @('src/import/input.cpp','src/import/tasks.cpp','src/import/accou
 $scheduleFiles = @('src/schedule/schedule.cpp','src/schedule/window.cpp')
 $combatFiles = @('src/combat/combat.cpp','src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp',
                  'src/combat/characters.cpp','src/combat/portraits_store.cpp','src/combat/characters_window.cpp')
+$orderView = @('src/orders/observation.cpp','src/orders/image.cpp','src/orders/names.cpp')
+$orderPlan = @('src/orders/planner.cpp','src/orders/workflow.cpp')
+$orderFiles = $orderView + $orderPlan + @('src/orders/workshop.cpp','src/orders/screen.cpp','src/orders/channel.cpp','src/orders/task.cpp')
+$mapFiles = @('src/map/catalog.cpp','src/map/labels.cpp','src/map/observation.cpp','src/map/teleport.cpp')
 $runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp',
         'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/accounts_window.cpp',
-        'src/daily/controller.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
+        'src/daily/controller.cpp','src/daily/gesture.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
         'src/command_line.cpp','src/i18n/text.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
-        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles + $templateEditor
+        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles + $templateEditor + $orderFiles + $mapFiles
 
 $productionInputs = @('src/main.cpp','src/base/runtime.cpp') + $runtimeFiles
 $productionInputs | Select-Object -Unique | Set-Content -LiteralPath (Join-Path $include 'runtime_sources.txt') -Encoding ascii
 
 & (Join-Path $root 'scripts/build_native_vision.ps1') -Python $pythonExe -Zig $Zig -OutputDirectory $out
+& $pythonExe (Join-Path $root 'scripts/prepare_map_assets.py') --build $out
+if ($LASTEXITCODE) { throw 'Preparing map data failed.' }
 if (!$OcrCache) { $OcrCache = Join-Path $out 'ocr-downloads' }
 & $pythonExe (Join-Path $root 'scripts/prepare_ocr.py') --output (Join-Path $out 'ocr') --cache $OcrCache
 if ($LASTEXITCODE) { throw 'Preparing the OCR resources failed.' }
@@ -86,6 +95,7 @@ $runtimeInput = Join-Path $out 'component-input/runtime'
 $runtimeNotices = Join-Path $runtimeInput 'licenses'
 New-Item -ItemType Directory -Path $runtimeNotices -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $runtimeNotices 'ok-ap-lite.txt') -Force
+Copy-Item -LiteralPath (Join-Path $root 'third_party/notices/OpenCC.txt') -Destination $runtimeNotices -Force
 Copy-Item -LiteralPath (Join-Path $root 'third_party/notices/ok-script-3.0.14.txt') -Destination $runtimeNotices -Force
 Get-ChildItem -LiteralPath (Join-Path $root 'third_party/notices/toolchains') -File |
     Copy-Item -Destination $runtimeNotices -Force
@@ -146,6 +156,10 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
     if (!$Window) {
         if ($Name -eq 'component_store_test') { & $binary $packages (Join-Path $out 'test-components') }
         elseif ($Name -eq 'templates_test') { & $binary (Join-Path $root 'tests/fixtures') }
+        elseif ($Name -in @('orders_task_test','orders_vision_test','orders_session_test')) { & $binary (Join-Path $root 'tests/orders/fixtures') }
+        elseif ($Name -eq 'home_harvest_test') { & $binary (Join-Path $root 'tests/home/fixtures') }
+        elseif ($Name -eq 'map_vision_test') { & $binary (Join-Path $out 'okap-map.dll') (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
+        elseif ($Name -eq 'map_teleport_test') { & $binary (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
         elseif ($Name -eq 'rhythm_test') { & $binary (Join-Path $root 'tests/rhythm/fixtures') }
         elseif ($Name -eq 'combat_hud_test' -or $Name -eq 'combat_test') { & $binary (Join-Path $root 'tests/combat/fixtures') }
         elseif ($Name -eq 'commission_test') { & $binary (Join-Path $root 'tests/commission/fixtures') }
@@ -190,6 +204,17 @@ try {
         if ($LASTEXITCODE) { throw 'Jenga fixture replay failed.' }
         Build-Target 'collection_test' ($ocrFiles + @('src/pickup.cpp','src/templates.cpp','tests/collection_test.cpp')) @('gdi32','gdiplus','user32')
         $dailyTests = $dailyCore + $rulesFiles + @('src/combat/hud.cpp','src/text_button.cpp')
+        $frameTests = $ocrFiles + $dataFiles + @('src/daily/frame.cpp','src/device/login_image.cpp','src/jenga/vision_module.cpp')
+        $mapDataTests = $rulesFiles + @('src/daily/json.cpp','src/diagnostics/templates/project.cpp','src/diagnostics/templates/image.cpp')
+        Build-Target 'map_gesture_test' @('src/daily/gesture.cpp','tests/map/gesture_test.cpp') @()
+        Build-Target 'map_vision_test' ($mapDataTests + @('src/map/catalog.cpp','tests/map/vision_test.cpp')) @('user32','gdi32')
+        Build-Target 'map_teleport_test' ($mapFiles + $dailyTests + $mapDataTests + 'tests/map/teleport_test.cpp') @('user32','gdi32','gdiplus')
+        Build-Target 'home_harvest_test' ($dailyTests + $frameTests + $runnerFiles + 'tests/home/harvest_test.cpp') @('user32','gdi32','gdiplus')
+        Build-Target 'orders_planner_test' @('src/orders/planner.cpp','tests/orders/planner_test.cpp') @()
+        Build-Target 'orders_workflow_test' ($orderPlan + 'tests/orders/workflow_test.cpp') @()
+        Build-Target 'orders_vision_test' ($orderView + $frameTests + 'tests/orders/vision_test.cpp') @('user32','gdi32')
+        Build-Target 'orders_session_test' ($runtimeFiles + 'tests/orders/session_test.cpp') @('user32','gdi32','imm32')
+        Build-Target 'orders_task_test' ($orderFiles + $dailyTests + $frameTests + 'tests/orders/task_test.cpp') @('user32','gdi32','gdiplus')
         Build-Target 'commission_test' ($dailyTests + 'tests/commission/commission_test.cpp') @('gdi32','gdiplus','user32')
         Build-Target 'claim_test' ($dailyTests + 'tests/claim/claim_test.cpp') @('gdi32','user32')
         Build-Target 'runner_test' ($runnerFiles + $dataFiles + $rulesFiles + @('src/daily/accounts_window.cpp','src/text_button.cpp','src/combat/hud.cpp','tests/runner/runner_test.cpp')) @('gdiplus','gdi32','user32')
