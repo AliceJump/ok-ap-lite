@@ -4,6 +4,10 @@
 #include "settings_store.h"
 
 #include <cstdlib>
+#include <clocale>
+#include <cfenv>
+#include <cmath>
+#include <limits>
 #include <cstdio>
 #include <cstdint>
 #include <cwchar>
@@ -45,6 +49,47 @@ struct PrivateProfile {
     }
 };
 
+void testThresholdPersistence() {
+    PrivateProfile profile;
+    const auto ini = profile.root + L"\\ok-ap-lite\\settings.ini";
+    constexpr auto section = L"Minigame", key = L"TreasurePresenceThreshold";
+    auto stored = [&] {
+        wchar_t text[128]{};
+        GetPrivateProfileStringW(section, key, L"", text, 128, ini.c_str());
+        return std::wstring(text);
+    };
+    require(std::setlocale(LC_NUMERIC, "de-DE") && std::string(std::localeconv()->decimal_point) == ",",
+            "test needs a comma-decimal numeric locale");
+    AppSettings settings;
+    require(saveAppSettings(settings) && stored().empty(), "an untouched threshold must keep its key absent");
+    constexpr auto legacy = L"1.23456789012345670e-1";
+    require(WritePrivateProfileStringW(section, key, legacy, ini.c_str()), "stage legacy decimal threshold");
+    settings = loadAppSettings();
+    require(settings.options.minigames.treasureOptions.presenceThreshold == 0.12345678901234567 &&
+            saveTrayPinned(true) && stored() == legacy, "unrelated save changed the precise legacy decimal");
+    for (double threshold : {0.1, std::nextafter(0.15, 1.), std::nextafter(1., 0.), 1.,
+                             std::numeric_limits<double>::min(), std::numeric_limits<double>::denorm_min(), -0., 0.}) {
+        settings.options.minigames.treasureOptions.presenceThreshold = threshold;
+        require(saveAppSettings(settings), "save precise threshold");
+        const auto recovered = loadTaskOptions().minigames.treasureOptions.presenceThreshold;
+        require(recovered == threshold && std::signbit(recovered) == std::signbit(threshold) &&
+                stored().find(L',') == std::wstring::npos, "threshold failed invariant bit-exact round trip");
+        if (threshold == 0.1) require(stored() == L"0.1", "common decimal became unreadable");
+    }
+    const int previousRounding = std::fegetround();
+    require(std::fesetround(FE_DOWNWARD) == 0,"test needs directed rounding");
+    settings.options.minigames.treasureOptions.presenceThreshold = 0.34567890123456789;
+    require(saveAppSettings(settings) &&
+            loadTaskOptions().minigames.treasureOptions.presenceThreshold == 0.34567890123456789 &&
+            std::fegetround() == FE_DOWNWARD, "configured threshold depended on or changed the caller's rounding mode");
+    std::fesetround(previousRounding);
+    require(WritePrivateProfileStringW(section, key, L"0.15000000000000000", ini.c_str()) &&
+            saveTrayPinned(false) && stored() == L"0.15000000000000000", "explicit default spelling changed");
+    require(WritePrivateProfileStringW(section, key, nullptr, ini.c_str()) &&
+            WritePrivateProfileStringW(section, L"TreasurePresencePpm", L"180125", ini.c_str()) &&
+            loadTaskOptions().get(OptionId::TreasurePresence) == 180125, "legacy PPM fallback lost");
+    std::setlocale(LC_NUMERIC,"C");
+}
 void testPreferences() {
     PrivateProfile profile;
     auto prefs = loadOverlayPreferences();
@@ -970,7 +1015,7 @@ DWORD WINAPI run(void* desktop) {
 } // namespace
 
 int main() {
-    try { testPreferences(); }
+    try { testThresholdPersistence(); testPreferences(); }
     catch (const char* why) { std::fprintf(stderr, "Overlay preferences: %s\n", why); return 1; }
     wchar_t name[64]{};
     std::swprintf(name, 64, L"OkApOverlayTest-%lu", GetCurrentProcessId());

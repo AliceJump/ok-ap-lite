@@ -66,7 +66,8 @@ struct Stage {
 struct Moves {
     explicit Moves(Stage& staging) : stage(staging) {}
     ~Moves() {
-        if(!done.empty() && !undo())stage.retain=true;
+        if (!done.empty() && !undo())
+            stage.retain = true;
     }
     Stage& stage;
     std::vector<std::pair<fs::path, fs::path>> done;

@@ -2,11 +2,11 @@
 #include "../device/login_image.h"
 #include "../game_screenshot.h"
 #include "../local_files.h"
+#include "../unit_interval.h"
 #include "../collection/requirements.h"
 #include "../daily/json.h"
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cwctype>
@@ -104,12 +104,12 @@ std::string textReport(const std::vector<OcrLine>& lines) {
     std::wstring report;
     for(const auto& line:lines) {
         const auto name=oneLine(line.text);const auto r=line.box;
+        const auto confidence=unit_interval::format(line.confidence);
+        if(!confidence)continue;
         const int percent=static_cast<int>(std::nearbyint(line.confidence*100));
-        char real[48]{};auto formatted=std::to_chars(real,real+sizeof(real),line.confidence);
-        if(formatted.ec!=std::errc{})continue;
         report+=name+L", Box(name='"+name+L"', x="+std::to_wstring(r.x)+L", y="+std::to_wstring(r.y)+
                 L", width="+std::to_wstring(r.w)+L", height="+std::to_wstring(r.h)+
-                L", confidence="+std::to_wstring(percent)+L"), "+std::wstring(real,formatted.ptr)+L"\n";
+                L", confidence="+std::to_wstring(percent)+L"), "+*confidence+L"\n";
     }
     return files::utf8(report);
 }

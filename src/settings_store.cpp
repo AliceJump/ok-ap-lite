@@ -1,5 +1,6 @@
 #include "settings_store.h"
 #include "import/settings_merge.h"
+#include "unit_interval.h"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -11,7 +12,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cerrno>
-#include <charconv>
 #include <limits>
 #include <type_traits>
 #include <vector>
@@ -711,16 +711,22 @@ bool savedFlag(const SettingsDocument& doc, const wchar_t* section, const wchar_
     auto raw = doc.get(section, key);
     return raw && numberValue(*raw).value_or(0) != 0;
 }
-std::wstring optionValue(const TaskOptions& options, const OptionSpec& spec) {
+std::optional<double> readThreshold(const std::wstring& raw) {
+    return unit_interval::parse(std::wstring(trim(raw)));
+}
+bool sameOption(const TaskOptions& a, const TaskOptions& b, const OptionSpec& spec) {
+    if (spec.id == OptionId::TreasurePresence)
+        return unit_interval::equal(a.minigames.treasureOptions.presenceThreshold,
+                                    b.minigames.treasureOptions.presenceThreshold);
+    if (spec.id == OptionId::CommissionStage) return a.commission.stage == b.commission.stage;
+    if (const auto* text = a.text(spec.id)) return *text == *b.text(spec.id);
+    return a.get(spec.id) == b.get(spec.id);
+}
+std::optional<std::wstring> optionValue(const TaskOptions& options, const OptionSpec& spec) {
     if(spec.id==OptionId::StartStopKey)return options.startStopKey?optionChoiceLabel(spec.id,options.startStopKey):L"None";
     if (spec.id == OptionId::CommissionStage)
         return options.commission.stage;
-    if (spec.id == OptionId::TreasurePresence) {
-        char value[48]{};
-        const auto result = std::to_chars(value, value + std::size(value),
-                                          options.minigames.treasureOptions.presenceThreshold);
-        return std::wstring(value, result.ptr);
-    }
+    if (spec.id == OptionId::TreasurePresence) return unit_interval::format(options.minigames.treasureOptions.presenceThreshold);
     if (const auto* text = options.text(spec.id))
         return encodeText(*text);
     return std::to_wstring(options.get(spec.id));
@@ -742,16 +748,23 @@ bool writeSettingsIni(const TaskOptions& options, const TaskSwitches& tasks, boo
     }
     if (pinned || doc.get(L"Tray", L"Pinned"))
         doc.set(L"Tray", L"Pinned", pinned ? L"1" : L"0");
+    bool formatted = true;
     sections([&](const wchar_t* section, const auto& specs) {
         for (const auto& spec : specs) {
             if (!*spec.key)
                 continue;
+            const auto previous = doc.get(section, spec.key);
+            if (!previous && sameOption(options, defaults, spec)) continue;
+            if (previous && spec.id == OptionId::TreasurePresence) {
+                const auto stored = readThreshold(*previous);
+                if (stored && unit_interval::equal(*stored, options.minigames.treasureOptions.presenceThreshold)) continue;
+            }
             const auto value = optionValue(options, spec);
-            if (doc.get(section, spec.key) || value != optionValue(defaults, spec))
-                doc.set(section, spec.key, value);
+            if (!value) { formatted = false; return; }
+            doc.set(section, spec.key, *value);
         }
     });
-    return saveIni(L"settings.ini", doc.serialize());
+    return formatted && saveIni(L"settings.ini", doc.serialize());
 }
 } // namespace
 
@@ -771,11 +784,18 @@ bool upstream::mergeSettings(const std::vector<unsigned char>& current, const Mi
     for (const auto& field : switches)
         if (auto it = imported.tasks.find(field.key); it != imported.tasks.end())
             merge(L"Tasks", field.key, it->second ? L"1" : L"0");
+    bool formatted = true;
     sections([&](const wchar_t* name, const auto& specs) {
-        for (const auto& spec : specs)
-            if (std::find(imported.options.begin(), imported.options.end(), spec.id) != imported.options.end())
-                merge(name, spec.key, optionValue(imported.values, spec));
+        for (const auto& spec : specs) {
+            if (std::find(imported.options.begin(), imported.options.end(), spec.id) == imported.options.end()) continue;
+            if (doc.get(name, spec.key)) { ++kept; continue; }
+            const auto value = optionValue(imported.values, spec);
+            if (!value) { formatted = false; return; }
+            doc.set(name, spec.key, *value);
+            ++added;
+        }
     });
+    if (!formatted) return false;
     if (added) {
         const auto text = doc.serialize();
         output.assign(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));
@@ -817,11 +837,7 @@ AppSettings loadAppSettings() {
             } else if (options.text(spec.id))
                 options.setText(spec.id, decodeText(*raw));
             else if (spec.id == OptionId::TreasurePresence) {
-                const std::wstring input(trim(*raw));
-                wchar_t* end{};
-                double n = std::wcstod(input.c_str(), &end);
-                if (end != input.c_str() && !*end && std::isfinite(n) && n >= 0 && n <= 1)
-                    options.minigames.treasureOptions.presenceThreshold = n;
+                if (const auto n = readThreshold(*raw)) options.minigames.treasureOptions.presenceThreshold = *n;
             } else if (spec.id == OptionId::CommissionStage) {
                 const auto selected = trim(*raw);
                 for (auto c : commissionChoices)

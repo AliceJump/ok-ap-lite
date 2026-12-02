@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      compact:
+        description: Build the compact release variant with Zig
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +27,18 @@ jobs:
         run: python -m pip install -r requirements-build.txt
       - name: Build and run native tests
         shell: pwsh
-        run: ./build.ps1 -Test
+        env:
+          OKAP_COMPACT_BUILD: ${{ github.ref_type == 'tag' || inputs.compact == true }}
+        run: |
+          if ($env:OKAP_COMPACT_BUILD -eq 'true') {
+            python -m pip install --only-binary=:all: ziglang==0.14.1
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $compiler = python -c "from pathlib import Path; import ziglang; print(Path(ziglang.__file__).with_name('zig.exe'))"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ./build.ps1 -Test -Zig $compiler
+          } else {
+            ./build.ps1 -Test
+          }
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: ok-ap-tray-windows-x64

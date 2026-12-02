@@ -1,5 +1,6 @@
 #include "detail.h"
 #include "settings_merge.h"
+#include "../unit_interval.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -140,6 +141,12 @@ bool importValue(MissingSettings& settings, const OptionSpec& spec, const Value&
         return settings.values.set(spec.id, TaskOptions{}.get(spec.id));
     if (v.type != Type::number)
         return false;
+    if (spec.id == OptionId::TreasurePresence) {
+        const auto threshold = unit_interval::parse(v.scalar);
+        if (!threshold) return false;
+        settings.values.minigames.treasureOptions.presenceThreshold = *threshold;
+        return true;
+    }
     auto numericLocale = _create_locale(LC_NUMERIC, "C");
     if (!numericLocale)
         return false;
@@ -148,12 +155,9 @@ bool importValue(MissingSettings& settings, const OptionSpec& spec, const Value&
     _free_locale(numericLocale);
     if (end != v.scalar.data() + v.scalar.size() || !std::isfinite(value))
         return false;
-    const int scale =
-        spec.id == OptionId::TreasurePresence
-            ? 1000000
-            : (spec.divisor == 1000 || std::wstring_view(spec.label).find(L"(秒)") != std::wstring_view::npos
-                   ? 1000
-                   : 1);
+    const bool fractionalSeconds = spec.divisor == 1000 ||
+                                   std::wstring_view(spec.label).find(L"(秒)") != std::wstring_view::npos;
+    const int scale = fractionalSeconds ? 1000 : 1;
     value *= scale;
     if (sprint)
         value = std::clamp(value, double(spec.min), double(spec.max));

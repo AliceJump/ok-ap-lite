@@ -32,7 +32,7 @@ std::size_t index(const Project& project, const wchar_t* file) {
     check(i != images.end(), "source screenshot not listed");
     return static_cast<std::size_t>(i - images.begin());
 }
-void small(const fs::path& root) {
+void editSampleProject(const fs::path& root) {
     Project app;
     std::wstring error;
     check(app.open(root, error) && app.images().empty(), "empty source folder");
@@ -168,7 +168,7 @@ int main(int argc, char** argv) {
         return 1;
     const auto root = (argc > 2 ? fs::path(argv[2]) : fs::temp_directory_path()) / ("okap-template-test-" + id);
     try {
-        small(root / "editing");
+        editSampleProject(root / "editing");
         if (argc > 1)
             reference(argv[1], root / "upstream");
     } catch (const std::exception& e) {

@@ -4,6 +4,7 @@
 #include "native_png.h"
 #include <windows.h>
 #include <array>
+#include <clocale>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -107,7 +108,7 @@ void minigameAndTaskCases() {
     p.task(L"AutoRhythmTriggerTask", u8R"json({"_enabled":true,"输入延迟 (ms)":35})json");
     p.task(L"TreasureUnlockTask", u8R"json({"画调试框":true})json");
     const std::string treasure =
-        u8R"json({"_enabled":true,"_校准稳定帧数":7,"_校准位置容差":4,"_校准超时(秒)":5.0,"_消失确认时长(秒)":0.4,"_消失确认超时(秒)":5.0,"_条带存在阈值":0.18,"_完成确认时长(秒)":2.0,"_点击重试上限":5,"_钥匙丢失超时(秒)":4.0,"_单次运行时长上限(秒)":30.0,"_检测间隔(秒)":0.12,"画调试框":false})json";
+        u8R"json({"_enabled":true,"_校准稳定帧数":7,"_校准位置容差":4,"_校准超时(秒)":5.0,"_消失确认时长(秒)":0.4,"_消失确认超时(秒)":5.0,"_条带存在阈值":0.18000000000012345,"_完成确认时长(秒)":2.0,"_点击重试上限":5,"_钥匙丢失超时(秒)":4.0,"_单次运行时长上限(秒)":30.0,"_检测间隔(秒)":0.12,"画调试框":false})json";
     p.task(L"TreasureUnlockTriggerTask", treasure);
     p.task(L"StarLinkAssistTask",
            u8R"json({"_enabled":true,"检测绿色":false,"_按下时长(秒)":0.012,"_点击冷却(秒)":0.197})json");
@@ -175,6 +176,8 @@ void minigameAndTaskCases() {
                                             {OptionId::UidInterval, 1560}};
     for (const auto& [id, expected] : values)
         require(opt.get(id) == expected, "stored unit/option mismatch");
+    require(opt.minigames.treasureOptions.presenceThreshold == 0.18000000000012345,
+            "import rounded the original double threshold to integer PPM");
     require(!opt.daily.home && !opt.daily.report && opt.daily.independent && opt.commission.stage == L"湍流之守" &&
                 opt.commission.gameAuto && !opt.claim.deleteReadMail,
             "daily child configurations");
@@ -376,7 +379,10 @@ void transactionCases() {
 int main() {
     try {
         collectionCases();
+        require(std::setlocale(LC_NUMERIC,"de-DE") && std::string(std::localeconv()->decimal_point)==",",
+                "test needs a comma-decimal numeric locale");
         minigameAndTaskCases();
+        std::setlocale(LC_NUMERIC,"C");
         accountAndPortraitCases();
         unsafeSources();
         ordinarySaveBeforeImport();

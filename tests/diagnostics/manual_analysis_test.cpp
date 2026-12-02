@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>
@@ -116,6 +117,13 @@ void exercise(const fs::path& fixtures) {
     auto report=contents(result.report);
     expect(report.find(files::utf8(L"尘石"))!=report.npos && report.find("width=")!=report.npos &&
            report.find("confidence=")!=report.npos && report.find("Shop")==report.npos,"OCR text/geometry/privacy mismatch");
+    const auto begin=report.find("), ");
+    expect(begin!=report.npos,"missing raw confidence");
+    const auto end=report.find('\n',begin+3);
+    const auto confidence=report.substr(begin+3,end-(begin+3));
+    expect(confidence=="1" || confidence=="0" ||
+            (confidence.rfind("0.",0)==0 && confidence.find_first_not_of("0123456789.",0)==confidence.npos),
+           "OCR confidence was not a readable invariant probability");
     auto sidecar=result.image.filename().wstring();
     sidecar.resize(sidecar.size()-std::wstring(L"_original.png").size());sidecar+=L"_boxes.json";
     expect(fs::exists(result.folder/sidecar) && contents(result.folder/sidecar).find("Town")==std::string::npos,
@@ -134,6 +142,8 @@ void exercise(const fs::path& fixtures) {
 } // namespace
 int main(int argc,char** argv) {
     try {
+        expect(std::setlocale(LC_NUMERIC,"de-DE") && std::string(std::localeconv()->decimal_point)==",",
+               "test needs a comma-decimal numeric locale");
         auto fixtures=argc>1?fs::path(argv[1]):fs::path(__FILE__).parent_path().parent_path()/L"collection"/L"fixtures";
         exercise(fixtures); std::puts("Fresh physical template and full-frame OCR diagnostics passed.");return 0;
     } catch(const std::exception& e){std::fprintf(stderr,"Manual diagnostic: %s\n",e.what());return 1;}
