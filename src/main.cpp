@@ -34,7 +34,7 @@ struct Overlay {
     HWND layerGame{};
     DWORD layerPid{}, layerThread{};
     HWINEVENTHOOK layoutHook{};
-    bool layoutQueued{}, layerFailed{}, paused{}, lockKeyReady{}, pauseKeyReady{};
+    bool layoutQueued{}, layerFailed{}, paused{}, lockKeyReady{}, pauseKeyReady{}, overlayEnabledDirty{};
     LayerMode layerMode = LayerMode::off;
     OverlayPreferences overlayPrefs{};
     GameOverlay layer;
@@ -64,6 +64,7 @@ struct Overlay {
 
     const wchar_t* displayTitle() const {
         if (settingsDirty) return L"ok-ap · 设置保存失败";
+        if (overlayEnabledDirty) return L"ok-ap · 浮层偏好保存失败";
         if (layer.positionSaveFailed()) return L"ok-ap · 浮层位置保存失败";
         return title;
     }
@@ -433,10 +434,10 @@ void changeLayer(LayerMode next, bool fromTray = false) {
     const bool fromEditing = app.layerMode == LayerMode::editing;
     app.layerMode = next;
     const bool enabled = next != LayerMode::off;
-    bool saved = true;
-    if (enabled != app.overlayPrefs.enabled) {
+    if (enabled != app.overlayPrefs.enabled || app.overlayEnabledDirty) {
         app.overlayPrefs.enabled = enabled;
-        saved = saveOverlayPreferences(app.overlayPrefs);
+        const bool saved = saveOverlayPreferences(app.overlayPrefs);
+        app.overlayEnabledDirty = !saved;
         if (saved) app.layer.setPositionSaveFailed(false);
     }
     if (next == LayerMode::editing || fromEditing) app.detach();
@@ -454,7 +455,6 @@ void changeLayer(LayerMode next, bool fromTray = false) {
     syncForegroundHook();
     refreshLayer();
     app.refresh();
-    if (!saved) app.caption(L"ok-ap · 浮层偏好保存失败");
     app.updateControls();
     refreshIconTip();
 }
@@ -585,6 +585,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.overlayPrefs.position = position;
             app.layer.setPosition(position);
             const bool saved = saveOverlayPreferences(app.overlayPrefs);
+            if (saved) app.overlayEnabledDirty = false;
             app.layer.setPositionSaveFailed(!saved);
             app.updateControls();
             return saved;

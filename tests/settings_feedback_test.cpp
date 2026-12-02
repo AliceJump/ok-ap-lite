@@ -206,6 +206,64 @@ void exercisePositionFeedback(HWND window, const FeedbackProfile& profile) {
     expectFeedbackTitle(window, L"ok-ap · 全部任务已暂停", "overlay recovery lost the current runtime status");
 }
 
+void exerciseOverlayEnabledFeedback(HWND window, const FeedbackProfile& profile) {
+    constexpr auto failed = L"ok-ap · 浮层偏好保存失败";
+    constexpr auto paused = L"ok-ap · 全部任务已暂停";
+    app.tasks = {};
+    app.paused = true;
+    app.layerMode = LayerMode::locked;
+    app.overlayPrefs.enabled = true;
+    app.overlayPrefs.position = {1200, 2500};
+    app.layer.setPosition(app.overlayPrefs.position);
+    requireFeedback(saveOverlayPreferences(app.overlayPrefs), "could not save initial overlay enabled preference");
+    const auto blocked = profile.root + L"\\ok-ap-lite\\overlay.ini.tmp";
+    requireFeedback(CreateDirectoryW(blocked.c_str(), nullptr) != FALSE, "could not block overlay enabled save");
+
+    changeLayer(LayerMode::off);
+    requireFeedback(app.overlayEnabledDirty && !app.overlayPrefs.enabled && loadOverlayPreferences().enabled,
+                    "failed disable did not retain the unsaved enabled preference");
+    requireFeedback(!app.layer.positionSaveFailed(), "failed disable created a position-only warning");
+    expectFeedbackTitle(window, failed, "failed disable was not displayed");
+    app.connectedCaption();
+    expectFeedbackTitle(window, failed, "runtime status hid the unsaved enabled preference");
+    togglePause();
+    togglePause();
+    expectFeedbackTitle(window, failed, "pause changes hid the unsaved enabled preference");
+    SendMessageW(window, kPanelPin, 0, 0);
+    requireFeedback(!app.settingsDirty && app.overlayEnabledDirty,
+                    "settings.ini success cleared an unsaved overlay.ini preference");
+    expectFeedbackTitle(window, failed, "settings save hid the unsaved enabled preference");
+
+    // Retry the same disabled value; no enabled transition is available to
+    // trigger another write after the first failure changed the in-memory value.
+    requireFeedback(RemoveDirectoryW(blocked.c_str()) != FALSE, "could not unblock overlay enabled save");
+    changeLayer(LayerMode::off);
+    requireFeedback(!app.overlayEnabledDirty && !loadOverlayPreferences().enabled,
+                    "same-value retry did not persist the disabled preference");
+    expectFeedbackTitle(window, paused, "enabled preference recovery retained a stale warning");
+
+    // A position save writes the complete overlay preferences, so it must also
+    // preserve pending enablement on failure and clear both warnings on success.
+    requireFeedback(CreateDirectoryW(blocked.c_str(), nullptr) != FALSE, "could not block combined overlay save");
+    changeLayer(LayerMode::editing);
+    requireFeedback(app.overlayEnabledDirty && !loadOverlayPreferences().enabled,
+                    "failed enable did not retain its pending preference");
+    requireFeedback(SendMessageW(window, kOverlayMoved, 3400, 4600) == 0 &&
+                    app.overlayEnabledDirty && app.layer.positionSaveFailed(),
+                    "failed position save cleared a pending enabled preference");
+    const auto old = loadOverlayPreferences();
+    requireFeedback(!old.enabled && old.position.x == 1200 && old.position.y == 2500,
+                    "failed combined save changed the persisted preferences");
+    requireFeedback(RemoveDirectoryW(blocked.c_str()) != FALSE, "could not unblock combined overlay save");
+    requireFeedback(SendMessageW(window, kOverlayMoved, 3400, 4600) != 0,
+                    "combined overlay retry failed");
+    const auto saved = loadOverlayPreferences();
+    requireFeedback(!app.overlayEnabledDirty && !app.layer.positionSaveFailed() && saved.enabled &&
+                    saved.position.x == 3400 && saved.position.y == 4600,
+                    "position save did not persist and clear all pending overlay preferences");
+    expectFeedbackTitle(window, paused, "combined overlay recovery lost the current runtime status");
+}
+
 DWORD WINAPI runFeedback(void* desktop) {
     if (!SetThreadDesktop(static_cast<HDESK>(desktop))) return 1;
     HWND window{};
@@ -223,6 +281,7 @@ DWORD WINAPI runFeedback(void* desktop) {
         exerciseFeedback(window, profile);
         exerciseExternalOptions(window, profile);
         exercisePositionFeedback(window, profile);
+        exerciseOverlayEnabledFeedback(window, profile);
     } catch (const char* why) {
         std::fprintf(stderr, "Settings feedback: %s (Win32 %lu)\n", why, GetLastError());
         result = 1;
