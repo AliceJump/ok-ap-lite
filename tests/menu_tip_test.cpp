@@ -90,13 +90,27 @@ void testConstrainedText(HWND row) {
     require(source != nullptr, "row DC unavailable");
     const auto previous = SelectObject(source, GetStockObject(DEFAULT_GUI_FONT));
     tip_test::work = {0, 0, 160, 100};
+    const LONG maxText = 160 - 24, maxHeight = 100 - 18;
+    auto measure = [&](const wchar_t* label) {
+        RECT text{0, 0, maxText, 0};
+        require(DrawTextW(source, label, -1, &text, textFlags | DT_CALCRECT) > 0 && text.bottom > 0,
+                "could not measure overflow fixture");
+        return text;
+    };
     const std::wstring word(1000, L'W');
-    const wchar_t* tall = L"First line\nSecond line\nThird line\nFourth line\nFifth line\nSixth line";
-    for (const auto* label : {word.c_str(), tall}) {
+    // Stock-font metrics vary between desktop Windows and CI Windows Server.
+    // Build enough measured lines to overflow instead of assuming six do.
+    const auto line = measure(L"Line");
+    std::wstring tall = L"Line";
+    for (LONG i = 0; i <= maxHeight / line.bottom; ++i) tall += L"\nLine";
+    require(measure(word.c_str()).right > maxText, "wide fixture does not exceed the available text width");
+    require(measure(tall.c_str()).bottom > maxHeight, "tall fixture does not exceed the available text height");
+    for (const auto* label : {word.c_str(), tall.c_str()}) {
         Layout layout{};
         require(place(layout, source, label, {145, 90}, 96), "oversized text has no fallback");
-        require(layout.size.cx <= 160 && layout.size.cy <= 100 &&
-                (layout.flags & DT_END_ELLIPSIS), "fallback still exceeds the work area");
+        require(layout.size.cx <= 160, "fallback width still exceeds the work area");
+        require(layout.size.cy <= 100, "fallback height still exceeds the work area");
+        require(layout.flags & DT_END_ELLIPSIS, "measured overflow did not select the ellipsis fallback");
         FrameBuffer frame;
         HDC dc = frame.begin(source, layout.size.cx, layout.size.cy);
         require(dc != nullptr, "private DIB unavailable");
@@ -115,10 +129,10 @@ void testConstrainedText(HWND row) {
             "font metrics unavailable");
     tip_test::work = {0, 0, 160, metrics.tmHeight + 18};
     Layout tiny{};
-    require(place(tiny, source, tall, {100, 10}, 96) && tiny.size.cy <= tip_test::work.bottom,
+    require(place(tiny, source, tall.c_str(), {100, 10}, 96) && tiny.size.cy <= tip_test::work.bottom,
             "one-line work area lost its visible fallback");
     --tip_test::work.bottom;
-    require(!place(tiny, source, tall, {100, 10}, 96), "sub-line work area produced an unreadable popup");
+    require(!place(tiny, source, tall.c_str(), {100, 10}, 96), "sub-line work area produced an unreadable popup");
     tip_test::work = {0, 0, ellipsis.cx + 24, 100};
     require(place(tiny, source, word.c_str(), {0, 0}, 96) && tiny.size.cx <= tip_test::work.right,
             "ellipsis-sized work area lost its fallback");
