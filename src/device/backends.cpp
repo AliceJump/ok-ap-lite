@@ -1,4 +1,5 @@
 #include "backends.h"
+#include "render_client.h"
 #include "../realtime/wake.h"
 #include <algorithm>
 #include <array>
@@ -6,6 +7,31 @@
 #include <thread>
 
 namespace lite::device {
+bool renderClient(HWND target, HDC memory, std::uint32_t* pixels, std::size_t count, PrintPolicy& policy,
+                  std::uint64_t now, WindowPrinter print) {
+    if (!target || !memory || !pixels || !count) return false;
+    auto black = [&] {
+        if ((pixels[0] | pixels[count / 2] | pixels[count - 1]) & 0xffffffu) return false;
+        return std::none_of(pixels, pixels + count, [](auto p) { return (p & 0xffffffu) != 0; });
+    };
+    auto capture = [&](bool client) {
+        const bool rendered = print(target, memory, PW_CLIENTONLY | (client ? 0u : 2u)) != FALSE;
+        return GdiFlush() && rendered;
+    };
+    const bool primary = capture(policy.clientFirst);
+    if (primary && (now < policy.retryAfter || !black())) return true;
+    const bool alternate = capture(!policy.clientFirst);
+    if (alternate && !black()) {
+        policy.clientFirst = !policy.clientFirst;
+    } else if (primary && !alternate) {
+        // A failed alternate may have partially painted over a valid black scene.
+        std::fill_n(pixels, count, 0u);
+    }
+    // Both methods may legitimately show a black loading screen. Limit alternate
+    // requests while still allowing a game to switch between GDI and DirectX.
+    policy.retryAfter = now + 1000;
+    return primary || alternate;
+}
 namespace {
 struct Target {
     HWND hwnd{};
@@ -43,6 +69,8 @@ struct Printed {
     HDC memory{};
     HBITMAP bitmap{};
     HGDIOBJ old{};
+    std::uint32_t* pixels{};
+    PrintPolicy policy;
     std::atomic<bool> success{};
     explicit Printed(Target t) : target(t) {}
     ~Printed() {
@@ -60,9 +88,9 @@ struct Printed {
         head.biPlanes = 1;
         head.biBitCount = 32;
         head.biCompression = BI_RGB;
-        void* bits{};
-        bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-        if (!memory || !bitmap || !bits) return false;
+        bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, reinterpret_cast<void**>(&pixels), nullptr, 0);
+        if (!memory || !bitmap || !pixels) return false;
+        policy.clientFirst = (GetWindowLongPtrW(target.hwnd, GWL_STYLE) & WS_CHILD) != 0;
         old = SelectObject(memory, bitmap);
         return old && old != HGDI_ERROR;
     }
@@ -79,13 +107,8 @@ struct Printed {
             bool ok = sameTarget(target) &&
                       SendMessageTimeoutW(target.hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 250, &pong);
             if (ok) {
-                const bool child = (GetWindowLongPtrW(target.hwnd, GWL_STYLE) & WS_CHILD) != 0;
-                // A child may share its top-level DWM redirection surface.
-                // Request its client painting first; PrintWindow handles the
-                // target process's DC, unlike sending a process-local HDC.
-                ok = (child && PrintWindow(target.hwnd, memory, PW_CLIENTONLY)) ||
-                     PrintWindow(target.hwnd, memory, PW_CLIENTONLY | 2);
-                ok = ok && GdiFlush() && sameTarget(target);
+                ok = renderClient(target.hwnd, memory, pixels, static_cast<std::size_t>(target.size.cx) * target.size.cy,
+                                  policy, realtime::nowMs()) && sameTarget(target);
             }
             success.store(ok);
             SetEvent(completed.h);

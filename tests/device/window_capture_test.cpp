@@ -1,5 +1,6 @@
 #include "device/backends.h"
 #include "device/login_image.h"
+#include "device/render_client.h"
 #include "device/wgc.h"
 #include "realtime/wake.h"
 #include <algorithm>
@@ -18,6 +19,7 @@ void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 int phase{};
+unsigned printRequests{}, clientRequests{};
 struct Marker {
     Rect box;
     const unsigned char* rgb;
@@ -75,8 +77,11 @@ LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         EndPaint(hwnd, &ps);
         return 0;
     }
-    if (message == WM_PRINTCLIENT) {
+    if (message == WM_PRINTCLIENT || message == WM_PRINT) {
+        if (message == WM_PRINT) ++printRequests;
+        else ++clientRequests;
         paint(hwnd, reinterpret_cast<HDC>(wp));
+        GdiFlush(); // drawing is queued on the HWND's thread, not the capture worker
         return 0;
     }
     return DefWindowProcW(hwnd, message, wp, lp);
@@ -154,6 +159,33 @@ struct Destination {
         return true;
     }
 };
+enum class AvailablePrint { client, full, black };
+AvailablePrint available = AvailablePrint::client;
+unsigned attempts{};
+BOOL WINAPI simulatedRemotePrinter(HWND target, HDC dc, UINT flags) {
+    ++attempts;
+    const bool full = (flags & 2) != 0;
+    if (available == AvailablePrint::black || full != (available == AvailablePrint::full))
+        return PatBlt(dc, 0, 0, w, h, BLACKNESS);
+    // Both the HDC and HWND here are owned by this private test thread.
+    SendMessageW(target, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+    return TRUE;
+}
+void checkRemotePolicy(HWND target, Destination& dest) {
+    PrintPolicy policy;
+    auto draw = [&](std::uint64_t now) {
+        return renderClient(target, dest.dc, dest.data, w * h, policy, now, simulatedRemotePrinter);
+    };
+    check(draw(100) && policy.clientFirst && attempts == 2 && dest.matchesBars(),
+          "successful black full-content surface did not fall back to the same HWND");
+    check(draw(200) && attempts == 3 && dest.matchesBars(), "usable client renderer was not retained");
+    available = AvailablePrint::full;
+    check(draw(1200) && !policy.clientFirst && attempts == 5 && dest.matchesBars(),
+          "returned DirectX content did not recover from the blank client renderer");
+    available = AvailablePrint::black;
+    check(draw(2300) && attempts == 7 && draw(2400) && attempts == 8 && !dest.matchesBars(),
+          "a real black loading frame repainted twice on every request");
+}
 void privateCapture() {
     Window window(false);
     Destination destination;
@@ -163,6 +195,7 @@ void privateCapture() {
           "capture can only use the test's private window");
     POINT origin{};
     ClientToScreen(window.hwnd, &origin);
+    checkRemotePolicy(window.hwnd, destination);
     for (auto mode : {CaptureMode::bitBlt, CaptureMode::renderFull}) {
         WindowBackends engine;
         FrameState result = FrameState::pending;
@@ -179,9 +212,15 @@ void privateCapture() {
               "private window backend failed its fresh frame");
         check(engine.copy({0, 0, w, h}, destination.dc, destination.data, w, {0, 0, w, h}) && GdiFlush(),
               "native window ROI read failed");
-        if (mode == CaptureMode::renderFull)
+        if (mode == CaptureMode::renderFull) {
+            if (!destination.matchesBars())
+                std::fprintf(stderr, "WM_PRINT %u, WM_PRINTCLIENT %u, samples %08lx %08lx %08lx %08lx\n",
+                    printRequests,clientRequests,static_cast<unsigned long>(destination.data[h/2*w+w/8]),
+                    static_cast<unsigned long>(destination.data[h/2*w+3*w/8]),
+                    static_cast<unsigned long>(destination.data[h/2*w+5*w/8]),
+                    static_cast<unsigned long>(destination.data[h/2*w+7*w/8]));
             check(destination.matchesBars(), "PrintWindow did not render the owned YUV color bars");
-        else {
+        } else {
             RECT outer{};
             GetWindowRect(window.hwnd, &outer);
             auto dc = GetWindowDC(window.hwnd);
@@ -222,6 +261,16 @@ void checkWgc(bool required) {
     check(GetWindowThreadProcessId(window.hwnd, &pid) == GetCurrentThreadId() && pid == GetCurrentProcessId(),
           "WGC target guard");
     WgcCapture engine;
+    USEROBJECTFLAGS station{};
+    DWORD size{};
+    const bool interactive =
+        GetUserObjectInformationW(GetProcessWindowStation(), UOI_FLAGS, &station, sizeof(station), &size) &&
+        (station.dwFlags & WSF_VISIBLE) && GetForegroundWindow() &&
+        MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONULL);
+    if (!required && !interactive) {
+        std::puts("No composed on-monitor test HWND on this window station; WGC requires an interactive run.");
+        return;
+    }
     bool opened = false;
     for (int i = 0; i < 5 && !opened; ++i) {
         pump();
@@ -231,12 +280,6 @@ void checkWgc(bool required) {
     if (!opened) {
         std::printf("WGC provider: %s, HRESULT 0x%08lx\n", engine.lastOperation(),
                     static_cast<unsigned long>(engine.lastResult()));
-        USEROBJECTFLAGS station{};
-        DWORD size{};
-        const bool interactive =
-            GetUserObjectInformationW(GetProcessWindowStation(), UOI_FLAGS, &station, sizeof(station), &size) &&
-            (station.dwFlags & WSF_VISIBLE) && GetForegroundWindow() &&
-            MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONULL);
         const auto reason = engine.lastResult();
         const bool unsupported = reason == E_NOINTERFACE || reason == REGDB_E_CLASSNOTREG ||
                                  reason == E_ACCESSDENIED || reason == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) ||
