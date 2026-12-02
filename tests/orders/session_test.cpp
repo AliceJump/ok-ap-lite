@@ -32,10 +32,18 @@ class RecordedBoard final : public Reader {
     Image read(Rect r) override {
         if (r.x < 0 || r.y < 0 || r.w <= 0 || r.h <= 0 || r.x + r.w > 1920 || r.y + r.h > 1080)
             return {};
+        if (r.w == 1920 && r.h == 1080) {
+            // The production reader captures a new frame on every Session tick.
+            // Keep the recorded panel moving even while a request is in flight.
+            ++tick_;
+            image_[835 * 1920 + 1800] = tick_ * 0x010101u;
+            image_[118 * 1920 + 1400] = tick_ * 0x010103u;
+        }
         return {image_.data() + r.y * 1920 + r.x, 1920, r};
     }
 
   private:
+    unsigned tick_{};
     std::vector<std::uint32_t> image_ = std::vector<std::uint32_t>(1920 * 1080);
 };
 } // namespace

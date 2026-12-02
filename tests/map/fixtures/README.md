@@ -1,1 +1,3 @@
 The valley, village and ranch images are the central 824 × 484 pixels of the upstream live map fixtures at `longer-sausage/ok-ap@10da24a`. The tests restore their original offset (548, 298) in a 1920 × 1080 frame. These PNGs are lossless transcodes of the supplied WebP images so the Windows regression also runs without an optional WebP decoder. Game images and marks belong to their respective owners.
+
+The synthetic `ocr-panels.png` contains Chinese map labels rendered with Microsoft YaHei at their game coordinates. The OCR regression animates the background and lighting, then changes the button between travel and locked while the native recognizer is running.

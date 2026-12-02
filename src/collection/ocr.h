@@ -36,7 +36,7 @@ public:
     GameOcr(const GameOcr&) = delete;
     GameOcr& operator=(const GameOcr&) = delete;
     OcrResult read(Image crop, CollectionLanguage language, double scale = 1.) override;
-    // Quantities on a transaction screen must be read again when any RGB pixel changes.
+    // Transaction screens need current glyphs and a second independent reading on a moving background.
     OcrResult readExact(Image crop, CollectionLanguage language, double scale = 1.);
     // Cancel output across a focus/task/profile change, including in-flight inference.
     void cancel();

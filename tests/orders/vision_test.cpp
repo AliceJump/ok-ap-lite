@@ -1,5 +1,7 @@
 #include "orders/observation.h"
 #include "orders/names.h"
+#include "orders/image.h"
+#include "collection/ocr_freshness.h"
 #include "daily/frame.h"
 #include "native_png.h"
 #include "local_files.h"
@@ -8,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 
@@ -207,23 +210,196 @@ void freshness(Shot& shot, daily::NativeFrame& frame) {
     // glyphs untouched. Order quantities use the stricter request policy.
     bool reused = false;
     for (int attempt = 0; attempt < 3 && !reused; ++attempt) {
-        check(!ready([&] { return frame.ocrExact(r); }).empty(), "expected Japanese text for cache validation");
+        check(!ready([&] { return frame.ocrExact(r); }).empty(),
+              "expected Japanese text for cache validation");
         shot.rgb[(r.y + 2) * 1920 + r.x + 2] ^= 1;
         try {
             reused = !frame.ocr(r).empty();
-        } catch (
-            const daily::OcrPending&) { /* If the process was preempted past the reuse window, take a new sample. */
+        } catch (const daily::OcrPending
+                     &) { /* If the process was preempted past the reuse window, take a new sample. */
         }
     }
     check(reused, "ordinary OCR should tolerate the unchanged text");
     bool requested = false;
     try {
         frame.ocrExact(r);
-    } catch (const daily::OcrPending&) {
+    } catch (const daily::OcrPending &) {
         requested = true;
     }
     check(requested, "an order quantity reused a different image");
     check(!ready([&] { return frame.ocrExact(r); }).empty(), "new exact request never completed");
+}
+template <class F> auto moving(Shot& img, Rect background, F&& reading) -> decltype(reading()) {
+    unsigned tick = 0;
+    return ready([&] {
+        // Every poll is a different displayed frame. Pan bright and dark textured
+        // bands, animate their shading and vary an isolated background pixel.
+        ++tick;
+        for (int y = 0; y < background.h; ++y)
+            for (int x = 0; x < background.w; ++x) {
+                const auto offset = (x + tick + y) % 30;
+                const bool scenery = background.w > 100 && y > 5 && y + 5 < background.h;
+                const auto l = scenery ? ((offset < 3 || offset == 13) ? 174u : 34u)
+                                       : 12u + (std::abs(int((x + tick + y) % 94) - 47) / 2);
+                img.rgb[(background.y + y) * 1920 + background.x + x] = l * 0x010101;
+            }
+        img.rgb[background.y * 1920 + background.x] = tick * 0x101u;
+        return reading();
+    });
+}
+template <class F> void requestInFlight(F&& reading) {
+    try {
+        reading();
+        throw std::runtime_error("expected a newly queued recognition");
+    } catch (const daily::OcrPending&) {
+    }
+}
+void liveBoard(Shot& img, daily::NativeFrame& frame, GameOcr& ocr) {
+    img.clear();
+    img.paste(L"ja_board.jpg", {615, 77, 1245, 536});
+    const Rect area = image::ocrRegion(.323, .145, .967, .856);
+    const Rect background{650, 800, 1160, 35};
+    const auto words = ready([&] { return frame.ocrExact(area); });
+    std::vector<daily::TextHit> amounts;
+    std::copy_if(words.begin(), words.end(), std::back_inserter(amounts),
+                 [](const auto& line) { return names::ratio(line.text).has_value(); });
+    std::sort(amounts.begin(), amounts.end(), [](const auto& a, const auto& b) { return a.box.x < b.box.x; });
+    check(amounts.size() == 4, "recorded amounts for live board");
+    const auto& from = amounts[2].box;
+    const auto& to = amounts[0].box;
+    const int w = std::max(from.w, to.w) + 10, h = std::max(from.h, to.h) + 8;
+    const Point src{from.x + (from.w - w) / 2, from.y + (from.h - h) / 2};
+    const Point dst{to.x + (to.w - w) / 2, to.y + (to.h - h) / 2};
+    std::vector<std::uint32_t> firstRatio(std::size_t(w) * h);
+    for (int y = 0; y < h; ++y)
+        std::copy_n(img.rgb.data() + (dst.y + y) * 1920 + dst.x, w, firstRatio.data() + y * w);
+    Observation obs(frame);
+    auto verify = [&](int expected) {
+        const auto cards = moving(img, background, [&] { return obs.cards(0); });
+        const auto first =
+            std::find_if(cards.begin(), cards.end(), [](const auto& card) { return card.column == 0; });
+        check(cards.size() == (expected ? 4 : 3), "old card count was delivered on a changing image");
+        check(expected ? first != cards.end() && first->total == expected : first == cards.end(),
+              "old card amount was delivered on a changing image");
+    };
+    ocr.cancel();
+    verify(200);
+    ocr.cancel();
+    requestInFlight([&] { return obs.cards(0); });
+    // Change the first transaction amount while its old inference is running.
+    // Copy the complete printed ratio from the third card of the same recording.
+    auto change = [&](bool third) {
+        for (int y = 0; y < h; ++y)
+            std::copy_n(third ? img.rgb.data() + (src.y + y) * 1920 + src.x : firstRatio.data() + y * w, w,
+                        img.rgb.data() + (dst.y + y) * 1920 + dst.x);
+    };
+    for (int i = 0; i < 20; ++i) {
+        change(i % 2 == 0);
+        requestInFlight([&] { return obs.cards(0); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(12));
+    }
+    change(true);
+    verify(300);
+    for (int y = 0; y < h; ++y) {
+        auto* row = img.rgb.data() + (dst.y + y) * 1920 + dst.x;
+        std::fill_n(row, w, row[-1]);
+    }
+    verify(0);
+    img.paste(L"ja_board.jpg", {615, 77, 1245, 536});
+    verify(200);
+}
+void faintGlyphs() {
+    using namespace collection::freshness;
+    constexpr int w = 84, h = 32;
+    std::vector<std::uint32_t> blank(w * h, 0x555555), glyph = blank, letter;
+    for (int y = 6; y < 24; ++y)
+        for (int x = 18; x < 30; ++x)
+            if (x < 20 || x >= 28 || y < 8 || y >= 22 || y == 14 || y == 15)
+                glyph[y * w + x] = 0x555455;
+    letter = glyph;
+    for (int y = 14; y < 16; ++y)
+        for (int x = 20; x < 28; ++x)
+            letter[y * w + x] = 0x555555;
+    const Rect crop{100, 200, w, h};
+    const auto view = [&](const auto& pixels) { return Image{pixels.data(), w, crop}; };
+    const std::vector<OcrLine> known{{L"8", .96, {116, 204, 17, 23}}};
+    check(compare(view(glyph), view(letter), known) == Match::changedInk,
+          "a one-channel one-level change in a known digit escaped revalidation");
+    auto strong = glyph;
+    for (auto& pixel : strong)
+        if (pixel == 0x555455)
+            pixel = 0x551055;
+    check(printedChanged(view(strong), view(glyph), known),
+          "a recognized number that faded into its background kept its old confidence");
+    check(compare(view(blank), view(glyph), {}) == Match::changedInk &&
+              compare(view(glyph), view(blank), {}) == Match::changedInk,
+          "a low-contrast notice appearing/disappearing in empty map space escaped revalidation");
+}
+void liveWorkshop(Shot& img, daily::NativeFrame& frame, GameOcr& ocr) {
+    img.clear();
+    img.paste(L"ja_furnace.jpg", {60, 149, 1665, 804});
+    Observation obs(frame);
+    ocr.cancel();
+    requestInFlight([&] { return obs.ingredients(); });
+    img.paste(L"ja_double_preview.jpg", {1225, 352, 490, 508});
+    const auto parts = moving(img, {1650, 558, 18, 8}, [&] { return obs.ingredients(); });
+    check(parts && parts->size() == 2 && (*parts)[0].cost == 6 && (*parts)[1].cost == 2,
+          "an in-flight recipe supplied its previous input costs");
+    check(moving(img, {1514, 810, 10, 5}, [&] { return obs.quantity(); }) == 2,
+          "latest batch quantity on a changing preview");
+    img.clear();
+    img.paste(L"ja_ingot_detail.jpg", {365, 321, 1150, 423});
+    const Rect stock = image::ocrRegion(.202, .329, .337, .359);
+    ocr.cancel();
+    requestInFlight([&] { return frame.ocrExact(stock); });
+    img.paste(L"ja_wood_detail.jpg", {365, 321, 1150, 423});
+    const auto updated =
+        moving(img, {stock.x + stock.w - 7, stock.y + 1, 5, 3}, [&] { return obs.detailIdentity(); });
+    check(updated && updated->second == 25449 && updated->first == L"软らかい木",
+          "an in-flight inventory supplied an old item or exact stock");
+}
+void liveMapControls(Shot& img, daily::NativeFrame& frame, GameOcr& ocr) {
+    constexpr int width = 456, height = 382;
+    std::vector<std::uint32_t> panels(width * height);
+    const auto fixture = img.folder.parent_path().parent_path() / L"map" / L"fixtures" / L"ocr-panels.png";
+    check(img.decoder.read(fixture, panels.data(), width, height), "map caption fixture");
+    unsigned tick = 0;
+    auto paint = [&](Rect r, int first) {
+        ++tick;
+        for (int y = 0; y < r.h; ++y)
+            for (int x = 0; x < r.w; ++x) {
+                const auto base = panels[(first + y) * width + x];
+                const bool stripe = (r.x + x + 2 * tick + (r.y + y) / 32) % 17 < 5;
+                std::uint32_t out = 0;
+                for (unsigned channel : {0u, 8u, 16u}) {
+                    const unsigned value = (base >> channel) & 255;
+                    const auto lit = value + 1 + tick % 7 + (value < 130 && stripe ? 3 : 0);
+                    out |= std::min(255u, lit) << channel;
+                }
+                img.rgb[(r.y + y) * 1920 + r.x + x] = out;
+            }
+    };
+    const Rect title{28, 9, 433, 76}, buttons{1447, 901, 456, 153};
+    auto read = [&](Rect area, int source) {
+        return ready([&] {
+            paint(area, source);
+            return frame.ocrExact(area);
+        });
+    };
+    auto has = [](const auto& lines, const wchar_t* wanted) {
+        return std::any_of(lines.begin(), lines.end(), [&](const auto& l) { return l.text == wanted; });
+    };
+    ocr.cancel();
+    check(has(read(title, 0), L"冒险地图"), "moving light prevented the actual map title from being read");
+    for (bool lock : {true, false}) {
+        ocr.cancel();
+        paint(buttons, lock ? 76 : 229);
+        requestInFlight([&] { return frame.ocrExact(buttons); });
+        auto result = read(buttons, lock ? 229 : 76);
+        check(has(result, L"世界地图") && has(result, lock ? L"未解锁" : L"传送") &&
+                  !has(result, lock ? L"传送" : L"未解锁"),
+              "a map button offered its old lock or travel label");
+    }
 }
 void japaneseBoard(Shot& img, Observation& obs) {
     img.clear();
@@ -232,7 +408,7 @@ void japaneseBoard(Shot& img, Observation& obs) {
     const auto cards = ready([&] { return obs.cards(0); });
     check(cards.size() == 4, "real OCR missed one of four Japanese cards");
     for (std::size_t i = 0; i < cards.size(); ++i) {
-        const auto& c = cards[i];
+        const auto &c = cards[i];
         const auto title = i < 2 ? L"ユースベリーの调达" : L"ムーンベリーの买取";
         if (c.title != title)
             throw std::runtime_error("Japanese card title: " + files::utf8(c.title));
@@ -245,10 +421,10 @@ void japaneseBoard(Shot& img, Observation& obs) {
     img.clear();
     check(difference(sig, obs.signature(ScanArea::board)) > 1.6, "order board movement ignored");
 }
-void japaneseDetails(Shot& img, Observation& obs) {
+void japaneseDetails(Shot &img, Observation &obs) {
     struct Example {
-        const wchar_t* file;
-        const wchar_t* item;
+        const wchar_t *file;
+        const wchar_t *item;
         int count;
         bool external;
         bool scroll;
@@ -323,6 +499,7 @@ int main(int argc, char** argv) {
     try {
         Shot img(argv[1]);
         textRules();
+        faintGlyphs();
         cardGates(img);
         scrollSignatures(img);
         sources(img);
@@ -345,6 +522,12 @@ int main(int argc, char** argv) {
         test("details", [&] { japaneseDetails(img, obs); });
         test("workshop", [&] { japaneseWorkshop(img, obs); });
         test("freshness", [&] { freshness(img, frame); });
+        test("live Japanese board", [&] { liveBoard(img, frame, ocr); });
+        test("live Japanese transactions", [&] { liveWorkshop(img, frame, ocr); });
+        test("live map controls", [&] {
+            daily::NativeFrame map(vision, ocr, CollectionLanguage::zhCN, img.full());
+            liveMapControls(img, map, ocr);
+        });
         test("page marker", [&] {
             img.clear();
             check(!obs.board(), "empty frame matched home orders");
