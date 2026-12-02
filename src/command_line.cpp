@@ -2,38 +2,182 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "panel_catalog.h"
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <cwchar>
+#include <optional>
 #include <string_view>
 
 namespace lite {
-StartOptions parseArgs(int count,const wchar_t* const* args) {
+namespace {
+using View = std::wstring_view;
+struct TaskName {
+    int target;
+    View className;
+    std::array<View, 7> names;
+};
+
+// Keep the numeric one-time order from the upstream onetime_tasks registry.
+constexpr TaskName oneTimeTasks[]{
+    {1, L"DailyTask", {panel::dailyItems[0].name, L"One-Click Daily", L"Daily Run"}},
+    {2, L"HomeDailyTask", {panel::dailyItems[1].name, L"Home Daily", L"家園每日", L"ホームデイリー", L"홈 데일리", L"Diario del hogar"}},
+    {3, L"CommissionDailyTask", {panel::dailyItems[2].name, L"Commission Daily", L"委託每日", L"依頼デイリー", L"의뢰 데일리", L"Encargo diario"}},
+    {4, L"ClaimDailyTask", {panel::dailyItems[3].name, L"Daily Claim", L"デイリー報酬受け取り", L"일일 보상 수령", L"Recompensa diaria"}},
+    {5, L"TestScreenshotTask", {panel::dailyItems[4].name, L"Screenshot Test", L"截圖測試", L"スクリーンショットテスト", L"스크린샷 테스트", L"Prueba de captura"}},
+    {6, L"TestInteractionTask", {panel::dailyItems[5].name, L"输入方式测试", L"Interaction Test", L"Input Test"}},
+    {7, L"TestTreasureBandTask", {panel::dailyItems[6].name, L"颜色带检测", L"Treasure Band Test", L"Lock Band Test"}},
+    {8, L"TestUINavigateTask", {panel::dailyItems[7].name, L"UI导航测试", L"UI Navigation Test"}},
+};
+static_assert(std::size(oneTimeTasks) == std::size(panel::dailyItems));
+
+constexpr TaskName triggerTasks[]{
+    {kCombatId, L"AutoCombatTask", {L"自动战斗", L"Auto Combat", L"自動戰鬥", L"自動戦闘", L"자동 전투", L"Combate automático"}},
+    {kDialogId, L"SkipDialogTask", {L"跳剧情", L"Skip Dialog", L"跳過劇情", L"ダイアログをスキップ", L"대화 건너뛰기", L"Saltar diálogo"}},
+    {kStarId, L"StarLinkAssistTask", {L"辅助星结", L"Star Link Assist", L"輔助星結", L"星結アシスト", L"성결 보조", L"Asistencia de Vínculo Estelar"}},
+    {kSprintId, L"AutoSprintTask", {L"自动冲刺", L"Auto Sprint", L"自動衝刺", L"自動ダッシュ", L"자동 대시", L"Esprint automático"}},
+    {kPickupId, L"AutoPickupTask", {L"自动收集", L"Auto Collection", L"自動收集", L"自動収集", L"자동 수집", L"Recolección automática"}},
+    {kMinigameId, L"AutoMinigameTask", {L"自动小游戏", L"Auto Minigames", L"自動小遊戲", L"ミニゲーム自動プレイ", L"미니게임 자동 진행", L"Minijuegos automáticos"}},
+};
+static_assert(std::size(triggerTasks) == std::size(trayTasks));
+
+bool sameName(View name, View query) {
+    return name.size() == query.size() && !query.empty() &&
+           CompareStringOrdinal(name.data(), static_cast<int>(name.size()), query.data(),
+                                static_cast<int>(query.size()), TRUE) == CSTR_EQUAL;
+}
+bool containsName(View name, View query) {
+    return !name.empty() && !query.empty() &&
+           FindStringOrdinal(FIND_FROMSTART, name.data(), static_cast<int>(name.size()),
+                             query.data(), static_cast<int>(query.size()), TRUE) >= 0;
+}
+
+template <size_t N> int namedTarget(const TaskName (&tasks)[N], View query) {
+    // The framework accepts the final class name even when a saved module path changed.
+    const auto dot = query.rfind(L'.');
+    const View className = dot == View::npos ? query : query.substr(dot + 1);
+    int partial = 0;
+    for (const auto& task : tasks) {
+        if (sameName(task.className, className))
+            return task.target;
+        bool match = containsName(task.className, query);
+        for (View name : task.names) {
+            if (sameName(name, query))
+                return task.target;
+            match |= containsName(name, query);
+        }
+        if (match)
+            partial = partial == 0 ? task.target : -1;
+    }
+    return partial;
+}
+
+int resolveTarget(View value, bool headless) {
+    const auto first = value.find_first_not_of(L" \t\r\n");
+    if (first == View::npos)
+        return 0;
+    value = value.substr(first, value.find_last_not_of(L" \t\r\n") - first + 1);
+    if (std::all_of(value.begin(), value.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; })) {
+        const auto digit = value.find_first_not_of(L'0');
+        if (digit == View::npos || value.size() - digit != 1)
+            return 0;
+        const int index = value[digit] - L'0';
+        return index <= static_cast<int>(std::size(oneTimeTasks)) ? index : 0;
+    }
+    const int oneTime = namedTarget(oneTimeTasks, value);
+    return oneTime != 0 || !headless ? oneTime : namedTarget(triggerTasks, value);
+}
+
+bool timeoutValue(View digits, unsigned& hours) {
+    if (digits.empty() || digits.size() > 2)
+        return false;
+    unsigned value = 0;
+    for (wchar_t c : digits) {
+        if (c < L'0' || c > L'9')
+            return false;
+        value = value * 10 + static_cast<unsigned>(c - L'0');
+    }
+    if (value > 12)
+        return false;
+    hours = value;
+    return true;
+}
+} // namespace
+
+StartOptions parseArgs(int count, const wchar_t* const* args) {
     StartOptions options;
-    for (int i=1;i<count;++i) {
-        const std::wstring_view arg=args[i];
-        if (arg==L"-h") options.headless=true;
-        else if (arg==L"-e") options.exitAfter=true;
-        else if (arg==L"--debug") options.debug=true;
-        else if (arg==L"--help") options.help=true;
-        else if (arg==L"--timeout-hours" && i+1<count) {
-            const std::wstring_view number=args[++i];
-            unsigned n=0;
-            if(number.empty() || number.size()>2) options.valid=false;
-            else {
-                for(wchar_t c:number) {
-                    if(c<L'0' || c>L'9') { options.valid=false; break; }
-                    n=n*10+static_cast<unsigned>(c-L'0');
+    std::optional<View> selector;
+    bool hasTimeout = false;
+    auto target = [&](View value) {
+        if (selector || value.empty()) options.valid = false;
+        selector = value;
+    };
+    for (int i = 1; i < count && options.valid; ++i) {
+        const View arg = args[i];
+        auto next = [&]() -> View { return i + 1 < count ? View(args[++i]) : View{}; };
+        if (arg.size() > 2 && arg.substr(0, 2) == L"--") {
+            const auto equal = arg.find(L'=');
+            const View key = arg.substr(0, equal);
+            if (key == L"--task" || key == L"--timeout-hours" ||
+                key == L"--install-component" || key == L"--package-dir") {
+                const View value = equal == View::npos ? next() : arg.substr(equal + 1);
+                if (key == L"--task") target(value);
+                else if (key == L"--timeout-hours") {
+                    hasTimeout = true;
+                    options.valid = timeoutValue(value, options.timeoutHours);
+                } else if (key == L"--package-dir") {
+                    options.valid = options.packageDirectory.empty() && !value.empty() && value.front() != L'-';
+                    if (options.valid) options.packageDirectory = value;
+                } else {
+                    constexpr View components[]{L"runtime", L"vision", L"ocr-core", L"ocr-main",
+                                                L"ocr-ko", L"ocr-regex", L"ui-locales", L"all"};
+                    const auto component = std::find_if(std::begin(components), std::end(components),
+                                                        [&](View name) { return sameName(name, value); });
+                    options.valid = options.installComponent.empty() && component != std::end(components);
+                    if (options.valid) options.installComponent = *component;
                 }
-                if(n>12) options.valid=false; else options.timeoutHours=n;
+            } else if (arg == L"--list-components") {
+                options.listComponents = true;
+            } else if (arg == L"--headless") options.headless = true;
+            else if (arg == L"--exit") options.exitAfter = true;
+            else if (arg == L"--debug") options.debug = true;
+            else if (arg == L"--help") options.help = true;
+            else options.valid = false;
+            continue;
+        }
+        if (arg.size() <= 1 || arg.front() != L'-') {
+            options.valid = false;
+            break;
+        }
+        for (size_t j = 1; j < arg.size(); ++j) {
+            if (arg[j] == L'h') options.headless = true;
+            else if (arg[j] == L'e') options.exitAfter = true;
+            else if (arg[j] == L't') {
+                View value = arg.substr(j + 1);
+                if (value.empty()) value = next();
+                else if (value.front() == L'=') value.remove_prefix(1);
+                target(value);
+                break;
+            } else {
+                options.valid = false;
+                break;
             }
         }
-        else if (arg==L"-t" && i+1<count && !options.job) {
-            const std::wstring_view index=args[++i];
-            if(index.size()==1 && index[0]>=L'1' && index[0]<=L'8') options.job=index[0]-L'0';
-            else options.valid=false;
-        } else options.valid=false;
     }
-    if((options.exitAfter || options.timeoutHours) && !options.job && !options.help) options.valid=false;
+    if (selector && options.valid) {
+        const int selected = resolveTarget(*selector, options.headless);
+        if (selected <= 0) options.valid = false;
+        else if (selected <= static_cast<int>(std::size(oneTimeTasks))) options.job = selected;
+        else options.triggerId = selected;
+    }
+    if (!options.help && ((options.exitAfter && !options.job && !options.triggerId) ||
+                          (hasTimeout && !options.job)))
+        options.valid = false;
+    if ((options.listComponents && !options.installComponent.empty()) ||
+        ((options.listComponents || !options.installComponent.empty()) && (selector || options.exitAfter || hasTimeout)) ||
+        (!options.packageDirectory.empty() && options.installComponent.empty()))
+        options.valid = false;
     return options;
 }
 StartOptions readCommandLine(const wchar_t* tail) {
@@ -51,11 +195,20 @@ StartOptions readCommandLine(const wchar_t* tail) {
 }
 void showUsage(bool error,bool headless) {
     const std::wstring message=(error ? std::wstring(L"参数无效。\r\n\r\n") : std::wstring{})+
-        L"ok-ap-tray.exe [-t 1..8] [-e] [-h] [--debug] [--timeout-hours N]\r\n\r\n"
-        L"-t N  执行第 N 个一次性任务\r\n-e     任务完成后退出\r\n-h     无界面运行\r\n"
+        L"ok-ap-tray.exe [-t <任务>] [-e] [-h] [--debug] [--timeout-hours N]\r\n"
+        L"ok-ap-tray.exe --list-components\r\n"
+        L"ok-ap-tray.exe --install-component <组件> [--package-dir <离线包目录>]\r\n\r\n"
+        L"-t, --task  使用 1–8 的编号、任务名、类名或完整模块路径选择任务\r\n"
+        L"-e, --exit  一次性任务完成后退出\r\n-h, --headless  无界面运行，可按名称单独启动常驻任务\r\n"
         L"--debug  在任务列表显示诊断工具\r\n--timeout-hours N  执行时限（0–12 小时，0 表示不限）\r\n--help   显示帮助\r\n\r\n"
         L"1 一键日常  2 家园每日  3 委托每日  4 每日收菜\r\n"
-        L"5 截图测试  6 交互测试  7 宝箱条带测试  8 界面导航测试\r\n";
+        L"5 截图测试  6 交互测试  7 宝箱条带测试  8 界面导航测试\r\n\r\n"
+        L"组件名  runtime、vision、ocr-core、ocr-main、ocr-ko、ocr-regex、ui-locales、all\r\n\r\n"
+        L"ok-ap-tray.exe --headless --task AutoCombatTask\r\n"
+        L"ok-ap-tray.exe --task src.tasks.onetime.daily_task.DailyTask --exit\r\n";
+    writeCommandResult(message,error,headless);
+}
+void writeCommandResult(const std::wstring& message,bool error,bool headless) {
     HANDLE out=GetStdHandle(error ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
     if(!out || out==INVALID_HANDLE_VALUE) {
         if(AttachConsole(ATTACH_PARENT_PROCESS)) out=GetStdHandle(error ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);

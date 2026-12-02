@@ -1,9 +1,10 @@
 #include "frame.h"
 #include "device/login_image.h"
 #include <algorithm>
+#include <cstring>
 
 namespace lite::daily {
-bool NativeFrame::maskSnapshotLogin(const Image& image) { return device::maskLoginPanel(image,module_); }
+bool NativeFrame::maskSnapshotLogin(const Image& image) { return device::maskLoginPanel(image); }
 
 Image NativeFrame::read(Rect area) {
     if (!image_ || area.w <= 0 || area.h <= 0) return {};
@@ -23,6 +24,8 @@ std::optional<Rect> NativeFrame::geometry(const char* feature) {
 }
 
 std::optional<Rect> NativeFrame::find(const char* feature,Rect area,Filter filter,double threshold) {
+    if(feature && std::strcmp(feature,"account_switch")==0 && !area.w && !area.h &&
+       filter==Filter::color && threshold==.8)return device::findAccountSwitch(*this);
     if (!area.w && !area.h) {
         const auto box=geometry(feature);
         if (!box) return {};

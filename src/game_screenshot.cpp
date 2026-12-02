@@ -145,6 +145,10 @@ Rect screenshotUidMask(int width, int height) {
     const int w = static_cast<int>((.1553 - .0849) * width), h = static_cast<int>((.9972 - .9750) * height);
     return {static_cast<int>(.0849 * width), height - h, w, h};
 }
+std::array<Rect,3> screenshotPrivacyMasks(int w,int h,bool loginScreen) {
+    return {screenshotUidMask(w,h),loginScreen?Rect{w/5,h/8,3*w/5,3*h/4}:Rect{},
+            loginScreen?Rect{0,0,w/3,h/6}:Rect{}};
+}
 bool saveGamePng(const fs::path& path, const Image& frame, bool loginScreen,
                  const std::vector<ScreenshotBox>& boxes) {
     const int w = frame.rect.w, h = frame.rect.h;
@@ -171,12 +175,7 @@ bool saveGamePng(const fs::path& path, const Image& frame, bool loginScreen,
         for (int y = r.y; y < r.y + r.h; ++y)
             std::fill_n(rgb.data() + size_t(y) * w + r.x, r.w, 0xff000000u);
     };
-    mask(screenshotUidMask(w, h));
-    if (loginScreen) {
-        // Central saved-account chooser and account header on the game menu.
-        mask({w / 5, h / 8, 3 * w / 5, 3 * h / 4});
-        mask({0, 0, w / 3, h / 6});
-    }
+    for(auto area:screenshotPrivacyMasks(w,h,loginScreen))mask(area);
     const auto key = files::uniqueId();
     if (key.empty())
         return false;

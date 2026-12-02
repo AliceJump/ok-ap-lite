@@ -3,6 +3,7 @@ param(
     [string]$Python,
     [string]$Zig,
     [string]$OcrCache = $env:OKAP_OCR_CACHE,
+    [string]$ReleaseTag = '',
     [switch]$Test
 )
 
@@ -42,10 +43,29 @@ if ($Zig) {
 if (!$OcrCache) { $OcrCache = Join-Path $out 'ocr-downloads' }
 & $pythonExe (Join-Path $root 'scripts/prepare_ocr.py') --output (Join-Path $out 'ocr') --cache $OcrCache
 if ($LASTEXITCODE) { throw 'Preparing the OCR resources failed.' }
-@('1 ICON "tray.ico"', '1100 RCDATA "okap-vision.dll"', '#include "ocr-packed.rc"') |
+& $pythonExe (Join-Path $root 'scripts/build_ui_locales.py') --output (Join-Path $out 'component-input/ui-locales')
+if ($LASTEXITCODE) { throw 'Building optional UI languages failed.' }
+$hostArgs = @('--build-dir', $out)
+if ($Zig) { $hostArgs += @('--zig', $Zig) }
+$runtimeInput = Join-Path $out 'component-input/runtime'
+$runtimeNotices = Join-Path $runtimeInput 'licenses'
+New-Item -ItemType Directory -Path $runtimeNotices -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $runtimeNotices 'ok-ap-lite.txt') -Force
+Get-ChildItem -LiteralPath (Join-Path $root 'third_party/notices/toolchains') -File |
+    Copy-Item -Destination $runtimeNotices -Force
+& $pythonExe (Join-Path $root 'scripts/build_host.py') --variant runtime @hostArgs --output (Join-Path $runtimeInput 'okap-runtime.dll')
+if ($LASTEXITCODE) { throw 'Building the optional native task runtime failed.' }
+if (!$ReleaseTag -and $env:GITHUB_REF_TYPE -eq 'tag') { $ReleaseTag = $env:GITHUB_REF_NAME }
+$packages = Join-Path $out 'components'
+$catalog = Join-Path $include 'components.bin'
+$packArgs = @('--input',(Join-Path $out 'component-input'),'--output',$packages,'--catalog',$catalog)
+if ($ReleaseTag) { $packArgs += @('--tag',$ReleaseTag) }
+& $pythonExe (Join-Path $root 'scripts/pack_components.py') @packArgs
+if ($LASTEXITCODE) { throw 'Preparing on-demand components failed.' }
+@('1 ICON "tray.ico"','1150 RCDATA "include/components.bin"') |
     Set-Content -LiteralPath $rc -Encoding ascii
-$visionRc = Join-Path $out 'vision.rc'
-'1100 RCDATA "okap-vision.dll"' | Set-Content -LiteralPath $visionRc -Encoding ascii
+$catalogRc = Join-Path $out 'catalog.rc'
+'1150 RCDATA "include/components.bin"' | Set-Content -LiteralPath $catalogRc -Encoding ascii
 $objects = @{}
 $objectDir = Join-Path $out 'obj'
 New-Item -ItemType Directory -Path $objectDir -Force | Out-Null
@@ -67,7 +87,7 @@ function Get-TargetObject([string]$Relative) {
 function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [switch]$Window, [switch]$VisionResource) {
     $inputs = @($Files | Select-Object -Unique | ForEach-Object { Get-TargetObject $_ })
     $binary = Join-Path $out "$Name.exe"
-    $resourceScript = if ($Window) { $rc } elseif ($VisionResource) { $visionRc }
+    $resourceScript = if ($Window) { $rc } else { $catalogRc }
     if ($Zig) {
         $flags = @('c++','-target','x86_64-windows-gnu','-Os','-s','-static')
         $flags += @($Libraries | ForEach-Object { "-l$_" })
@@ -88,11 +108,13 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
     }
     if ($LASTEXITCODE) { throw "Build failed: $Name" }
     if (!$Window) {
-        if ($Name -eq 'templates_test') { & $binary (Join-Path $root 'tests/fixtures') }
+        if ($Name -eq 'component_store_test') { & $binary $packages (Join-Path $out 'test-components') }
+        elseif ($Name -eq 'templates_test') { & $binary (Join-Path $root 'tests/fixtures') }
         elseif ($Name -eq 'rhythm_test') { & $binary (Join-Path $root 'tests/rhythm/fixtures') }
         elseif ($Name -eq 'combat_hud_test' -or $Name -eq 'combat_test') { & $binary (Join-Path $root 'tests/combat/fixtures') }
         elseif ($Name -eq 'commission_test') { & $binary (Join-Path $root 'tests/commission/fixtures') }
-        elseif ($Name -eq 'collection_test') { & $binary (Join-Path $root 'tests/collection/fixtures') }
+        elseif ($Name -eq 'collection_test' -or $Name -eq 'manual_analysis_test') { & $binary (Join-Path $root 'tests/collection/fixtures') }
+        elseif ($Name -eq 'legacy_menu_test') { & $binary (Join-Path $root 'tests/navigation/fixtures') }
         elseif ($Name -eq 'uid_test') { & $binary (Join-Path $out 'okap-vision.dll') (Join-Path $root 'tests/uid/fixtures') }
         elseif ($Name -eq 'export_test') { & $pythonExe (Join-Path $root 'tests/diagnostics/export_check.py') $binary }
         else { & $binary }
@@ -107,13 +129,16 @@ $realtimeFiles = @('src/realtime/wake.cpp','src/realtime/rhythm_guard.cpp')
 $windowCapture = @('src/device/backends.cpp','src/device/wgc.cpp','src/realtime/wake.cpp')
 $deviceFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'device') -Filter '*.cpp' -File |
     Sort-Object Name | ForEach-Object { 'src/device/' + $_.Name })
-$rulesFiles = @('src/collection/rules.cpp','src/collection/resources.cpp','src/collection/ocr_fix.cpp')
+$componentStore = @('src/components/catalog.cpp','src/components/verified_file.cpp','src/components/install.cpp','src/local_files.cpp')
+$packageManager = $componentStore + @('src/components/download.cpp','src/components/manager.cpp','src/components/features.cpp','src/components/cli.cpp')
+$rulesFiles = @('src/collection/rules.cpp','src/collection/resources.cpp','src/collection/ocr_fix.cpp') + $componentStore
 $ocrFiles = $rulesFiles + @('src/collection/ocr.cpp','src/collection/ocr_model.cpp','src/collection/ocr_boxes.cpp')
 $dataFiles = @('src/local_files.cpp','src/native_png.cpp')
 $dailyCore = @('src/daily/home.cpp','src/daily/navigation.cpp','src/daily/claim.cpp','src/daily/commission.cpp')
 $runnerFiles = $dailyCore + @('src/daily/accounts.cpp','src/daily/json.cpp','src/daily/account_login.cpp',
     'src/daily/runner.cpp','src/game_screenshot.cpp')
-$diagnosticFiles = @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/logs.cpp','src/diagnostics/threads.cpp')
+$diagnosticFiles = @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/interaction.cpp',
+    'src/diagnostics/logs.cpp','src/diagnostics/threads.cpp','src/diagnostics/manual_analysis.cpp')
 $scheduleFiles = @('src/schedule/schedule.cpp','src/schedule/window.cpp')
 $combatFiles = @('src/combat/combat.cpp','src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp',
                  'src/combat/characters.cpp','src/combat/portraits_store.cpp','src/combat/characters_window.cpp')
@@ -121,13 +146,17 @@ $runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surfa
         'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/accounts_window.cpp',
         'src/daily/controller.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
-        'src/command_line.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
-        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles
+        'src/command_line.cpp','src/i18n/text.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
+        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager
 
 Push-Location $out
+$originalComponentHome = $env:OKAP_COMPONENT_HOME
 try {
-    Build-Target 'ok-ap-tray' (@('src/main.cpp') + $runtimeFiles) @('user32','gdi32','imm32') -Window
+    & $pythonExe (Join-Path $root 'scripts/build_host.py') --variant starter @hostArgs --output (Join-Path $out 'ok-ap-tray.exe')
+    if ($LASTEXITCODE) { throw 'Building the standalone tray program failed.' }
     if ($Test) {
+        $env:OKAP_COMPONENT_HOME = Join-Path $out 'test-components'
+        Build-Target 'component_store_test' ($componentStore+'tests/components/store_test.cpp') @('user32')
         Build-Target 'settings_feedback_test' (@('tests/settings_feedback_test.cpp') + $runtimeFiles) @('user32','gdi32','imm32')
         Build-Target 'game_overlay_test' (@('src/game_overlay.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp',
             'src/settings_store.cpp', 'src/option_editor.cpp', 'src/menu_tip.cpp','tests/game_overlay_test.cpp') + $rulesFiles) @('user32','gdi32')
@@ -143,7 +172,7 @@ try {
         Build-Target 'treasure_test' ($treasureFiles + 'tests/treasure_test.cpp') @()
         Build-Target 'combat_hud_test' (@('src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp','tests/combat/hud_test.cpp')) @('gdiplus','gdi32','user32')
         Build-Target 'combat_test' ($combatFiles + $dataFiles + $windowCapture + @('src/capture.cpp','tests/combat/combat_test.cpp')) @('gdiplus','gdi32','user32')
-        Build-Target 'jenga_test' ($jengaFiles + 'tests/jenga/host_test.cpp') @('user32') -VisionResource
+        Build-Target 'jenga_test' ($jengaFiles + $componentStore + 'tests/jenga/host_test.cpp') @('user32')
         & $pythonExe (Join-Path $root 'tests/jenga/test_jenga.py') (Join-Path $out 'okap-vision.dll')
         if ($LASTEXITCODE) { throw 'Jenga fixture replay failed.' }
         Build-Target 'collection_test' ($ocrFiles + @('src/pickup.cpp','src/templates.cpp','tests/collection_test.cpp')) @('gdi32','gdiplus','user32')
@@ -151,8 +180,9 @@ try {
         Build-Target 'commission_test' ($dailyTests + 'tests/commission/commission_test.cpp') @('gdi32','gdiplus','user32')
         Build-Target 'claim_test' ($dailyTests + 'tests/claim/claim_test.cpp') @('gdi32','user32')
         Build-Target 'runner_test' ($runnerFiles + $dataFiles + $rulesFiles + @('src/daily/accounts_window.cpp','src/text_button.cpp','src/combat/hud.cpp','tests/runner/runner_test.cpp')) @('gdiplus','gdi32','user32')
-        Build-Target 'diagnostics_test' ($diagnosticFiles + $dailyTests + $dataFiles + $windowCapture +
-            @('src/treasure_bands.cpp','src/capture.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/diagnostics/tools_test.cpp')) @('gdiplus','gdi32','user32')
+        Build-Target 'diagnostics_test' ($dailyTests + $dataFiles + $windowCapture +
+            @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/interaction.cpp','src/device/tool_window.cpp',
+              'src/treasure_bands.cpp','src/capture.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/diagnostics/tools_test.cpp')) @('gdiplus','gdi32','user32')
         Build-Target 'uid_test' ($dataFiles+@('src/uid_patch.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/uid/uid_test.cpp')) @('gdi32','user32')
         Build-Target 'realtime_guard_test' ($realtimeFiles+'tests/realtime/guard_test.cpp') @('user32')
         Build-Target 'physical_capture_test' ($windowCapture + 'tests/realtime/physical_capture_test.cpp') @('gdi32','user32')
@@ -160,15 +190,26 @@ try {
         Build-Target 'cli_test' @('src/command_line.cpp','tests/cli_test.cpp') @('user32')
         Build-Target 'schedule_test' ($scheduleFiles+@('src/local_files.cpp','tests/schedule/schedule_test.cpp')) @('user32','gdi32')
         Build-Target 'launcher_test' @('src/device/launcher.cpp','tests/device/launcher_test.cpp') @('user32','gdi32')
-        Build-Target 'window_capture_test' @('src/device/backends.cpp','src/device/wgc.cpp','src/realtime/wake.cpp','tests/device/window_capture_test.cpp') @('gdi32','user32')
-        Build-Target 'manual_shot_test' ($dataFiles + @('src/device/login_image.cpp','src/jenga/vision_module.cpp','src/realtime/wake.cpp',
-            'src/game_screenshot.cpp','src/daily/json.cpp','tests/device/manual_shot_test.cpp')) @('user32','gdi32') -VisionResource
+        Build-Target 'window_capture_test' ($windowCapture+@('src/device/login_image.cpp','tests/device/window_capture_test.cpp')) @('gdi32','user32')
+        Build-Target 'login_markers_test' @('src/device/login_image.cpp','src/native_png.cpp','tests/device/login_markers_test.cpp') @('gdi32','user32')
+        Build-Target 'verified_file_test' @('src/components/verified_file.cpp','tests/device/verified_file_test.cpp') @()
+        Build-Target 'tool_window_test' ($windowCapture+@('src/diagnostics/interaction.cpp','src/device/tool_window.cpp','src/device/launcher.cpp','src/device/login_image.cpp',
+            'src/capture.cpp','tests/device/tool_window_test.cpp')) @('gdi32','user32')
+        Build-Target 'manual_shot_test' ($componentStore + $dataFiles + @('src/device/login_image.cpp','src/jenga/vision_module.cpp','src/realtime/wake.cpp',
+            'src/game_screenshot.cpp','src/daily/json.cpp','tests/device/manual_shot_test.cpp')) @('user32','gdi32')
+        Build-Target 'manual_analysis_test' ($dataFiles + $ocrFiles + $windowCapture + @('src/capture.cpp','src/device/launcher.cpp',
+            'src/device/selected_capture.cpp','src/device/login_image.cpp','src/diagnostics/manual_analysis.cpp','src/game_screenshot.cpp',
+            'src/daily/json.cpp','tests/diagnostics/manual_analysis_test.cpp')) @('user32','gdi32')
         Build-Target 'main_recovery_test' ($dailyTests+@('src/combat/marks.cpp','src/combat/fan.cpp','tests/device/main_recovery_test.cpp')) @('user32','gdi32')
+        Build-Target 'legacy_menu_test' ($dailyTests+$ocrFiles+$dataFiles+$componentStore+@('src/daily/frame.cpp','src/device/login_image.cpp',
+            'src/jenga/vision_module.cpp','tests/navigation/legacy_menu_test.cpp')) @('user32','gdi32')
         Build-Target 'export_test' ($dataFiles+@('src/diagnostics/logs.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/diagnostics/export_test.cpp')) @('user32','gdi32')
         Build-Target 'thread_test' @('src/diagnostics/threads.cpp','src/local_files.cpp','tests/diagnostics/thread_test.cpp') @('user32')
         Build-Target 'standalone_test' @('tests/standalone_test.cpp') @('user32','psapi')
+        Build-Target 'runtime_handoff_test' @('tests/components/runtime_handoff_test.cpp') @('user32','gdi32')
     }
 } finally {
+    $env:OKAP_COMPONENT_HOME = $originalComponentHome
     Pop-Location
 }
 Write-Output (Join-Path $out 'ok-ap-tray.exe')

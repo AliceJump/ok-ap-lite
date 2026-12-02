@@ -16,7 +16,7 @@ ok-ap-lite 的项目许可为 GNU Affero General Public License v3。GitHub Rele
 
 ## 文字识别与正则组件
 
-以下桌面发行依赖按原文保留许可。模型和对应的运行库作为可延迟读取的 Win32 资源随 EXE 分发。首次使用时，程序核对文件后使用 EXE 旁的 `ocr` 目录，或从内置资源提取到 `%LOCALAPPDATA%\ok-ap-lite\ocr\<版本校验值>`。当前使用的许可和来源清单也可在该缓存中查看。[固定下载与校验规则](scripts/prepare_ocr.py)
+文字功能通过组件管理器显式安装，也支持导入同版发行的本地 `.okpkg` 文件。`ocr-core` 提供检测模型和 CPU 运行库，`ocr-main` 提供基础识别头和字典，`ocr-ko` 提供韩语识别头和字典，`ocr-regex` 提供正则匹配。每包都保留相应的许可原文。校验后的文件位于 `%LOCALAPPDATA%\ok-ap-lite\components\<组件ID>\<包校验值>\`，程序只在使用相应功能时加载。 [固定来源与校验规则](scripts/prepare_ocr.py) · [组件文件清单](scripts/export_ocr_components.py)
 
 | 组件 | 发行中使用的内容与条款 |
 | --- | --- |

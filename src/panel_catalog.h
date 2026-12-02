@@ -14,11 +14,16 @@ inline constexpr PageItem dailyItems[]{
     {firstDailyId+7,L"界面导航测试",L"从当前界面导航至选定目标。",TaskGroup::debugNavigation},
 };
 inline constexpr PageItem management[]{
+    {kComponentsRow,L"功能组件",L"按需安装、修复或移除可选功能组件。",TaskGroup::none},
     {kCharactersRow,L"角色管理",L"查看队伍头像和角色策略。",TaskGroup::none},
     {kAccountsRow,L"账号配置",L"编辑账号顺序和各账号的任务覆盖。",TaskGroup::none},
     {kScheduleRow,L"定时日常",L"安排一键日常的执行时间和重复周期。",TaskGroup::none},
     {kExportLogsRow,L"导出日志",L"将本地诊断日志和截图导出到 ZIP 文件。",TaskGroup::none},
     {kGeneralRow,L"通用设置",L"调整游戏语言与 UID 遮挡。",TaskGroup::general}
+};
+inline constexpr PageItem debugManagement[]{
+    {kTemplateShotRow,L"模板截图",L"保存可用于模板标注的游戏原始尺寸截图。",TaskGroup::none},
+    {kFullOcrRow,L"整帧文字识别",L"读取已选游戏的新画面，保存识别文字、置信度和坐标。",TaskGroup::none},
 };
 
 } // namespace lite::panel

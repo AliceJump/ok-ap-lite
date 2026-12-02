@@ -1,4 +1,5 @@
 #include "ui_canvas.h"
+#include "i18n/text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -224,6 +225,8 @@ void Canvas::line(float x1, float y1, float x2, float y2, float weight, COLORREF
 }
 
 void Canvas::text(RECT r, const wchar_t* str, HFONT font, COLORREF color, UINT dtFlags, unsigned alpha) {
+    const i18n::Label label(str);
+    str=label.get();
     alpha = std::min(alpha, 255u);
     if (!pixels_ || !alpha || !str || !*str) return;
     const int rw = r.right - r.left;
@@ -268,6 +271,8 @@ void Canvas::text(RECT r, const wchar_t* str, HFONT font, COLORREF color, UINT d
 }
 
 int textWidth(HFONT font, const wchar_t* str) {
+    const i18n::Label label(str);
+    str=label.get();
     if (!str || !*str) return 0;
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return 0;

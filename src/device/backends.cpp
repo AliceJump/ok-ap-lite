@@ -76,10 +76,17 @@ struct Printed {
         HANDLE events[]{stop.h, request.h};
         while (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
             DWORD_PTR pong{};
-            const bool ok =
-                sameTarget(target) &&
-                SendMessageTimeoutW(target.hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 250, &pong) &&
-                PrintWindow(target.hwnd, memory, PW_CLIENTONLY | 2) && GdiFlush() && sameTarget(target);
+            bool ok = sameTarget(target) &&
+                      SendMessageTimeoutW(target.hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 250, &pong);
+            if (ok) {
+                const bool child = (GetWindowLongPtrW(target.hwnd, GWL_STYLE) & WS_CHILD) != 0;
+                // A child may share its top-level DWM redirection surface.
+                // Request its client painting first; PrintWindow handles the
+                // target process's DC, unlike sending a process-local HDC.
+                ok = (child && PrintWindow(target.hwnd, memory, PW_CLIENTONLY)) ||
+                     PrintWindow(target.hwnd, memory, PW_CLIENTONLY | 2);
+                ok = ok && GdiFlush() && sameTarget(target);
+            }
             success.store(ok);
             SetEvent(completed.h);
         }

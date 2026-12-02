@@ -1,6 +1,5 @@
 #include "tools.h"
 #include "../collection/ocr_fix.h"
-#include "capture.h"
 #include "local_files.h"
 #include <algorithm>
 #include <cmath>
@@ -111,17 +110,16 @@ struct Run::State {
                 return end(false, L"未能在十秒内完成账号切换控件点击");
             std::optional<Point> point;
             if (options.method != Method::post && options.method != Method::foregroundPost) {
-                // The three upstream Alt paths use this literal OCR matcher. The same annotated
-                // icon also identifies builds that draw only a down arrow instead of text.
+                // The three upstream Alt diagnostics specifically check OCR.
+                // A template-only hit cannot confirm the selected input test.
                 for (auto& hit : f.ocr({0, 0, 1920, 1080}))
                     if (ocrfix::literal(L"account_switch",hit.text)) {
                         point = daily::center(hit.box);
                         break;
                     }
+            } else if (auto hit=f.find("account_switch")) {
+                point=daily::center(*hit);
             }
-            if (!point)
-                if (auto hit = f.find("account_switch"))
-                    point = daily::center(*hit);
             next = now + 150;
             if (point) {
                 pending = true;
@@ -208,60 +206,4 @@ const std::vector<ScreenshotBox>& Run::boxes() const { return state_->boxes; }
 const std::filesystem::path& Run::screenshotFile() const { return state_->saved; }
 const std::wstring& Run::message() const { return state_->info; }
 
-bool dispatchClick(HWND game, Point p, Method method) {
-    if (!isGameWindow(game) || p.x < 0 || p.x >= 1920 || p.y < 0 || p.y >= 1080)
-        return false;
-    RECT bounds{};
-    if (!GetClientRect(game, &bounds))
-        return false;
-    POINT client{MulDiv(p.x, bounds.right, 1920), MulDiv(p.y, bounds.bottom, 1080)}, screen = client;
-    if (!ClientToScreen(game, &screen))
-        return false;
-    const bool post = method == Method::post || method == Method::foregroundPost || method == Method::altClick;
-    if (method != Method::post &&
-        (GetForegroundWindow() != game || GetAncestor(WindowFromPoint(screen), GA_ROOT) != game))
-        return false;
-    const bool alt = method == Method::pynput || method == Method::pydirect || method == Method::altClick;
-    const bool heldAlt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-    auto altKey = [&](bool down) {
-        INPUT key{};
-        key.type = INPUT_KEYBOARD;
-        key.ki.wVk = VK_LMENU;
-        if (!down)
-            key.ki.dwFlags = KEYEVENTF_KEYUP;
-        if (method == Method::pydirect) {
-            key.ki.wVk = 0;
-            key.ki.wScan = static_cast<WORD>(MapVirtualKeyW(VK_LMENU, MAPVK_VK_TO_VSC));
-            key.ki.dwFlags |= KEYEVENTF_SCANCODE;
-        }
-        return SendInput(1, &key, sizeof(key)) == 1;
-    };
-    if (alt && !heldAlt && !altKey(true))
-        return false;
-    bool ok = false;
-    if (post) {
-        const auto pos = MAKELPARAM(client.x, client.y);
-        if (PostMessageW(game, WM_LBUTTONDOWN, MK_LBUTTON, pos))
-            ok = PostMessageW(game, WM_LBUTTONUP, 0, pos) != FALSE;
-    } else {
-        POINT old{};
-        if (GetForegroundWindow() == game && GetCursorPos(&old) && SetCursorPos(screen.x, screen.y)) {
-            INPUT click[2]{};
-            for (auto& e : click)
-                e.type = INPUT_MOUSE;
-            click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-            click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            const UINT sent = SendInput(2, click, sizeof(INPUT));
-            ok = sent == 2;
-            if (sent == 1)
-                SendInput(1, &click[1], sizeof(INPUT));
-            POINT at{};
-            if (GetCursorPos(&at) && at.x == screen.x && at.y == screen.y && GetForegroundWindow() == game)
-                SetCursorPos(old.x, old.y);
-        }
-    }
-    if (alt && !heldAlt && !altKey(false))
-        ok = false;
-    return ok;
-}
 } // namespace lite::diagnostics

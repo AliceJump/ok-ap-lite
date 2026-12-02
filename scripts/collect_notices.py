@@ -99,6 +99,13 @@ def collect(ocr_dir, output):
         "optional_toolchain": "https://github.com/ziglang/zig/tree/0.14.1",
         "notice_sha256": {n: digest(b) for n, b in sorted(copies.items())},
     }
+    declared = ocr_dir.parent / "ocr-components.json"
+    if declared.is_file():
+        published = json.loads(declared.read_text(encoding="utf-8"))
+        sources["optional_text_components"] = {
+            item["id"]: {member["path"]: member["sha256"] for member in item["files"]}
+            for item in published["components"]
+        }
     copies["SOURCES.json"] = (json.dumps(sources, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as tmp:

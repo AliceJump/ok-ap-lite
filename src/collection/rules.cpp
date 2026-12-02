@@ -227,12 +227,14 @@ struct Patterns {
     std::shared_ptr<const Pcre> owner;
     std::vector<pcre2_code*> codes;
     std::optional<std::wstring> error;
+    bool missing{};
     explicit Patterns(const std::vector<std::wstring>& rules) {
         if (rules.empty())
             return;
         owner = acquirePcre();
         if (!owner->available()) {
-            error = L"正则组件无法加载，请检查程序文件或本地缓存是否可读写。";
+            missing=true;
+            error=L"请先在组件管理中安装或修复正则识别组件。";
             return;
         }
         for (std::size_t i = 0; i < rules.size(); ++i) {
@@ -313,6 +315,7 @@ std::shared_ptr<const Patterns> cached(const std::wstring& text, bool builtIn) {
         }
     auto rules = builtIn ? std::vector<std::wstring>{text} : splitRules(text);
     auto result = std::make_shared<Patterns>(rules);
+    if(result->missing)return result; // a user may install the package without restarting the tray
     cache.entries.push_front({text, builtIn, result});
     if (cache.entries.size() > 8)
         cache.entries.pop_back();
@@ -355,9 +358,16 @@ bool ocrfix::search(std::wstring_view expectedRegex,std::wstring_view recognized
 namespace collection {
 RuleState ruleState(const std::wstring& text) {
     auto p = cached(text, false);
+    if(p->missing)return RuleState::missing;
     if (p->error)
         return RuleState::invalid;
     return p->codes.empty() ? RuleState::empty : RuleState::valid;
+}
+RuleState pickupRuleState(CollectionLanguage language) {
+    const auto i=static_cast<std::size_t>(language);
+    if(i>=std::size(blockedLabels))return RuleState::invalid;
+    auto p=cached(blockedLabels[i],true);
+    return p->missing?RuleState::missing:(p->error?RuleState::invalid:RuleState::valid);
 }
 void releaseRules() {
     auto& cache = ruleCache();

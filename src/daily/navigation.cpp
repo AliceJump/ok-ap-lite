@@ -6,6 +6,10 @@
 namespace lite::daily {
 namespace {
 constexpr std::size_t size = static_cast<std::size_t>(Page::count);
+std::optional<Rect> earlyHome(Frame& frame) {
+    if(!frame.find("menu_backpack",{},Filter::white,.88)) return {};
+    return frame.find("menu_home_legacy",{},Filter::gray,.88);
+}
 struct Edge {
     Page from, to;
     Action action;
@@ -65,7 +69,7 @@ bool Navigation::visible(Frame& f,Page page) {
     };
     switch(page) {
         case Page::main: return seen("char_button",{},Filter::white);
-        case Page::menu: return seen("menu_backpack",relative(.55,.85,.65,.95),Filter::white);
+        case Page::menu: return seen("menu_backpack",relative(.55,.85,.65,.95),Filter::white) || earlyHome(f).has_value();
         case Page::home: return seen("home_kibo_manage");
         case Page::buildings: return seen("home_building_check");
         case Page::crafting: return seen("home_building_crafting_table",relative(.1224,.3454,.2010,.4389),Filter::color,.6);
@@ -115,6 +119,11 @@ Tick Navigation::advance(Frame& frame,Page dest,std::uint64_t now,unsigned timeo
         if (!edge || !visible(frame,static_cast<Page>(i))) continue;
         unknownSince_.reset();
         Action action=edge->action;
+        if (edge->from==Page::menu && edge->to==Page::home) {
+            // In the earlier public menu frame the next slot is the handbook.
+            // Click the matched home icon on that layout.
+            if(auto home=earlyHome(frame))action=Action::click(center(*home));
+        }
         if (edge->scrollFeature) {
             const auto area=relative(.0880,.1213,.7995,.8694);
             const auto item=frame.find(edge->scrollFeature,area);

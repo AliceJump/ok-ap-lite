@@ -1,6 +1,7 @@
 #include "jenga/hud.h"
 #include "jenga/jenga.h"
 #include "jenga/vision_module.h"
+#include "../device/installed_vision.h"
 #include "vision_build_id.h"
 
 #include <algorithm>
@@ -61,20 +62,10 @@ struct Profile {
             (L"okap-jenga-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
         require(std::filesystem::create_directory(root), "could not isolate the test profile");
         require(SetEnvironmentVariableW(L"LOCALAPPDATA", root.c_str()) != FALSE, "could not isolate the cache");
+        require(SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME", (root / L"private-components").c_str()) != FALSE,
+                "could not isolate the component store");
     }
-    ~Profile() {
-        const auto dir = root / L"ok-ap-lite" / L"vision";
-        std::error_code ec;
-        const auto library = dir / (std::wstring(L"okap-vision-") + OKAP_VISION_BUILD_ID + L".dll");
-        // Background cancellation may still be returning from OpenCV.
-        for (int i = 0; i < 200; ++i) {
-            if (!std::filesystem::exists(library, ec) || std::filesystem::remove(library, ec)) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        std::filesystem::remove(dir, ec);
-        std::filesystem::remove(root / L"ok-ap-lite", ec);
-        std::filesystem::remove(root, ec);
-    }
+    ~Profile() { test_component::cleanProfile(root, L"okap-jenga-test-"); }
 };
 
 void verify() {
@@ -85,6 +76,40 @@ void verify() {
     jengaStep(frame, state, GetTickCount64());
     require(!state.active() && frame.fullReads == 0 && !std::filesystem::exists(profile.root / L"ok-ap-lite"),
             "idle task captured the whole game or loaded the vision engine");
+    require(!FindResourceW(nullptr, MAKEINTRESOURCEW(1100), MAKEINTRESOURCEW(10)),
+            "the slim test host unexpectedly embeds the vision DLL");
+    {
+        VisionModule absent;
+        require(!absent.load(), "missing vision was loaded outside the installed component");
+    }
+    require(test_component::installVision(), "could not install the real optional vision archive");
+    const auto path = components::installedFile(components::PackId::vision, L"okap-vision.dll");
+    require(!path.empty(), "vision installation did not publish its DLL");
+    {
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        BYTE initial{};
+        DWORD n{};
+        LARGE_INTEGER at{};
+        at.QuadPart = sizeof(IMAGE_DOS_HEADER);
+        IMAGE_DOS_HEADER header{};
+        require(h != INVALID_HANDLE_VALUE && ReadFile(h, &header, sizeof(header), &n, nullptr) &&
+                    n == sizeof(header) && header.e_magic == IMAGE_DOS_SIGNATURE && header.e_lfanew > at.QuadPart &&
+                    SetFilePointerEx(h, at, nullptr, FILE_BEGIN) && ReadFile(h, &initial, 1, &n, nullptr) && n == 1,
+                "read DOS stub");
+        const BYTE altered = initial ^ 0xff;
+        require(SetFilePointerEx(h, at, nullptr, FILE_BEGIN) && WriteFile(h, &altered, 1, &n, nullptr) && n == 1,
+                "test DOS stub tamper");
+        CloseHandle(h);
+        VisionModule invalid;
+        require(!invalid.load(), "modified package DLL was executed");
+        // Restore the byte in this isolated package before checking normal task use.
+        h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        require(h != INVALID_HANDLE_VALUE && SetFilePointerEx(h, at, nullptr, FILE_BEGIN) &&
+                    WriteFile(h, &initial, 1, &n, nullptr) && n == 1,
+                "restore private test package");
+        CloseHandle(h);
+    }
     frame.paste("counter_divider", 1780, 106);
     require(!jenga::hudVisible(frame), "counter without star matched");
     frame.stars(48);
@@ -100,7 +125,14 @@ void verify() {
 
     {
         VisionModule first, second;
-        require(first.load() && second.load(), "embedded native vision module did not load");
+        require(first.load() && second.load(), "installed native vision module did not load");
+        require(!components::removeLocal(components::PackId::vision),
+                "component removal ignored a live consumer lease");
+        const HANDLE writer =
+            CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        require(writer == INVALID_HANDLE_VALUE && !DeleteFileW(path.c_str()),
+                "live module was writable or replaceable");
         auto version = second.symbol<int (*)()>("okap_vision_abi");
         require(version && version() == 1, "loaded module has the wrong ABI");
         first.reset();

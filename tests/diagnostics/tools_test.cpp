@@ -56,16 +56,21 @@ void test(const fs::path& temp) {
     for (Method m : {Method::post, Method::foregroundPost, Method::pynput, Method::pydirect, Method::altClick}) {
         o.method = m;
         run.start(Tool::interaction, o, 1000);
-        frame.target = true;
-        frame.ocrTarget = true;
-        auto a = run.step(frame, nav, 1600);
+        const bool imageMethod=m==Method::post || m==Method::foregroundPost;
+        frame.target=!imageMethod;
+        frame.ocrTarget=imageMethod;
+        require(run.step(frame,nav,1500).action.kind==Action::Kind::none,
+                "unrelated OCR/template result bypassed the selected diagnostic");
+        frame.target = imageMethod;
+        frame.ocrTarget = !imageMethod;
+        auto a = run.step(frame, nav, 1700);
         require(a.action.kind == Action::Kind::click &&
                     a.action.position.x == (m == Method::post || m == Method::foregroundPost ? 1010 : 1035),
                 "interaction target selection");
         run.acknowledge(false);
-        require(run.step(frame, nav, 1800).action.kind == Action::Kind::click, "rejected input is retried");
+        require(run.step(frame, nav, 1900).action.kind == Action::Kind::click, "rejected input is retried");
         run.acknowledge(true);
-        require(run.step(frame, nav, 2000).status == Status::done, "input acknowledged");
+        require(run.step(frame, nav, 2100).status == Status::done, "input acknowledged");
     }
     o.method = Method::post;
     run.start(Tool::interaction, o, 1000);

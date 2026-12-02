@@ -60,7 +60,7 @@ LRESULT send(HWND w,UINT msg,WPARAM a=0,LPARAM b=0) {
     check(w && SendMessageTimeoutW(w,msg,a,b,SMTO_ABORTIFHUNG|SMTO_BLOCK,3000,&result),"window message timed out");
     return static_cast<LRESULT>(result);
 }
-struct Context { HDESK desktop; std::wstring name; fs::path exe; fs::path data; };
+struct Context { HDESK desktop; std::wstring name; fs::path exe; fs::path data; fs::path packages; };
 DWORD WINAPI work(void* argument) {
     auto& c=*static_cast<Context*>(argument);
     try {
@@ -69,6 +69,7 @@ DWORD WINAPI work(void* argument) {
         check(!FindWindowW(L"UnityWndClass",nullptr),"the private desktop must have no game");
         { Child invalid(c.exe,L"-h -t 99",c.name); check(invalid.finish()==2,"invalid CLI succeeded"); }
         { Child help(c.exe,L"-h --help",c.name); check(help.finish()==0,"noninteractive help failed"); }
+        { Child missing(c.exe,L"-h -t 2 -e",c.name); check(missing.finish()==5,"missing component in a headless job must not prompt or idle"); }
         {
             Child app(c.exe,L"",c.name);
             HWND owner=app.window(L"OkApLiteOverlay");
@@ -78,6 +79,7 @@ DWORD WINAPI work(void* argument) {
             app.memory("idle, no selected tasks");
             check(!fs::exists(c.data/L"ok-ap-lite"/L"ocr") && !fs::exists(c.data/L"ok-ap-lite"/L"vision"),
                   "idle tray eagerly extracted recognition resources");
+            check(!fs::exists(c.data/L"components"),"starter setup installed unsolicited components");
             send(owner,kPanelPin); // Keep the popup available on a desktop without Explorer.
             send(owner,WM_APP+3);
             HWND root=app.window(L"OkApTaskFlyout");
@@ -96,7 +98,28 @@ DWORD WINAPI work(void* argument) {
             auto ini=c.data/L"ok-ap-lite"/L"settings.ini";
             check(GetPrivateProfileIntW(L"StarLink",L"Green",1,ini.c_str())==0,"normal menu did not save the color option");
             app.memory("tray and task options open");
+            send(sub,WM_CLOSE);
+            send(root,WM_CLOSE);
+            send(owner,kPanelToggle,kDialogId);
+            {
+                Child trigger(c.exe,L"-h --task AutoSprintTask",c.name);
+                auto until=GetTickCount64()+4000;
+                while(GetTickCount64()<until && send(owner,WM_APP+91,1)!=0) Sleep(30);
+                check(send(owner,WM_APP+91,1)==0,"named trigger was not leased to the CLI process");
+                send(owner,WM_APP+3);root=app.window(L"OkApTaskFlyout");
+                check(send(GetDlgItem(root,204),BM_GETCHECK)==BST_CHECKED && send(GetDlgItem(root,201),BM_GETCHECK)==BST_UNCHECKED,
+                      "named trigger did not isolate its temporary task selection");
+                check(GetPrivateProfileIntW(L"Tasks",L"Dialogs",0,ini.c_str())==1 &&
+                      GetPrivateProfileIntW(L"Tasks",L"Sprint",0,ini.c_str())==0,"CLI overwrote persisted GUI switches");
+                send(root,WM_CLOSE);
+            }
+            for(int i=0;i<100 && send(owner,WM_APP+91,1)==0;++i)Sleep(20);
+            check(send(owner,WM_APP+91,1)==1,"caller exit did not release the named trigger");
             send(owner,WM_CLOSE); check(app.finish()==0,"tray did not close cleanly");
+        }
+        for(const wchar_t* id:{L"runtime",L"vision"}) {
+            Child install(c.exe,L"-h --install-component "+std::wstring(id)+L" --package-dir \""+c.packages.wstring()+L"\"",c.name);
+            check(install.finish(25000)==0,"explicit offline component installation failed");
         }
         {
             Child job(c.exe,L"-h -t 2 -e",c.name);
@@ -106,6 +129,27 @@ DWORD WINAPI work(void* argument) {
             check(send(owner,WM_APP+91,1)==0 && send(owner,WM_APP+90,3)==0,"headless job was not exclusive");
             send(owner,WM_TIMER,7); // Deliver the same timeout message as the 60-second system timer.
             check(job.finish()==1,"failed headless task did not return failure and exit");
+        }
+        {
+            Child app(c.exe,L"",c.name);
+            HWND owner=app.window(L"OkApLiteOverlay");send(owner,WM_NULL);
+            Child forwarded(c.exe,L"--headless --task HomeDailyTask --exit",c.name);
+            const auto limit=GetTickCount64()+9000;
+            bool active=false;
+            while(GetTickCount64()<limit && WaitForSingleObject(forwarded.pi.hProcess,25)==WAIT_TIMEOUT) {
+                owner=FindWindowW(L"OkApLiteOverlay",nullptr);DWORD pid{};
+                if(!owner || !GetWindowThreadProcessId(owner,&pid) || pid!=app.pi.dwProcessId)continue;
+                DWORD_PTR state{};
+                active=SendMessageTimeoutW(owner,WM_APP+91,1,0,SMTO_ABORTIFHUNG,250,&state) && state==0;
+                if(active)break;
+            }
+            if(!active) {
+                DWORD code{};GetExitCodeProcess(forwarded.pi.hProcess,&code);
+                std::fprintf(stderr,"forwarded job exit code %lu, host alive %d\n",code,WaitForSingleObject(app.pi.hProcess,0)==WAIT_TIMEOUT);
+                throw std::runtime_error("a forwarded job was not accepted after in-process runtime handoff");
+            }
+            send(owner,WM_CLOSE);check(app.finish()==0,"host did not shut down");
+            check(forwarded.finish()!=0,"forwarded -e reported success after its host vanished");
         }
         return 0;
     } catch(const std::exception& err) { std::fprintf(stderr,"standalone regression: %s (Win32 %lu)\n",err.what(),GetLastError()); return 1; }
@@ -123,9 +167,10 @@ int main() {
         const auto exe=app/L"ok-ap-tray.exe";
         fs::copy_file(fs::path(module).parent_path()/exe.filename(),exe);
         check(SetEnvironmentVariableW(L"LOCALAPPDATA",data.c_str())!=FALSE,"failed to isolate app preferences");
+        check(SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",(data/L"components").c_str())!=FALSE,"failed to isolate component store");
         HDESK desktop=CreateDesktopW(name.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);
         check(desktop!=nullptr,"private desktop unavailable");
-        Context context{desktop,name,exe,data};
+        Context context{desktop,name,exe,data,fs::path(module).parent_path()/L"components"};
         HANDLE worker=CreateThread(nullptr,0,work,&context,0,nullptr);
         check(worker!=nullptr,"private test worker unavailable");
         WaitForSingleObject(worker,INFINITE);

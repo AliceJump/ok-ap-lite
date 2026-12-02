@@ -98,8 +98,8 @@ struct OcrModel::State {
         check(api->AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"));
         check(api->DisableCpuMemArena(options));
         check(api->DisableMemPattern(options));
-        const auto& folder = runtime.directory();
-        check(api->CreateSession(env, (folder / L"det.onnx").c_str(), options, &detection));
+        const auto& folder = runtime.modelDirectory();
+        check(api->CreateSession(env, (runtime.directory() / L"det.onnx").c_str(), options, &detection));
         check(api->CreateSession(env, (folder / (korean ? L"rec-ko.onnx" : L"rec.onnx")).c_str(), options,
                                  &recognition));
         OrtAllocator* allocator{};

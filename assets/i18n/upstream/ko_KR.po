@@ -1,0 +1,424 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: 1.0\n"
+"Report-Msgid-Bugs-To: you@example.com\n"
+"Last-Translator: you@example.com\n"
+"Language-Team: English\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "保存当前账号配置"
+msgstr "현재 계정 설정 저장"
+
+msgid "保存账号列表"
+msgstr "계정 목록 저장"
+
+msgid "当前账号配置没有变化"
+msgstr "현재 계정 설정에 변경 사항이 없습니다"
+
+msgid "该任务暂无可编辑配置项"
+msgstr "이 작업에는 편집 가능한 설정이 없습니다"
+
+msgid "截图测试"
+msgstr "스크린샷 테스트"
+
+msgid "就绪"
+msgstr "준비됨"
+
+msgid "每行一个账号名，无需密码"
+msgstr "한 줄에 계정 이름 하나, 비밀번호 불필요"
+
+msgid "配置默认隐藏，选择后展开对应配置项。"
+msgstr "설정은 기본적으로 숨겨져 있으며 선택하면 펼쳐집니다."
+
+msgid "清空当前任务覆盖"
+msgstr "현재 작업 재정의 지우기"
+
+msgid "清空当前账号全部覆盖"
+msgstr "계정의 모든 재정의 지우기"
+
+msgid "请先选择账号"
+msgstr "먼저 계정을 선택하세요"
+
+msgid "请先选择账号与任务"
+msgstr "먼저 계정과 작업을 선택하세요"
+
+msgid "任务"
+msgstr "작업"
+
+msgid "任务属性配置"
+msgstr "작업 속성 설정"
+
+msgid "选择任务后自动渲染属性控件"
+msgstr "작업 선택 후 속성 위젯을 렌더링합니다"
+
+msgid "已保存当前账号配置"
+msgstr "현재 계정 설정이 저장되었습니다"
+
+msgid "账号列表已保存（新建 {created}，复用 {reused}）"
+msgstr "계정 목록이 저장되었습니다 (새로 만듦 {created}, 재사용 {reused})"
+
+msgid "已清空：{account} / {task} 覆盖"
+msgstr "재정의가 지워졌습니다: {account} / {task}"
+
+msgid "已清空账号全部覆盖：{account}"
+msgstr "계정의 모든 재정의가 지워졌습니다: {account}"
+
+msgid "账号"
+msgstr "계정"
+
+msgid "账号基础设置"
+msgstr "계정 기본 설정"
+
+msgid "账号列表"
+msgstr "계정 목록"
+
+msgid "账号列表操作"
+msgstr "계정 목록 작업"
+
+msgid "账号配置"
+msgstr "계정 설정"
+
+msgid "账号配置中心"
+msgstr "계정 설정 센터"
+
+msgid "账号任务覆盖操作"
+msgstr "계정 작업 재정의 작업"
+
+msgid "账号任务选择"
+msgstr "계정 작업 선택"
+
+msgid "状态"
+msgstr "상태"
+
+msgid "跳剧情"
+msgstr "대화 건너뛰기"
+
+msgid "跳过剧情触发式任务：自动点击跳过对话框和确认按钮。"
+msgstr "대화 건너뛰기 트리거 작업: 건너뛰기 대화 상자와 확인 버튼을 자동으로 클릭합니다."
+
+msgid "辅助星结"
+msgstr "성결 보조"
+
+msgid "星结辅助触发式任务：缔结星结时，光标指向目标出现可射击光圈，自动点击屏幕准心完成射击。"
+msgstr ""
+"성결 보조 트리거 작업: 성결을 맺을 때 커서가 대상을 가리켜 사격 가능 링이 표시되면 화면 중앙 조준점을 자동으로 클릭해 사격합니다."
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "宝箱开锁"
+msgstr "보물상자 잠금 해제"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "画调试框"
+msgstr "디버그 상자 표시"
+
+msgid "家园每日"
+msgstr "홈 데일리"
+
+msgid "完成家园每日任务"
+msgstr "홈 데일리 작업 완료"
+
+msgid "执行家园每日：收菜、做饭、喂饭"
+msgstr "홈 데일리 실행: 수확, 요리, 먹이 주기"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "自动小游戏"
+msgstr "미니게임 자동 진행"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "祖赞卡之梯"
+msgstr "주잔카의 사다리"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "音游"
+msgstr "리듬 게임"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游或宝箱开锁。"
+msgstr "활성화한 미니게임이 감지되면 주잔카의 사다리, 리듬 게임 또는 보물 상자 잠금 해제를 자동으로 진행합니다."
+
+#: src/tasks/trigger/auto_jenga_task.py
+msgid "正在对准图腾"
+msgstr "토템 위치 맞추는 중"
+
+#: src/tasks/trigger/auto_jenga_task.py
+msgid "祖赞卡之梯辅助已停止"
+msgstr "주잔카의 사다리 보조 중지됨"
+
+msgid "每日收菜"
+msgstr "일일 보상 수령"
+
+msgid "执行每日收菜：邮件、惊喜盒子、日常/周常活跃、大月卡"
+msgstr "일일 보상 수령 실행: 우편, 서프라이즈 상자, 일일/주간 활동도, 월간 카드"
+
+msgid "委托每日"
+msgstr "의뢰 데일리"
+
+msgid "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）"
+msgstr "의뢰 데일리 실행: 체력을 소모하여 선택한 일일 의뢰를 반복 (자동 전투를 먼저 해제해야 함)"
+
+#: src/tasks/trigger/auto_rhythm_task.py
+msgid "输入延迟 (ms)"
+msgstr "입력 지연 (ms)"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "自动冲刺"
+msgstr "자동 대시"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "按住 Shift 半秒后自动冲刺，松开即停止。"
+msgstr "Shift 키를 0.5초 동안 누르면 자동으로 질주하며, 키를 놓으면 멈춥니다."
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "快速奔跑角色数量"
+msgstr "질주에 참여할 캐릭터 수"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "1 人时只冲刺，2–3 人时按队伍顺序切人冲刺。"
+msgstr "1명이면 질주만 반복하고, 2~3명이면 파티 순서대로 캐릭터를 교체하며 질주합니다."
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "自动收集"
+msgstr "자동 수집"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "按已启用的类别自动拾取、挖矿或砍树。"
+msgstr "활성화한 항목에 따라 아이템 줍기, 채광 또는 벌목을 수행합니다."
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "挖矿"
+msgstr "채광"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "砍树"
+msgstr "벌목"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "拾取"
+msgstr "아이템 줍기"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "挖矿黑名单"
+msgstr "채광 제외 목록"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "砍树黑名单"
+msgstr "벌목 제외 목록"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "拾取黑名单"
+msgstr "줍기 제외 목록"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "用换行、逗号或顿号分隔正则表达式。名称匹配任一规则时跳过。规则无效或名称识别不清时跳过当前目标。"
+msgstr "정규식은 쉼표나 줄바꿈으로 구분하세요. 이름이 규칙에 하나라도 일치하거나, 규칙이 잘못되었거나, 이름을 읽을 수 없으면 현재 대상을 건너뜁니다."
+
+#: src/gui/character_tab.py
+msgid "角色管理"
+msgstr "캐릭터 관리"
+
+#: src/gui/character_tab.py
+msgid "当前队伍"
+msgstr "현재 파티"
+
+#: src/gui/character_tab.py
+msgid "截图"
+msgstr "캡처"
+
+#: src/gui/character_tab.py
+msgid "槽位 {number}"
+msgstr "슬롯 {number}"
+
+#: src/gui/character_tab.py
+msgid "角色"
+msgstr "캐릭터"
+
+#: src/tasks/daily/daily_summary.py
+msgid "未知"
+msgstr "알 수 없음"
+
+#: src/gui/character_tab.py
+msgid "置信度 {score}"
+msgstr "일치도 {score}"
+
+#: src/gui/character_tab.py
+msgid "编辑"
+msgstr "편집"
+
+#: src/gui/character_tab.py
+msgid "保存"
+msgstr "저장"
+
+#: src/gui/character_tab.py
+msgid "全部模板"
+msgstr "전체 템플릿"
+
+#: src/gui/character_tab.py
+msgid "头像"
+msgstr "초상화"
+
+#: src/gui/character_tab.py
+msgid "角色名"
+msgstr "캐릭터 이름"
+
+#: src/gui/character_tab.py
+msgid "模板名"
+msgstr "템플릿 이름"
+
+#: src/gui/character_tab.py
+msgid "删除"
+msgstr "삭제"
+
+#: src/gui/character_tab.py
+msgid "读写角色模板失败。{error}"
+msgstr "캐릭터 템플릿을 읽거나 쓸 수 없습니다. {error}"
+
+#: src/gui/character_tab.py
+msgid "请先连接游戏窗口，再截图。"
+msgstr "게임 창을 연결한 후 캡처하세요."
+
+#: src/gui/character_tab.py
+msgid "正在截取队伍头像…"
+msgstr "파티 초상화 캡처 중…"
+
+#: src/gui/character_tab.py
+msgid "请在游戏中显示队伍头像后再截图。"
+msgstr "게임에 파티 초상화가 보일 때 캡처하세요."
+
+#: src/gui/character_tab.py
+msgid "截图失败。{error}"
+msgstr "캡처하지 못했습니다. {error}"
+
+#: src/tasks/onetime/daily_task.py
+msgid "任务结束后将执行情况写入 {folder}"
+msgstr "작업이 끝나면 실행 결과를 {folder}에 저장합니다."
+
+#: src/char/base_char.py
+msgid "默认"
+msgstr "기본"
+
+#: src/char/starborn.py
+msgid "星临者"
+msgstr "성림자"
+
+#: src/char/abby.py
+msgid "阿比"
+msgstr "아비"
+
+#: src/char/anais.py
+msgid "艾妮丝"
+msgstr "애니스"
+
+#: src/char/cathbelle.py
+msgid "姬瑟贝露"
+msgstr "캐스벨"
+
+#: src/char/faridah.py
+msgid "法兰塔"
+msgstr "파리다"
+
+#: src/char/han_youyou.py
+msgid "寒悠悠"
+msgstr "한요요"
+
+#: src/char/katalua.py
+msgid "卡塔露"
+msgstr "카타루"
+
+#: src/char/lan_xiangzi.py
+msgid "兰香子"
+msgstr "난향자"
+
+#: src/char/lily.py
+msgid "莉莉"
+msgstr "릴리"
+
+#: src/char/luruka.py
+msgid "璐璐卡"
+msgstr "루루카"
+
+#: src/char/maple.py
+msgid "枫糖"
+msgstr "메이플"
+
+#: src/char/metsa.py
+msgid "米砂"
+msgstr "멧사"
+
+#: src/char/minamoto_chiyo.py
+msgid "源千代"
+msgstr "미나모토 치요"
+
+#: src/char/mitty.py
+msgid "米蒂"
+msgstr "미티"
+
+#: src/char/morwyn.py
+msgid "末音"
+msgstr "모르윈"
+
+#: src/char/nono.py
+msgid "诺诺"
+msgstr "노노"
+
+#: src/char/peipei.py
+msgid "佩佩"
+msgstr "페페"
+
+#: src/char/pengpeng.py
+msgid "芃芃"
+msgstr "펭펭"
+
+#: src/char/ruby.py
+msgid "红宝石"
+msgstr "루비"
+
+#: src/char/shalle.py
+msgid "夏儿"
+msgstr "샬레"
+
+#: src/char/symphoria.py
+msgid "西芙莉雅"
+msgstr "심포리아"
+
+#: src/char/terara.py
+msgid "忒拉拉"
+msgstr "테라라"
+
+#: src/char/tushan_xiaoyu.py
+msgid "涂山小玉"
+msgstr "도산소옥"
+
+#: src/core/game_window.py
+msgid "无法将游戏窗口置于前台，已取消截图。"
+msgstr "게임 창을 맨 앞으로 가져올 수 없어 캡처를 취소했습니다."
+
+#: src/core/game_window.py
+msgid "截图时游戏窗口已失去焦点，请重试。"
+msgstr "캡처 도중 게임 창이 포커스를 잃었습니다. 다시 시도해 주세요."
+
+#: src/core/game_window.py
+msgid "未能获取游戏画面，请重试。"
+msgstr "게임 화면을 캡처할 수 없습니다. 다시 시도해 주세요."
+
+#: src/tasks/test/test_screenshot_task.py
+msgid "已截图"
+msgstr "스크린샷을 찍었습니다"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动战斗"
+msgstr "자동 전투"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "检测到进入战斗时自动战斗。"
+msgstr "전투 진입이 감지되면 자동으로 전투합니다."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "使用游戏内自动战斗"
+msgstr "게임 내 자동 전투 사용"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "关闭时由脚本战斗，通关后开启游戏内自动战斗领取奖励。"
+msgstr "이 옵션을 끄면 스크립트가 전투를 진행하고, 클리어 후 게임 내 자동 전투를 켜서 보상을 수령합니다."

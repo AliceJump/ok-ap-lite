@@ -2,8 +2,6 @@
 
 #include "text_button.h"
 
-
-
 namespace lite {
 namespace {
 
@@ -21,20 +19,24 @@ constexpr TextButtonStyle closeStyle{{0,0,200,180,25,255},{84,40,34,96,68,52},.3
 
 std::optional<Point> dialogStep(Reader& reader, DialogState& state, std::uint64_t now) {
     if (now < state.nextCheck) return {};
+    const bool sameSession=now<state.dialogUntil && now<state.sessionLimit;
+    if(!sameSession) state.rememberChecked=false;
     if (auto skip = findTemplate(reader, "skip_dialog")) {
+        if(!sameSession) state.sessionLimit=now+5000;
         state.dialogUntil = now + 1000;
         state.nextCheck = now + 150;
         return skip;
     }
 
-    if (now < state.dialogUntil) {
+    if (sameSession) {
         if (auto unchecked = findTemplate(reader, "dialog_remember_uncheck", rememberBox)) {
             state.dialogUntil = now + 1000;
             state.nextCheck = now + 500;
             return unchecked;
         }
+        if(findTemplate(reader,"dialog_remember_check",rememberBox)) state.rememberChecked=true;
         auto confirm = findTextButton(reader, storyBox, storyStyle);
-        if (!confirm && findTemplate(reader, "dialog_remember_check", rememberBox))
+        if (!confirm && state.rememberChecked)
             confirm = findTemplate(reader, "confirm_button_2", confirmBox);
         if (confirm) {
             state.dialogUntil = now + 1000;

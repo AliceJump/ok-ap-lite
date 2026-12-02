@@ -1,5 +1,6 @@
 #include "pickup.h"
 #include "collection/rules.h"
+#include "collection/requirements.h"
 
 #include <algorithm>
 #include <array>
@@ -168,30 +169,34 @@ bool hasPickupPrompt(Reader& reader) {
     return selected(reader, CollectionOptions{}, false).has_value();
 }
 bool canPickUp(Reader& reader, const CollectionOptions& options, CollectionRecognizer& ocr,
-               CollectionLanguage lang) {
+               CollectionLanguage lang,CollectionIssue* issue) {
+    if(issue)*issue=CollectionIssue::none;
     if (!options.pickup && !options.mining && !options.logging)
         return false;
     // Most world frames have no prompt. Keep the transfer to 35×335 there.
     // Positive probes are always revalidated with icons and text in one frame.
     if (!keyMatch(reader.read(keyColumn), false))
         return false;
-    const bool needsNames = options.pickup || (options.mining && !options.miningBlacklist.empty()) ||
-                            (options.logging && !options.loggingBlacklist.empty());
+    const bool needsNames=collection::nameProtectionRequested(options);
     auto target = selected(reader, options, needsNames);
     if (!target)
         return false;
     const auto& custom = target->category == Category::pickup   ? options.pickupBlacklist
                          : target->category == Category::mining ? options.miningBlacklist
                                                                 : options.loggingBlacklist;
-    const auto rules = collection::ruleState(custom);
-    if (rules == collection::RuleState::invalid)
-        return false;
     const bool ordinary = target->category == Category::pickup;
-    if (!ordinary && rules == collection::RuleState::empty)
-        return true;
+    auto rules=collection::ruleState(custom);
+    if(rules==collection::RuleState::empty && !(ordinary && options.filterNames))return true;
+    if(ordinary && rules!=collection::RuleState::invalid && rules!=collection::RuleState::missing)
+        rules=collection::pickupRuleState(lang);
+    if(rules==collection::RuleState::missing || rules==collection::RuleState::invalid) {
+        if(issue)*issue=rules==collection::RuleState::missing ? CollectionIssue::missingRegex : CollectionIssue::invalidRule;
+        return false;
+    }
     if (!target->name)
         return false;
     auto result = ocr.read(target->name, lang);
+    if(result.status==OcrStatus::unavailable && issue)*issue=CollectionIssue::unavailableOcr;
     return result.status == OcrStatus::ready && result.lines.size() == 1 && result.lines[0].confidence >= .80 &&
            collection::acceptsName(result.lines[0].text, custom, lang, ordinary);
 }

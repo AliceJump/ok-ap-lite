@@ -1,4 +1,5 @@
 #include "schedule.h"
+#include "../i18n/text.h"
 #include <algorithm>
 #include <cwchar>
 
@@ -45,7 +46,7 @@ struct View {
     HWND h(int id) const { return GetDlgItem(w, id); }
     int px(int d) const { return MulDiv(d, dpi, 96); }
     bool control(int id, const wchar_t* cls, const wchar_t* text, DWORD style = 0, DWORD ex = 0) {
-        return CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, w,
+        return CreateWindowExW(ex, cls, i18n::tr(text), WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, w,
                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr),
                                nullptr) != nullptr;
     }
@@ -55,7 +56,7 @@ struct View {
         SendDlgItemMessageW(w, id, EM_SETLIMITTEXT, max, 0);
         return true;
     }
-    void status(const wchar_t* value) { SetWindowTextW(h(messageId), value); }
+    void status(const wchar_t* value) { SetWindowTextW(h(messageId), i18n::tr(value)); }
     void fonts() {
         NONCLIENTMETRICSW m{};
         m.cbSize = sizeof(m);
@@ -99,14 +100,14 @@ struct View {
         CheckDlgButton(w, hideId, t.headless ? BST_CHECKED : BST_UNCHECKED);
         for (int id : {saveId, toggleId, deleteId})
             EnableWindow(h(id), writable);
-        SetWindowTextW(h(toggleId), writable && e->enabled ? L"停用" : L"启用");
+        SetWindowTextW(h(toggleId), i18n::tr(writable && e->enabled ? L"停用" : L"启用"));
         std::wstring info;
         if (e) {
             if (!e->editable)
-                info = L"其他计划（只读）  ";
-            info += L"下次  " + (e->nextRun.empty() ? std::wstring(L"—") : e->nextRun);
+                info = std::wstring(i18n::tr(L"其他计划（只读）"))+L"  ";
+            info += std::wstring(i18n::tr(L"下次"))+L"  " + (e->nextRun.empty() ? std::wstring(L"—") : e->nextRun);
             if (!e->lastRun.empty())
-                info += L"    上次  " + e->lastRun + L"    结果  " + std::to_wstring(e->lastResult);
+                info += std::wstring(L"    ")+i18n::tr(L"上次")+L"  "+e->lastRun+L"    "+i18n::tr(L"结果")+L"  "+std::to_wstring(e->lastResult);
         }
         SetWindowTextW(h(infoId), info.c_str());
         interval();
@@ -132,11 +133,11 @@ struct View {
                 const auto& t = e.timing;
                 wchar_t clock[12]{};
                 std::swprintf(clock, 12, L"%02d:%02d", t.hour, t.minute);
-                label += L"   " + std::wstring(labels[static_cast<int>(t.frequency)]) + L" " + clock;
+                label += L"   " + std::wstring(i18n::tr(labels[static_cast<int>(t.frequency)])) + L" " + clock;
             }
-            label += L"   " + e.state;
+            label += L"   " + std::wstring(i18n::tr(e.state.c_str()));
             if (!e.editable)
-                label += L"  · 只读";
+                label += std::wstring(L"  · ")+i18n::tr(L"只读");
             SendDlgItemMessageW(w, listId, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
             if (e.key == key && (group.empty() || e.group == group))
                 selectIndex = static_cast<int>(i);
@@ -168,7 +169,7 @@ struct View {
             !control(messageId, L"STATIC", L"", SS_CENTERIMAGE))
             return false;
         for (auto s : labels)
-            SendDlgItemMessageW(w, freqCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
+            SendDlgItemMessageW(w, freqCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(i18n::tr(s)));
         fonts();
         select();
         reload();
@@ -243,7 +244,7 @@ struct View {
         if (id == toggleId)
             ok = api.enable(key, !old->enabled);
         if (id == deleteId) {
-            if (MessageBoxW(w, L"删除所选的定时日常计划？", L"定时日常",
+            if (MessageBoxW(w, i18n::tr(L"删除所选的定时日常计划？"), i18n::tr(L"定时日常"),
                             MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
                 return;
             ok = api.erase(key);
@@ -338,7 +339,7 @@ HWND show(HWND owner, Backend& backend, std::unique_ptr<Backend> owned) {
     const UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
     const int width = std::min<int>(monitor.rcWork.right - monitor.rcWork.left, MulDiv(535, dpi, 96)),
               height = std::min<int>(monitor.rcWork.bottom - monitor.rcWork.top, MulDiv(460, dpi, 96));
-    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, wc.lpszClassName, L"定时日常 · ok-ap",
+    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, wc.lpszClassName, i18n::Label(L"定时日常 · ok-ap").get(),
                                   WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                   (monitor.rcWork.left + monitor.rcWork.right - width) / 2,
                                   (monitor.rcWork.top + monitor.rcWork.bottom - height) / 2, width, height, owner,

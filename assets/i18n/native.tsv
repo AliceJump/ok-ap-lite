@@ -1,0 +1,98 @@
+source	en	ja	ko	es	zh-TW
+常驻	Triggers	常駐	상시	Continuas	常駐
+日常	Daily	デイリー	일일	Diarias	日常
+管理	Manage	管理	관리	Gestión	管理
+取消启动	Cancel launch	起動を取り消す	실행 취소	Cancelar inicio	取消啟動
+返回	Back	戻る	뒤로	Volver	返回
+开浮层	Show HUD	HUD を表示	HUD 표시	Mostrar HUD	開啟浮層
+关浮层	Hide HUD	HUD を隠す	HUD 숨기기	Ocultar HUD	關閉浮層
+解锁	Unlock	ロック解除	잠금 해제	Desbloquear	解鎖
+继续	Resume	再開	재개	Reanudar	繼續
+暂停	Pause	一時停止	일시 정지	Pausar	暫停
+固定	Pin	固定	고정	Fijar	固定
+退出	Exit	終了	종료	Salir	結束
+关闭	Close	閉じる	닫기	Cerrar	關閉
+开启	On	オン	켜기	Activar	開啟
+默认	Default	デフォルト	기본값	Predeterminado	預設
+确定	OK	OK	확인	Aceptar	確定
+取消	Cancel	キャンセル	취소	Cancelar	取消
+保存	Save	保存	저장	Guardar	儲存
+快捷键不可用，可直接使用此菜单。	The shortcut is unavailable. Use this menu instead.	ショートカットを使用できません。このメニューから操作できます。	단축키를 사용할 수 없습니다. 이 메뉴에서 조작하세요.	El atajo no está disponible. Usa este menú.	快速鍵無法使用，請直接使用此選單。
+当前为常驻任务，点击切换到日常。	Showing triggers. Click to see daily tasks.	常駐を表示中。クリックしてデイリーに切り替えます。	상시 작업을 표시 중입니다. 클릭하면 일일 작업으로 전환합니다.	Tareas continuas. Haz clic para ver las diarias.	目前顯示常駐任務，點擊切換至日常。
+当前为日常任务，点击切换到管理。	Showing daily tasks. Click to open management.	デイリーを表示中。クリックして管理に切り替えます。	일일 작업을 표시 중입니다. 클릭하면 관리로 전환합니다.	Tareas diarias. Haz clic para abrir la gestión.	目前顯示日常任務，點擊切換至管理。
+当前为管理，点击切换到常驻任务。	Showing management. Click to see triggers.	管理を表示中。クリックして常駐に切り替えます。	관리를 표시 중입니다. 클릭하면 상시 작업으로 전환합니다.	Gestión. Haz clic para ver las tareas continuas.	目前顯示管理，點擊切換至常駐任務。
+返回上一级选项。	Return to the previous options.	前の設定に戻ります。	이전 옵션으로 돌아갑니다.	Volver a las opciones anteriores.	返回上一層選項。
+在游戏内打开半透明状态条，选择任务或调整设置。	Show the game HUD to select tasks and adjust settings.	ゲーム内 HUD を表示し、タスクと設定を選びます。	게임 HUD에서 작업을 선택하거나 설정을 조정합니다.	Muestra el HUD para elegir tareas y ajustar opciones.	開啟遊戲內半透明狀態列，可選擇任務或調整設定。
+关闭状态条并记住此选择。	Hide the HUD and remember this choice.	HUD を隠し、設定を保存します。	HUD를 숨기고 이 선택을 저장합니다.	Ocultar el HUD y recordar la elección.	關閉狀態列並記住此選擇。
+解锁后可以拖动状态条、选择任务或调整设置。	Unlock the HUD to move it, choose tasks or change settings.	HUD のロックを解除すると、移動やタスクの選択、設定の変更ができます。	HUD 잠금을 해제하면 이동하거나 작업과 설정을 선택할 수 있습니다.	Desbloquea el HUD para moverlo, elegir tareas o cambiar opciones.	解鎖後可拖曳狀態列、選擇任務或調整設定。
+Ctrl+Alt+F10 可锁定或解锁。	Ctrl+Alt+F10 locks or unlocks the HUD.	Ctrl+Alt+F10 でロックを切り替えます。	Ctrl+Alt+F10으로 잠금을 전환합니다.	Ctrl+Alt+F10 bloquea o desbloquea el HUD.	Ctrl+Alt+F10 可鎖定或解鎖。
+恢复当前已开启任务的自动操作。	Resume the enabled tasks.	有効なタスクを再開します。	활성화한 작업을 재개합니다.	Reanuda las tareas activadas.	恢復已啟用任務的自動操作。
+暂停所有任务的自动操作，保留每项任务的开关设置。	Pause all tasks and keep their current selections.	各タスクの設定を保ったまま、すべて一時停止します。	선택한 작업을 유지하고 모두 일시 정지합니다.	Pausa todas las tareas y conserva su selección.	暫停所有任務，並保留每項任務的開關設定。
+快捷键 Ctrl+Alt+F11。	Shortcut: Ctrl+Alt+F11.	ショートカットは Ctrl+Alt+F11 です。	단축키는 Ctrl+Alt+F11입니다.	Atajo: Ctrl+Alt+F11.	快速鍵為 Ctrl+Alt+F11。
+固定后，切到其他窗口时面板也会保持显示。再点一次可取消固定。	Keep the panel open when changing windows. Click again to unpin.	固定すると、別のウィンドウに移動してもパネルを表示します。再クリックで解除します。	고정하면 다른 창으로 전환해도 패널이 열려 있습니다. 다시 누르면 해제합니다.	Mantén el panel abierto al cambiar de ventana. Vuelve a pulsar para soltarlo.	固定後切換至其他視窗時仍顯示面板，再點一次即可取消固定。
+退出托盘助手，停止所有正在运行的任务。	Exit the tray helper and stop all tasks.	トレイアプリを終了し、すべてのタスクを停止します。	트레이 도우미를 종료하고 모든 작업을 중지합니다.	Cierra el asistente y detén todas las tareas.	結束系統匣助手並停止所有執行中的任務。
+设置保存失败	Could not save settings	設定を保存できませんでした	설정을 저장하지 못했습니다	No se pudieron guardar los ajustes	無法儲存設定
+全关时检测全部颜色	All off checks every color	すべてオフで全色を検出	모두 끄면 모든 색 감지	Sin selección se detectan todos los colores	全關時偵測所有顏色
+占用	In use	使用中	사용 중	En uso	占用
+已设置	Set	設定済み	설정됨	Configurado	已設定
+未设置	Unset	未設定	미설정	Sin configurar	未設定
+待机	Idle	待機中	대기	En espera	待命
+已连接	Connected	接続済み	연결됨	Conectado	已連線
+等待游戏	Waiting for game	ゲームを待機中	게임 대기 중	Esperando el juego	等待遊戲
+等待画面	Waiting for frame	画面を待機中	화면 대기 중	Esperando imagen	等待畫面
+全部任务已暂停	All tasks paused	全タスクを一時停止中	모든 작업 일시 정지	Todas las tareas en pausa	所有任務已暫停
+已暂停	Paused	一時停止中	일시 정지됨	En pausa	已暫停
+正在编辑浮层	Editing HUD	HUD を編集中	HUD 편집 중	Editando el HUD	正在編輯浮層
+需 16:9 窗口	Use a 16:9 window	16:9 のウィンドウが必要です	16:9 창 필요	Usa una ventana 16:9	需使用 16:9 視窗
+需 16:9	Use 16:9	16:9 が必要	16:9 필요	Usa 16:9	需要 16:9
+需管理员权限	Administrator required	管理者権限が必要	관리자 권한 필요	Requiere administrador	需要系統管理員權限
+管理员	Administrator	管理者	관리자	Administrador	系統管理員
+星结	Star Link	星結	성결	Vínculo	星結
+收集	Collect	採集	채집	Recoger	收集
+冲刺	Sprint	ダッシュ	질주	Esprint	衝刺
+小游戏	Minigames	ミニゲーム	미니게임	Minijuegos	小遊戲
+战斗	Combat	戦闘	전투	Combate	戰鬥
+检测到已启用的小游戏时自动操作。	Play enabled minigames when they appear.	有効なミニゲームを検出すると自動でプレイします。	활성화한 미니게임을 감지하면 자동으로 플레이합니다.	Juega automáticamente a los minijuegos activados.	偵測到已啟用的小遊戲時自動操作。
+一键日常	Daily Run	一括デイリー	일괄 일일 작업	Rutina diaria	一鍵日常
+按账号和任务清单执行日常，可生成汇总报告。	Run the selected daily tasks for each account and create a report.	アカウントごとに選んだデイリーを実行し、結果を記録します。	계정별로 선택한 일일 작업을 실행하고 보고서를 만듭니다.	Ejecuta las tareas diarias de cada cuenta y genera un informe.	依帳號和任務清單執行日常，可產生彙總報告。
+前往家园收取产出，完成后回到主界面。	Collect home production and return to the main screen.	ホームで生産物を受け取ってメイン画面に戻ります。	홈의 생산물을 받고 메인 화면으로 돌아갑니다.	Recoge la producción del hogar y vuelve a la pantalla principal.	前往家園領取產出，完成後回到主畫面。
+按所选关卡完成每日委托，体力不足时结束。	Repeat the chosen commission until stamina runs out.	スタミナが足りなくなるまで指定の依頼を繰り返します。	스태미나가 부족할 때까지 선택한 의뢰를 반복합니다.	Repite el encargo elegido mientras quede energía.	依所選關卡完成每日委託，體力不足時結束。
+依次领取邮件、每日惊喜盒子、日周活跃和大月卡奖励。	Claim mail, the daily free box, activity rewards and pass rewards.	メール、無料ボックス、日次・週次活躍、パス報酬を受け取ります。	우편, 일일 무료 상자, 일간·주간 활동 및 패스 보상을 받습니다.	Recoge el correo, la caja gratis, la actividad diaria y semanal y el pase.	依序領取郵件、每日驚喜盒、日週活躍及通行證獎勵。
+在指定延迟后保存游戏截图。	Save a game screenshot after the selected delay.	指定した待ち時間後にゲーム画面を保存します。	설정한 시간이 지나면 게임 화면을 저장합니다.	Guarda una captura tras la espera indicada.	在指定延遲後儲存遊戲截圖。
+交互测试	Input Test	入力テスト	입력 테스트	Prueba de entrada	互動測試
+使用指定输入方式测试游戏交互。	Test the selected input method in the game.	選んだ入力方式をゲーム内でテストします。	게임에서 선택한 입력 방식을 테스트합니다.	Prueba el método de entrada elegido en el juego.	以指定輸入方式測試遊戲互動。
+宝箱条带测试	Lock Band Test	宝箱の帯をテスト	상자 띠 테스트	Prueba de franjas	寶箱色帶測試
+查看宝箱条带颜色、候选区域和过滤结果。	Inspect lock colors, candidate bands and filtering results.	宝箱の色帯と候補、および除外結果を確認します。	상자 띠의 색상, 후보 영역과 필터링 결과를 확인합니다.	Muestra los colores, las franjas candidatas y los descartes.	檢視寶箱色帶、候選區域及篩選結果。
+界面导航测试	Navigation Test	画面遷移テスト	화면 이동 테스트	Prueba de navegación	介面導覽測試
+从当前界面导航至选定目标。	Navigate from the current screen to the selected page.	現在の画面から指定したページへ移動します。	현재 화면에서 선택한 페이지로 이동합니다.	Navega de la pantalla actual a la página elegida.	從目前畫面前往所選頁面。
+功能组件	Components	コンポーネント	구성 요소	Componentes	功能元件
+按需安装、修复或移除可选功能组件。	Install, repair or remove optional components.	必要なコンポーネントをインストール、修復、削除します。	필요한 구성 요소를 설치하거나 복구·제거합니다.	Instala, repara o elimina componentes opcionales.	按需安裝、修復或移除選用功能元件。
+查看队伍头像和角色策略。	Review party portraits and character strategies.	編成のアイコンとキャラの戦闘方針を確認します。	파티 초상화와 캐릭터 전투 전략을 확인합니다.	Revisa los retratos del equipo y sus estrategias.	檢視隊伍頭像與角色策略。
+编辑账号顺序和各账号的任务覆盖。	Edit account order and account-specific task settings.	アカウントの順序と個別のタスク設定を編集します。	계정 순서와 계정별 작업 설정을 편집합니다.	Edita el orden de las cuentas y sus ajustes de tareas.	編輯帳號順序與各帳號的任務設定。
+定时日常	Daily Schedule	デイリー予約	일일 일정	Programación	排程日常
+安排一键日常的执行时间和重复周期。	Schedule a daily run and set its recurrence.	一括デイリーの実行時刻と繰り返しを設定します。	일괄 일일 작업의 실행 시간과 반복 주기를 정합니다.	Programa la rutina diaria y sus repeticiones.	設定一鍵日常的執行時間與重複週期。
+导出日志	Export Logs	ログを出力	로그 내보내기	Exportar registros	匯出紀錄
+将本地诊断日志和截图导出到 ZIP 文件。	Save local diagnostic logs and screenshots in a ZIP file.	診断ログとスクリーンショットを ZIP に保存します。	진단 로그와 스크린샷을 ZIP 파일로 저장합니다.	Guarda los registros y capturas de diagnóstico en un ZIP.	將本機診斷紀錄與截圖匯出為 ZIP 檔。
+通用设置	General Settings	一般設定	일반 설정	Ajustes generales	一般設定
+调整游戏语言与 UID 遮挡。	Set language, capture and UID options.	言語、キャプチャ、UID マスクを設定します。	언어, 캡처 및 UID 가림을 설정합니다.	Ajusta el idioma, la captura y el UID.	調整語言、擷取與 UID 遮擋設定。
+设置未保存	Settings not saved	設定が未保存	설정 미저장	Ajustes sin guardar	設定未儲存
+位置未保存	Position not saved	位置が未保存	위치 미저장	Posición sin guardar	位置未儲存
+继续任务	Resume tasks	タスクを再開	작업 재개	Reanudar tareas	繼續任務
+暂停任务	Pause tasks	タスクを一時停止	작업 일시 정지	Pausar tareas	暫停任務
+，切换到	 → 	 → 	 → 	 → 	，切換至
+，停止	 · Stop	 · 停止	 · 중지	 · Detener	，停止
+收起	Collapse 	折りたたむ · 	접기 · 	Contraer · 	收合
+展开	Expand 	展開 · 	펼치기 · 	Ampliar · 	展開
+选项	 options	の設定	 옵션	 · opciones	選項
+锁定浮层	Lock HUD	HUD をロック	HUD 잠그기	Bloquear HUD	鎖定浮層
+关闭浮层	Close HUD	HUD を閉じる	HUD 닫기	Cerrar HUD	關閉浮層
+切换分类	Switch category	カテゴリを切り替え	분류 전환	Cambiar categoría	切換分類
+暂停或继续全部任务。Ctrl+Alt+F11	Pause or resume all tasks. Ctrl+Alt+F11	全タスクの一時停止・再開。Ctrl+Alt+F11	모든 작업 일시 정지 또는 재개. Ctrl+Alt+F11	Pausa o reanuda todas las tareas. Ctrl+Alt+F11	暫停或繼續所有任務。Ctrl+Alt+F11
+锁定面板并恢复操作游戏。Ctrl+Alt+F10	Lock the panel and return to the game. Ctrl+Alt+F10	パネルをロックしてゲーム操作に戻ります。Ctrl+Alt+F10	패널을 잠그고 게임으로 돌아갑니다. Ctrl+Alt+F10	Bloquea el panel y vuelve al juego. Ctrl+Alt+F10	鎖定面板並恢復遊戲操作。Ctrl+Alt+F10
+关闭游戏内浮层。	Hide the in-game HUD.	ゲーム内 HUD を隠します。	게임 내 HUD를 숨깁니다.	Oculta el HUD del juego.	關閉遊戲內浮層。
+快捷键被占用	Shortcut in use	ショートカット使用中	단축키 사용 중	Atajo en uso	快速鍵已被占用
+停止	Stop	停止	중지	Detener	停止
+编辑	Edit	編集	편집	Editar	編輯
+锁定	Lock	ロック	잠그기	Bloquear	鎖定
+最小值	Minimum	最小値	최솟값	Mínimo	最小值
+范围	Range	範囲	범위	Intervalo	範圍

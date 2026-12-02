@@ -1,0 +1,245 @@
+source	en	ja	ko	es	zh-TW
+检测绿色	Detect green	緑を検出	녹색 감지	Detectar verde	偵測綠色
+识别绿色的高概率可射击提示。三种颜色全关时，会检测全部颜色。	Detect green high-chance firing cues. Turning off all three colors enables detection of every color.	射撃成功率の高い緑の合図を検出します。3色ともオフにすると、すべての色を検出します。	적중 확률이 높은 녹색 사격 신호를 감지합니다. 세 색상을 모두 끄면 모든 색상을 감지합니다.	Detecta señales verdes con alta probabilidad de acierto. Si desactivas los tres colores, se detectarán todos.	辨識綠色的高機率可射擊提示。三種顏色全關時，會偵測全部顏色。
+检测黄色	Detect yellow	黄を検出	노란색 감지	Detectar amarillo	偵測黃色
+识别金黄色的中等概率可射击提示。三种颜色全关时，会检测全部颜色。	Detect golden-yellow firing cues with a medium chance of success. Turning off all three colors enables every color.	射撃成功率が中程度の金色の合図を検出します。3色ともオフにすると、すべての色を検出します。	적중 확률이 중간인 황금색 사격 신호를 감지합니다. 세 색상을 모두 끄면 모든 색상을 감지합니다.	Detecta señales doradas con una probabilidad media de acierto. Si desactivas los tres colores, se detectarán todos.	辨識金黃色的中等機率可射擊提示。三種顏色全關時，會偵測全部顏色。
+检测红色	Detect red	赤を検出	빨간색 감지	Detectar rojo	偵測紅色
+识别橙红色的低概率可射击提示。三种颜色全关时，会检测全部颜色。	Detect orange-red firing cues with a low chance of success. Turning off all three colors enables every color.	射撃成功率の低い朱色の合図を検出します。3色ともオフにすると、すべての色を検出します。	적중 확률이 낮은 주홍색 사격 신호를 감지합니다. 세 색상을 모두 끄면 모든 색상을 감지합니다.	Detecta señales rojizas con baja probabilidad de acierto. Si desactivas los tres colores, se detectarán todos.	辨識橙紅色的低機率可射擊提示。三種顏色全關時，會偵測全部顏色。
+要求环形	Require a ring	リング形状を必須にする	고리 모양만 감지	Exigir forma de anillo	要求環形
+识别彩色圆环或弧形光效。关闭后可匹配实心色块。	Detect colored rings or arcs. Turn this off to also accept solid patches of color.	色付きのリングや円弧を検出します。オフにすると塗りつぶされた色の領域も対象になります。	색이 있는 고리나 호를 감지합니다. 끄면 내부가 채워진 색 영역도 인식합니다.	Detecta anillos o arcos de color. Desactívalo para aceptar también áreas de color sólido.	辨識彩色圓環或弧形光效。關閉後可匹配實心色塊。
+记录点击日志	Log clicks	クリックを記録	클릭 기록	Registrar clics	記錄點選記錄
+记录辅助星结识别到的提示与点击。	Record the firing cues and clicks from Star Link Assist.	星結アシストが検出した射撃の合図とクリックを記録します。	성결 보조에서 감지한 신호와 클릭을 기록합니다.	Registra las señales detectadas y los clics de la asistencia de Vínculo Estelar.	記錄輔助星結辨識到的提示與點選。
+在星结界面标出识别到的射击提示。	Mark detected firing cues on the Star Link screen.	星結画面に検出した射撃の合図を表示します。	성결 화면에 감지한 사격 신호를 표시합니다.	Marca las señales de disparo detectadas en la pantalla de Vínculo Estelar.	在星結介面標出辨識到的射擊提示。
+Shift 连按间隔 (ms)	Shift repeat interval (ms)	Shift 連打間隔 (ms)	Shift 반복 간격(ms)	Intervalo de Shift (ms)	Shift 連按間隔 (ms)
+连续两次冲刺按键的目标间隔（毫秒）。	Target time between consecutive sprint key presses, in milliseconds.	連続するダッシュ入力の間隔をミリ秒で指定します。	연속 질주 입력 사이의 목표 간격을 밀리초로 지정합니다.	Tiempo deseado entre dos pulsaciones de esprint, en milisegundos.	連續兩次衝刺按鍵的目標間隔（毫秒）。
+切换角色间隔 (ms)	Character switch interval (ms)	キャラクター交代間隔 (ms)	캐릭터 교체 간격(ms)	Intervalo de cambio de personaje (ms)	切換角色間隔 (ms)
+连续两次切换角色的目标间隔（毫秒），单人时不生效。	Target time between character switches, in milliseconds. This applies to teams of two or more.	キャラクター交代の間隔をミリ秒で指定します。2人以上の場合に適用されます。	캐릭터 교체 간격을 밀리초로 지정합니다. 2명 이상일 때 적용됩니다.	Tiempo deseado entre cambios de personaje, en milisegundos. Se aplica cuando participan dos o más.	連續兩次切換角色的目標間隔（毫秒），單人時不生效。
+识别移动图腾和支撑面，在合适时机投放。	Track the moving totem and its support, then drop it when they line up.	移動中のトーテムと足場を検出し、位置が合ったら落とします。	움직이는 토템과 받침대를 감지해 알맞은 시점에 떨어뜨립니다.	Sigue el tótem y su soporte y suéltalo cuando estén alineados.	辨識移動圖騰和支撐面，在合適時機投放。
+识别音游轨道，按蓝、红、紫色音符自动敲击或长按 A、D。	Read the rhythm track and tap or hold A and D for blue, red and purple notes.	譜面の青・赤・紫のノーツに合わせて A・D を押すか長押しします。	리듬 트랙의 파란색, 빨간색, 보라색 노트에 맞춰 A와 D를 누르거나 길게 누릅니다.	Lee la pista y pulsa o mantén pulsadas A y D según las notas azules, rojas y moradas.	辨識音遊軌道，按藍、紅、紫色音符自動敲擊或長按 A、D。
+提前发送音游按键，补偿从采集画面到游戏收到输入的延迟。	Send rhythm inputs early to compensate for capture and input latency.	画面取得から入力が届くまでの遅れを補うため、キーを少し早めに押します。	화면 캡처부터 게임이 입력을 받을 때까지의 지연을 보정하도록 일찍 입력합니다.	Adelanta las pulsaciones para compensar el retardo entre la captura y la entrada en el juego.	提前傳送音遊按鍵，補償從採集畫面到遊戲收到輸入的延遲。
+检测到开锁界面时，在钥匙对准亮色条带时点击。	On the lock screen, click when the key lines up with a bright band.	開錠画面で、鍵が明るい帯に重なったらクリックします。	잠금 해제 화면에서 열쇠가 밝은 띠와 일치할 때 클릭합니다.	En la pantalla de la cerradura, haz clic cuando la llave se alinee con una banda clara.	偵測到開鎖介面時，在鑰匙對準亮色條帶時點選。
+在开锁界面标出钥匙和目标条带。	Mark the key and target bands on the lock screen.	開錠画面に鍵と目標の帯を表示します。	잠금 해제 화면에 열쇠와 목표 띠를 표시합니다.	Marca la llave y las bandas objetivo en la pantalla de la cerradura.	在開鎖介面標出鑰匙和目標條帶。
+采集队伍头像，为识别到的角色绑定战斗策略。	Capture party portraits and link each recognized character to a combat strategy.	パーティーの顔アイコンを取得し、認識したキャラクターに戦闘戦略を割り当てます。	파티 초상화를 캡처해 인식한 캐릭터에 전투 전략을 연결합니다.	Captura los retratos del equipo y asigna una estrategia de combate a cada personaje reconocido.	採集隊伍頭像，為辨識到的角色繫結戰鬥策略。
+设置名称规则需要文字识别和正则组件。用换行、逗号或顿号分隔。匹配规则或名称识别不清时会跳过当前目标。	Name rules require the OCR and regular-expression components. Separate rules with commas or line breaks. Matching or unreadable targets are skipped.	名前のルールには文字認識と正規表現のコンポーネントが必要です。改行、コンマ、読点で区切ります。該当する対象や名前を読み取れない対象はスキップします。	이름 규칙에는 문자 인식 및 정규식 구성 요소가 필요합니다. 줄바꿈이나 쉼표로 구분합니다. 규칙과 일치하거나 이름을 읽을 수 없는 대상은 건너뜁니다.	Las reglas por nombre requieren los componentes de OCR y expresiones regulares. Sepáralas con comas o saltos de línea. Se omiten los objetivos que coincidan o cuyo nombre no se pueda leer.	設定名稱規則需要文字辨識和正規表示式元件。用換行、逗號或頓號分隔。匹配規則或名稱辨識不清時會跳過當前目標。
+高级名称过滤	Advanced name filter	名前の詳細フィルター	고급 이름 필터	Filtro avanzado por nombre	高階名稱過濾
+安装文字识别组件后按名称排除商店、调查等交互。基础拾取只核对选中的 F 和图标。	Install OCR to exclude shops, investigations and other interactions by name. Basic pickup checks the selected F prompt and its icon.	文字認識を導入すると、店や調査などの操作を名前で除外できます。基本の回収では選択中の F 表示とアイコンを確認します。	문자 인식을 설치하면 상점이나 조사 등의 상호작용을 이름으로 제외합니다. 기본 줍기는 선택된 F 표시와 아이콘을 확인합니다.	Instala el OCR para excluir por nombre tiendas, investigaciones y otras interacciones. La recogida básica comprueba el aviso F seleccionado y su icono.	安裝文字辨識元件後按名稱排除商店、調查等互動。基礎拾取只核對選中的 F 和圖示。
+识别 F 当前选中行的挖矿图标。	Look for the mining icon on the row selected by F.	F で選択されている行の採掘アイコンを検出します。	F로 선택된 줄의 채광 아이콘을 확인합니다.	Busca el icono de minería en la fila seleccionada con F.	辨識 F 當前選中行的挖礦圖示。
+识别 F 当前选中行的砍树图标。	Look for the tree-chopping icon on the row selected by F.	F で選択されている行の伐採アイコンを検出します。	F로 선택된 줄의 벌목 아이콘을 확인합니다.	Busca el icono de tala en la fila seleccionada con F.	辨識 F 當前選中行的砍樹圖示。
+识别 F 当前选中行的可拾取物品。	Check whether the row selected by F contains an item to pick up.	F で選択されている行の回収可能なアイテムを確認します。	F로 선택된 줄에서 주울 수 있는 아이템을 확인합니다.	Comprueba si la fila seleccionada con F contiene un objeto que se pueda recoger.	辨識 F 當前選中行的可拾取物品。
+界面语言	Interface language	表示言語	인터페이스 언어	Idioma de la interfaz	介面語言
+选择助手窗口与托盘界面的显示语言。	Choose the display language for the assistant window and tray menu.	アシスタントのウィンドウとトレイメニューの表示言語を選択します。	도우미 창과 트레이 메뉴에 표시할 언어를 선택합니다.	Elige el idioma de las ventanas del asistente y del menú de la bandeja.	選擇助手視窗與托盤介面的顯示語言。
+截图方式	Capture method	キャプチャ方式	캡처 방식	Método de captura	截圖方式
+选择游戏画面来源。前台局部采集最轻量，自动模式会依次尝试可用方式。	Choose how to capture the game. Foreground region capture uses the fewest resources. Automatic tries the available methods in order.	ゲーム画面の取得方法を選択します。前面の部分取得は最も軽量です。自動では利用可能な方式を順番に試します。	게임 화면을 캡처할 방식을 선택합니다. 전경 영역 캡처의 자원 사용량이 가장 적습니다. 자동은 가능한 방식을 차례로 시도합니다.	Elige cómo capturar el juego. Capturar una región en primer plano consume menos recursos. El modo automático prueba los métodos disponibles por orden.	選擇遊戲畫面來源。前臺區域性採集最輕量，自動模式會依次嘗試可用方式。
+选择游戏程序	Choose game executable	ゲームの実行ファイルを選択	게임 실행 파일 선택	Elegir ejecutable del juego	選擇遊戲程式
+选择游戏可执行文件，供启动游戏使用。	Choose the executable used to start the game.	ゲーム起動に使う実行ファイルを選択します。	게임을 시작할 때 사용할 실행 파일을 선택합니다.	Elige el archivo ejecutable que se usará para iniciar el juego.	選擇遊戲可執行檔案，供啟動遊戲使用。
+使用 DX11 启动	Launch with DX11	DX11 で起動	DX11로 실행	Iniciar con DX11	使用 DX11 啟動
+启动游戏时添加 DirectX 11 启动参数。	Add the DirectX 11 options when launching the game.	起動時に DirectX 11 のオプションを追加します。	게임을 시작할 때 DirectX 11 옵션을 추가합니다.	Añade los parámetros de DirectX 11 al iniciar el juego.	啟動遊戲時新增 DirectX 11 啟動引數。
+启动游戏	Launch game	ゲームを起動	게임 시작	Iniciar juego	啟動遊戲
+启动已选的游戏程序，再次点击可取消等待。	Start the selected game. Click again to stop waiting for it.	選択したゲームを起動します。もう一度クリックすると待機を取り消せます。	선택한 게임을 시작합니다. 다시 클릭하면 대기를 취소합니다.	Inicia el juego seleccionado. Vuelve a hacer clic para cancelar la espera.	啟動已選的遊戲程式，再次點選可取消等待。
+游戏语言	Game language	ゲームの言語	게임 언어	Idioma del juego	遊戲語言
+选择游戏界面的语言，用于资源名称和文字识别。	Choose the game interface language used to recognize text and resource names.	文字や資源名の認識に使う、ゲーム内の表示言語を選択します。	문자와 자원 이름을 인식할 때 사용할 게임 화면 언어를 선택합니다.	Elige el idioma de la interfaz del juego para reconocer texto y nombres de recursos.	選擇遊戲介面的語言，用於資源名稱和文字辨識。
+遮挡 UID	Hide UID	UID を隠す	UID 가리기	Ocultar UID	遮擋 UID
+在游戏画面中遮挡个人 UID。	Mask your personal UID on the game screen.	ゲーム画面の個人 UID を隠します。	게임 화면에 표시되는 개인 UID를 가립니다.	Oculta tu UID personal en la pantalla del juego.	在遊戲畫面中遮擋個人 UID。
+遮挡算法	Masking method	マスク方式	가리기 방식	Método de ocultación	遮擋演算法
+选择模糊或图像修复。	Choose between blur and inpainting.	ぼかしと画像修復から選びます。	흐림 또는 이미지 복원을 선택합니다.	Elige entre desenfoque y reconstrucción de imagen.	選擇模糊或影像修復。
+刷新间隔（秒）	Refresh interval (s)	更新間隔 (秒)	새로 고침 간격(초)	Intervalo de actualización (s)	重新整理間隔（秒）
+设置 UID 区域的刷新间隔。	Set how often to refresh the UID region.	UID 領域を更新する間隔を設定します。	UID 영역을 새로 고칠 간격을 설정합니다.	Define la frecuencia de actualización del área del UID.	設定 UID 區域的重新整理間隔。
+领取家园建筑和牧场产出。	Collect output from home buildings and the ranch.	ホームの建物と牧場の生産物を受け取ります。	홈의 건물과 목장 생산물을 수령합니다.	Recoge la producción de los edificios del hogar y del rancho.	領取家園建築和牧場產出。
+消耗体力完成选定的每日委托。	Spend stamina on the selected daily commission.	スタミナを消費して選択したデイリー依頼を実行します。	스태미나를 소모해 선택한 일일 의뢰를 수행합니다.	Gasta energía en el encargo diario seleccionado.	消耗體力完成選定的每日委託。
+领取邮件、惊喜盒子、活跃度和大月卡奖励。	Collect mail, surprise boxes, activity rewards and pass rewards.	メール、サプライズボックス、活躍度、パスの報酬を受け取ります。	우편, 깜짝 상자, 활동도와 패스 보상을 수령합니다.	Recoge el correo, las cajas sorpresa y las recompensas de actividad y del pase.	領取郵件、驚喜盒子、活躍度和大月卡獎勵。
+生成汇总文件	Generate a summary	集計ファイルを作成	요약 파일 생성	Generar resumen	生成彙總檔案
+日常结束后将各项执行结果保存为报告。	Save a report with the result of each daily task.	日課が終わったら、各タスクの結果をレポートに保存します。	일일 작업이 끝나면 각 작업 결과를 보고서에 저장합니다.	Guarda un informe con el resultado de cada tarea diaria.	日常結束後將各項執行結果儲存為報告。
+自动打开汇总文件	Open summary automatically	集計ファイルを自動で開く	요약 파일 자동 열기	Abrir el resumen automáticamente	自動開啟彙總檔案
+生成报告后用系统默认程序打开。	Open the generated report in the system default application.	作成したレポートをシステムの既定のアプリで開きます。	생성한 보고서를 시스템 기본 앱으로 엽니다.	Abre el informe generado con la aplicación predeterminada del sistema.	生成報告後用系統預設程式開啟。
+多账户模式	Multiple accounts	複数アカウントモード	여러 계정 모드	Modo multicuenta	多帳號模式
+按账号列表顺序逐个切换并执行日常。	Switch accounts and run daily tasks in list order.	リストの順にアカウントを切り替えて日課を実行します。	목록 순서대로 계정을 전환하며 일일 작업을 실행합니다.	Cambia de cuenta y ejecuta las tareas diarias en el orden de la lista.	按帳號列表順序逐個切換並執行日常。
+多账户独立配置	Per-account settings	アカウント別設定	계정별 설정	Ajustes por cuenta	多帳號獨立配置
+为各账户分别指定任务和参数。	Set tasks and parameters separately for each account.	アカウントごとにタスクとパラメーターを指定します。	계정마다 작업과 매개변수를 별도로 지정합니다.	Configura las tareas y sus parámetros por separado para cada cuenta.	為各帳號分別指定任務和引數。
+每行一个账号，排列顺序就是执行顺序。	Enter one account per line in the order they should run.	1 行に 1 アカウントずつ、実行したい順に入力します。	실행할 순서대로 한 줄에 계정 하나씩 입력합니다.	Escribe una cuenta por línea, en el orden en que deban ejecutarse.	每行一個帳號，排列順序就是執行順序。
+编辑每个账号独立使用的任务选项。	Edit the task options used by each account.	各アカウントのタスク設定を編集します。	각 계정에서 사용할 작업 옵션을 편집합니다.	Edita las opciones de las tareas para cada cuenta.	編輯每個帳號獨立使用的任務選項。
+选择委托	Select commission	依頼を選択	의뢰 선택	Seleccionar encargo	選擇委託
+从基础材料、首领挑战和装备委托中选择关卡。	Choose a stage from materials, boss challenges or equipment commissions.	基礎素材、ボス挑戦、装備依頼からステージを選択します。	기초 재료, 보스 도전, 장비 의뢰 중에서 스테이지를 선택합니다.	Elige una fase entre los encargos de materiales básicos, jefes o equipo.	從基礎材料、首領挑戰和裝備委託中選擇關卡。
+关闭时由助手战斗，通关后开启游戏内自动战斗领取奖励。	When this is off, the assistant fights the stage, then enables in-game auto combat to claim its rewards.	オフの場合はアシスタントが戦闘し、クリア後にゲーム内自動戦闘を有効にして報酬を受け取ります。	끄면 도우미가 전투를 진행하고 클리어 후 게임 내 자동 전투를 켜서 보상을 수령합니다.	Si se desactiva, el asistente combate y, tras superar la fase, activa el combate automático del juego para recoger las recompensas.	關閉時由助手戰鬥，通關後開啟遊戲內自動戰鬥領取獎勵。
+删除已读邮件	Delete read mail	既読メールを削除	읽은 우편 삭제	Eliminar correo leído	刪除已讀郵件
+领取邮件奖励后清理已读邮件。	Clear read messages after claiming mail rewards.	メールの報酬を受け取った後、既読メールを削除します。	우편 보상을 받은 후 읽은 우편을 삭제합니다.	Elimina los mensajes leídos después de recoger sus recompensas.	領取郵件獎勵後清理已讀郵件。
+截图延迟(秒)	Screenshot delay (s)	撮影までの待機時間 (秒)	스크린샷 지연(초)	Retardo de captura (s)	截圖延遲(秒)
+等待后截取当前游戏画面。	Wait before capturing the current game screen.	指定時間待ってからゲーム画面を撮影します。	지정한 시간만큼 기다린 후 게임 화면을 캡처합니다.	Espera el tiempo indicado antes de capturar la pantalla del juego.	等待後擷取當前遊戲畫面。
+点击方式	Click method	クリック方式	클릭 방식	Método de clic	點選方式
+选择交互测试使用的点击方式。	Choose how the interaction test sends a click.	操作テストで使うクリック方式を選択します。	상호작용 테스트에서 사용할 클릭 방식을 선택합니다.	Elige cómo se enviará el clic durante la prueba de interacción.	選擇互動測試使用的點選方式。
+V 下限	Minimum V	V の下限	V 최솟값	V mínimo	V 下限
+检测条带的最低亮度。	Minimum brightness for a detected band.	帯を検出するための明度の下限です。	띠를 감지할 최소 밝기입니다.	Brillo mínimo para detectar una banda.	偵測條帶的最低亮度。
+S 上限	Maximum S	S の上限	S 최댓값	S máximo	S 上限
+检测条带的最高饱和度。	Maximum saturation for a detected band.	帯を検出するための彩度の上限です。	띠를 감지할 최대 채도입니다.	Saturación máxima para detectar una banda.	偵測條帶的最高飽和度。
+最小高度	Minimum height	高さの下限	최소 높이	Altura mínima	最小高度
+候选条带需要达到的最小高度。	Minimum height for a candidate band.	候補となる帯の高さの下限です。	후보 띠의 최소 높이입니다.	Altura mínima de una banda candidata.	候選條帶需要達到的最小高度。
+最大宽度	Maximum width	幅の上限	최대 너비	Anchura máxima	最大寬度
+候选条带允许的最大宽度。	Maximum width for a candidate band.	候補となる帯の幅の上限です。	후보 띠의 최대 너비입니다.	Anchura máxima de una banda candidata.	候選條帶允許的最大寬度。
+最小长宽比	Minimum aspect ratio	縦横比の下限	최소 종횡비	Proporción mínima	最小長寬比
+候选条带高度与宽度的最小比例。	Minimum height-to-width ratio for a candidate band.	候補となる帯の、高さを幅で割った最小値です。	후보 띠의 높이를 너비로 나눈 값의 하한입니다.	Valor mínimo de la altura dividida por la anchura de la banda.	候選條帶高度與寬度的最小比例。
+显示被过滤候选	Show rejected candidates	除外された候補を表示	제외된 후보 표시	Mostrar candidatos descartados	顯示被過濾候選
+用不同颜色标出没有通过筛选的候选区域。	Highlight rejected regions in a different color.	条件に合わなかった領域を別の色で表示します。	조건에 맞지 않은 영역을 다른 색으로 표시합니다.	Marca con otro color las áreas que no superaron el filtro.	用不同顏色標出沒有透過篩選的候選區域。
+自动开启覆盖层	Enable overlay automatically	オーバーレイを自動で有効化	오버레이 자동 활성화	Activar la superposición automáticamente	自動開啟覆蓋層
+运行检测时开启标框覆盖层。	Show the bounding-box overlay during detection.	検出中は枠を表示するオーバーレイを有効にします。	감지 중 테두리를 표시하는 오버레이를 켭니다.	Muestra los recuadros de detección en la superposición.	執行偵測時開啟標框覆蓋層。
+结束时保存截图	Save a screenshot at the end	終了時にスクリーンショットを保存	종료 시 스크린샷 저장	Guardar captura al finalizar	結束時儲存截圖
+保存检测到的首个命中画面。	Save the first frame with a detected match.	最初に対象を検出した画面を保存します。	조건에 처음 맞은 화면을 저장합니다.	Guarda la primera imagen en la que se detecte una coincidencia.	儲存偵測到的首個命中畫面。
+目标界面	Target screen	移動先の画面	대상 화면	Pantalla de destino	目標介面
+选择要导航前往的游戏界面。	Choose the game screen to navigate to.	移動先のゲーム画面を選択します。	이동할 게임 화면을 선택합니다.	Elige la pantalla del juego a la que quieres ir.	選擇要導航前往的遊戲介面。
+超时时间(秒)	Timeout (s)	タイムアウト (秒)	제한 시간(초)	Tiempo de espera máximo (s)	超時時間(秒)
+界面导航的最长等待时间。	Maximum time to wait for navigation to finish.	画面移動の完了を待つ最長時間です。	화면 이동이 끝날 때까지 기다릴 최대 시간입니다.	Tiempo máximo de espera para llegar a la pantalla de destino.	介面導航的最長等待時間。
+防抖等待(秒)	Settle time (s)	画面切替後の待機 (秒)	화면 안정화 시간(초)	Espera tras el cambio (s)	防抖等待(秒)
+页面切换动作后的等待时间。	Wait this long after a screen transition.	画面を切り替えた後、この時間だけ待機します。	화면을 전환한 후 지정한 시간만큼 기다립니다.	Tiempo de espera después de cambiar de pantalla.	頁面切換動作後的等待時間。
+跟随系统	System language	システムの言語を使用	시스템 언어 사용	Idioma del sistema	跟隨系統
+前台局部采集	Foreground region	前面の部分キャプチャ	전경 영역 캡처	Región en primer plano	前臺區域性採集
+窗口 BitBlt	Window BitBlt	ウィンドウ BitBlt	창 BitBlt	BitBlt de ventana	視窗 BitBlt
+窗口完整渲染	Full window rendering	ウィンドウ全体の描画	창 전체 렌더링	Renderizado completo de ventana	視窗完整渲染
+主界面	Main screen	メイン画面	메인 화면	Pantalla principal	主介面
+菜单	Menu	メニュー	메뉴	Menú	選單
+家园	Home	ホーム	홈	Hogar	家園
+家园建筑	Home buildings	ホームの建物	홈 건물	Edificios del hogar	家園建築
+制造台	Crafting table	製作台	제작대	Mesa de fabricación	製造臺
+饲养锅	Feeding pot	飼育用の鍋	사육용 냄비	Olla de alimentación	飼養鍋
+餐厅	Restaurant	レストラン	식당	Restaurante	餐廳
+委托	Commissions	依頼	의뢰	Encargos	委託
+委托·基础材料	Commissions · Materials	依頼・基礎素材	의뢰 · 기초 재료	Encargos · Materiales	委託·基礎材料
+委托·首领挑战	Commissions · Bosses	依頼・ボス挑戦	의뢰 · 보스 도전	Encargos · Jefes	委託·首領挑戰
+委托·武备获取	Commissions · Equipment	依頼・装備獲得	의뢰 · 장비 획득	Encargos · Equipo	委託·武備獲取
+邮件	Mail	メール	우편	Correo	郵件
+商店	Shop	ショップ	상점	Tienda	商店
+活跃度	Activity	活躍度	활동도	Actividad	活躍度
+大月卡	Monthly pass	月間パス	월간 패스	Pase mensual	大月卡
+登录	Sign in	ログイン	로그인	Iniciar sesión	登入
+每日委托-基础材料	Daily commissions · Materials	デイリー依頼・基礎素材	일일 의뢰 · 기초 재료	Encargos diarios · Materiales	每日委託-基礎材料
+每日委托-首领挑战	Daily commissions · Bosses	デイリー依頼・ボス挑戦	일일 의뢰 · 보스 도전	Encargos diarios · Jefes	每日委託-首領挑戰
+每日委托-武备获取	Daily commissions · Equipment	デイリー依頼・装備獲得	일일 의뢰 · 장비 획득	Encargos diarios · Equipo	每日委託-武備獲取
+此任务沿用全局设置。	This task uses the global settings.	このタスクには共通設定が適用されます。	이 작업에는 공통 설정이 적용됩니다.	Esta tarea usa los ajustes globales.	此任務沿用全域性設定。
+勾选需要为本账号覆盖的设置	Select the settings to override for this account.	このアカウント用に変更する設定を選択します。	이 계정에서 개별적으로 사용할 설정을 선택하세요.	Selecciona los ajustes específicos de esta cuenta.	勾選需要為本帳號覆蓋的設定
+（已有覆盖）	(overrides set)	（個別設定あり）	(개별 설정 있음)	(con ajustes propios)	（已有覆蓋）
+账号列表（每行一个）	Accounts (one per line)	アカウント一覧（1行に1件）	계정 목록(한 줄에 하나씩)	Cuentas (una por línea)	帳號列表（每行一個）
+保存列表	Save list	一覧を保存	목록 저장	Guardar lista	儲存列表
+保存本任务	Save task settings	このタスクの設定を保存	이 작업 설정 저장	Guardar ajustes de esta tarea	儲存本任務
+本任务继承	Use global settings	共通設定を継承	공통 설정 상속	Heredar ajustes globales	本任務繼承
+保存本任务快照	Save current task settings	現在のタスク設定を保存	현재 작업 설정 저장	Guardar los ajustes actuales	儲存本任務快照
+清空账号覆盖	Clear account overrides	アカウントの個別設定を消去	계정 개별 설정 지우기	Borrar los ajustes propios de la cuenta	清空帳號覆蓋
+本账号覆盖已清空。	Account overrides cleared.	このアカウントの個別設定を消去しました。	이 계정의 개별 설정을 지웠습니다.	Se han borrado los ajustes propios de la cuenta.	本帳號覆蓋已清空。
+账号设置已保存。	Account settings saved.	アカウント設定を保存しました。	계정 설정을 저장했습니다.	Se han guardado los ajustes de la cuenta.	帳號設定已儲存。
+账号配置 · ok-ap	Account settings · ok-ap	アカウント設定 · ok-ap	계정 설정 · ok-ap	Ajustes de cuenta · ok-ap	帳號配置 · ok-ap
+截取队伍头像	Capture party portraits	パーティーの顔アイコンを撮影	파티 초상화 캡처	Capturar retratos del equipo	擷取隊伍頭像
+全部头像模板	All portrait templates	すべての顔アイコンテンプレート	전체 초상화 템플릿	Todas las plantillas de retratos	全部頭像模板
+保存绑定	Save binding	割り当てを保存	연결 저장	Guardar asignación	儲存繫結
+删除模板	Delete template	テンプレートを削除	템플릿 삭제	Eliminar plantilla	刪除模板
+读取头像库失败，请检查配置文件。	Could not read the portrait library. Check the configuration file.	顔アイコンのライブラリを読み込めません。設定ファイルを確認してください。	초상화 라이브러리를 읽을 수 없습니다. 설정 파일을 확인하세요.	No se pudo leer la biblioteca de retratos. Revisa el archivo de configuración.	讀取頭像庫失敗，請檢查配置檔案。
+保存绑定失败，请检查头像库后重试。	Could not save the binding. Check the portrait library and try again.	割り当てを保存できません。顔アイコンのライブラリを確認して再試行してください。	연결을 저장할 수 없습니다. 초상화 라이브러리를 확인한 후 다시 시도하세요.	No se pudo guardar la asignación. Revisa la biblioteca de retratos e inténtalo de nuevo.	儲存繫結失敗，請檢查頭像庫後重試。
+角色绑定已保存。	Character binding saved.	キャラクターの割り当てを保存しました。	캐릭터 연결을 저장했습니다.	Se ha guardado la asignación del personaje.	角色繫結已儲存。
+删除模板失败，请检查头像库后重试。	Could not delete the template. Check the portrait library and try again.	テンプレートを削除できません。顔アイコンのライブラリを確認して再試行してください。	템플릿을 삭제할 수 없습니다. 초상화 라이브러리를 확인한 후 다시 시도하세요.	No se pudo eliminar la plantilla. Revisa la biblioteca de retratos e inténtalo de nuevo.	刪除模板失敗，請檢查頭像庫後重試。
+头像模板已删除。	Portrait template deleted.	顔アイコンのテンプレートを削除しました。	초상화 템플릿을 삭제했습니다.	Se ha eliminado la plantilla del retrato.	頭像模板已刪除。
+槽位 	Slot 	枠 	슬롯 	Puesto 	槽位
+置信度 %.0f%%	Confidence %.0f%%	信頼度 %.0f%%	신뢰도 %.0f%%	Confianza %.0f%%	信心分數 %.0f%%
+请先切到要截图的游戏，再重新打开角色管理。	Switch to the game you want to capture, then reopen Character Management.	撮影するゲームに切り替えてから、キャラクター管理を開き直してください。	캡처할 게임으로 전환한 후 캐릭터 관리를 다시 여세요.	Cambia al juego que quieres capturar y vuelve a abrir la gestión de personajes.	請先切到要截圖的遊戲，再重新開啟角色管理。
+请先打开游戏并显示队伍头像。	Open the game with the party portraits visible.	ゲームを開き、パーティーの顔アイコンを表示してください。	게임을 열고 파티 초상화가 보이도록 하세요.	Abre el juego y muestra los retratos del equipo.	請先開啟遊戲並顯示隊伍頭像。
+无法启动截图。	Could not start the capture.	撮影を開始できませんでした。	캡처를 시작할 수 없습니다.	No se pudo iniciar la captura.	無法啟動截圖。
+截图已取消，请在游戏显示队伍头像时重试。	Capture canceled. Try again when the party portraits are visible.	撮影を取り消しました。パーティーの顔アイコンを表示して再試行してください。	캡처를 취소했습니다. 파티 초상화가 보일 때 다시 시도하세요.	Captura cancelada. Inténtalo de nuevo cuando se vean los retratos del equipo.	截圖已取消，請在遊戲顯示隊伍頭像時重試。
+队伍头像被其他窗口遮挡，请移开后重试。	Another window is covering the party portraits. Move it and try again.	別のウィンドウがパーティーの顔アイコンに重なっています。移動して再試行してください。	다른 창이 파티 초상화를 가리고 있습니다. 창을 옮긴 후 다시 시도하세요.	Otra ventana tapa los retratos del equipo. Apártala y vuelve a intentarlo.	隊伍頭像被其他視窗遮擋，請移開後重試。
+请将游戏设置为 16:9 后重试。	Set the game to 16:9 and try again.	ゲームを 16:9 に設定して再試行してください。	게임 화면을 16:9로 설정한 후 다시 시도하세요.	Configura el juego en 16:9 y vuelve a intentarlo.	請將遊戲設定為 16:9 後重試。
+游戏画面已切换，请重试。	The game screen changed. Try again.	ゲーム画面が切り替わりました。もう一度お試しください。	게임 화면이 바뀌었습니다. 다시 시도하세요.	La pantalla del juego cambió. Inténtalo de nuevo.	遊戲畫面已切換，請重試。
+保存队伍头像失败，请检查头像库后重试。	Could not save the party portraits. Check the portrait library and try again.	パーティーの顔アイコンを保存できません。ライブラリを確認して再試行してください。	파티 초상화를 저장할 수 없습니다. 라이브러리를 확인한 후 다시 시도하세요.	No se pudieron guardar los retratos del equipo. Revisa la biblioteca e inténtalo de nuevo.	儲存隊伍頭像失敗，請檢查頭像庫後重試。
+队伍头像已更新。	Party portraits updated.	パーティーの顔アイコンを更新しました。	파티 초상화를 업데이트했습니다.	Se han actualizado los retratos del equipo.	隊伍頭像已更新。
+角色管理 · ok-ap	Character Management · ok-ap	キャラクター管理 · ok-ap	캐릭터 관리 · ok-ap	Gestión de personajes · ok-ap	角色管理 · ok-ap
+无法保存账号设置	Could not save account settings	アカウント設定を保存できません	계정 설정을 저장할 수 없음	No se pudieron guardar los ajustes de cuenta	無法儲存帳號設定
+账号数据目录不可用	Account data directory unavailable	アカウントのデータフォルダーが利用できません	계정 데이터 폴더를 사용할 수 없음	La carpeta de datos de cuentas no está disponible	帳號資料目錄不可用
+无法读取账号设置	Could not read account settings	アカウント設定を読み込めません	계정 설정을 읽을 수 없음	No se pudieron leer los ajustes de cuenta	無法讀取帳號設定
+账号设置格式异常，请修复原文件。	The account settings file is invalid. Repair the original file.	アカウントの設定形式が正しくありません。元のファイルを修復してください。	계정 설정 파일의 형식이 올바르지 않습니다. 원본 파일을 수정하세요.	El formato de los ajustes de cuenta es incorrecto. Repara el archivo original.	帳號設定格式異常，請修復原檔案。
+无法读取账号目录	Could not read the account directory	アカウントのフォルダーを読み込めません	계정 폴더를 읽을 수 없음	No se pudo leer la carpeta de cuentas	無法讀取帳號目錄
+无法生成账号标识	Could not generate the account ID	アカウント ID を生成できません	계정 식별자를 만들 수 없음	No se pudo generar el identificador de la cuenta	無法生成帳號標識
+找不到指定账号	Account not found	指定したアカウントが見つかりません	지정한 계정을 찾을 수 없음	No se encontró la cuenta	找不到指定帳號
+家园收获超时	Home harvest timed out	ホームの収穫がタイムアウトしました	홈 수확 시간 초과	Se agotó el tiempo para recoger la producción del hogar	家園收穫超時
+家园收获	Harvesting at home	ホームで収穫中	홈에서 수확 중	Recogiendo la producción del hogar	家園收穫
+等待家园收获完成	Waiting for the home harvest to finish	ホームの収穫完了を待機中	홈 수확이 끝나기를 기다리는 중	Esperando a que termine la recolección del hogar	等待家園收穫完成
+家园收获完成	Home harvest complete	ホームの収穫が完了しました	홈 수확 완료	Recolección del hogar completada	家園收穫完成
+每日收菜已完成	Daily rewards collected	デイリー報酬の受け取りが完了しました	일일 보상 수령 완료	Recompensas diarias recogidas	每日收菜已完成
+邮件领取未确认，继续后续任务	Mail claim unconfirmed. Continuing with the remaining tasks.	メール報酬の受け取りを確認できません。残りのタスクを続けます。	우편 보상 수령을 확인할 수 없습니다. 남은 작업을 계속합니다.	No se pudo confirmar la recogida del correo. Se continúa con las demás tareas.	郵件領取未確認，繼續後續任務
+领取邮件	Claiming mail rewards	メール報酬を受け取り中	우편 보상 수령 중	Recogiendo las recompensas del correo	領取郵件
+等待删除已读邮件超时	Timed out waiting to delete read mail	既読メールの削除待ちがタイムアウトしました	읽은 우편 삭제 대기 시간 초과	Se agotó el tiempo de espera para eliminar el correo leído	等待刪除已讀郵件超時
+切换到限时珍藏	Opening the limited-time collection	期間限定コレクションに切替中	기간 한정 컬렉션으로 전환 중	Abriendo la colección por tiempo limitado	切換到限時珍藏
+查找限时珍藏	Looking for the limited-time collection	期間限定コレクションを検索中	기간 한정 컬렉션을 찾는 중	Buscando la colección por tiempo limitado	查詢限時珍藏
+打开免费惊喜盒子	Opening the free surprise box	無料のサプライズボックスを開封中	무료 깜짝 상자를 여는 중	Abriendo la caja sorpresa gratuita	開啟免費驚喜盒子
+关闭商品详情	Closing item details	商品詳細を閉じています	상품 상세 정보를 닫는 중	Cerrando los detalles del artículo	關閉商品詳情
+领取免费惊喜盒子	Claiming the free surprise box	無料のサプライズボックスを受け取り中	무료 깜짝 상자를 수령하는 중	Recogiendo la caja sorpresa gratuita	領取免費驚喜盒子
+等待商店恢复超时	Timed out waiting for the shop	ショップに戻るまでの待機がタイムアウトしました	상점으로 돌아가는 시간 초과	Se agotó el tiempo de espera para volver a la tienda	等待商店恢復超時
+等待日常活跃页签超时	Timed out waiting for the daily activity tab	デイリー活躍度タブの表示待ちがタイムアウトしました	일일 활동도 탭 대기 시간 초과	Se agotó el tiempo de espera de la pestaña de actividad diaria	等待日常活躍頁籤超時
+等待周常活跃页签超时	Timed out waiting for the weekly activity tab	ウィークリー活躍度タブの表示待ちがタイムアウトしました	주간 활동도 탭 대기 시간 초과	Se agotó el tiempo de espera de la pestaña de actividad semanal	等待周常活躍頁籤超時
+领取日常活跃超时	Daily activity rewards timed out	デイリー活躍度報酬の受け取りがタイムアウトしました	일일 활동도 보상 수령 시간 초과	Se agotó el tiempo para recoger las recompensas de actividad diaria	領取日常活躍超時
+领取周常活跃超时	Weekly activity rewards timed out	ウィークリー活躍度報酬の受け取りがタイムアウトしました	주간 활동도 보상 수령 시간 초과	Se agotó el tiempo para recoger las recompensas de actividad semanal	領取周常活躍超時
+等待大月卡页签超时	Timed out waiting for the monthly pass tab	月間パスタブの表示待ちがタイムアウトしました	월간 패스 탭 대기 시간 초과	Se agotó el tiempo de espera de la pestaña del pase mensual	等待大月卡頁籤超時
+领取大月卡超时	Monthly pass rewards timed out	月間パス報酬の受け取りがタイムアウトしました	월간 패스 보상 수령 시간 초과	Se agotó el tiempo para recoger las recompensas del pase mensual	領取大月卡超時
+委托每日已完成	Daily commissions complete	デイリー依頼が完了しました	일일 의뢰 완료	Encargos diarios completados	委託每日已完成
+未识别的委托关卡	Unrecognized commission stage	依頼ステージを識別できません	의뢰 스테이지를 인식할 수 없음	No se reconoce la fase del encargo	未辨識的委託關卡
+无法读取委托体力	Could not read commission stamina	依頼のスタミナを読み取れません	의뢰 스태미나를 읽을 수 없음	No se pudo leer la energía del encargo	無法讀取委託體力
+进入委托超时	Timed out entering the commission	依頼への入場がタイムアウトしました	의뢰 입장 시간 초과	Se agotó el tiempo para entrar en el encargo	進入委託超時
+开始挑战	Starting challenge	挑戦を開始中	도전 시작 중	Iniciando el desafío	開始挑戰
+进入单人挑战	Entering solo challenge	ソロ挑戦に入場中	솔로 도전에 입장 중	Entrando en el desafío individual	進入單人挑戰
+重新查找委托关卡	Searching for the commission stage again	依頼ステージを再検索中	의뢰 스테이지를 다시 찾는 중	Buscando de nuevo la fase del encargo	重新查詢委託關卡
+查找委托关卡	Looking for the commission stage	依頼ステージを検索中	의뢰 스테이지를 찾는 중	Buscando la fase del encargo	查詢委託關卡
+委托战斗超时	Commission combat timed out	依頼の戦闘がタイムアウトしました	의뢰 전투 시간 초과	Se agotó el tiempo de combate del encargo	委託戰鬥超時
+切换至脚本战斗	Switching to assistant-controlled combat	アシスタントによる戦闘に切替中	도우미 전투로 전환 중	Cambiando al combate controlado por el asistente	切換至指令碼戰鬥
+委托战斗	Commission combat	依頼戦闘中	의뢰 전투 중	Combate del encargo	委託戰鬥
+前往调查	Going to investigate	調査地点へ移動中	조사 지점으로 이동 중	Yendo a investigar	前往調查
+等待委托结算超时	Timed out waiting for the commission results	依頼結果の表示待ちがタイムアウトしました	의뢰 결과 대기 시간 초과	Se agotó el tiempo de espera de los resultados del encargo	等待委託結算超時
+等待托管开箱	Waiting for auto combat to open the chest	オート戦闘による宝箱開封を待機中	자동 전투의 상자 개봉을 기다리는 중	Esperando a que el combate automático abra el cofre	等待託管開箱
+返回委托列表	Returning to the commission list	依頼一覧へ移動中	의뢰 목록으로 돌아가는 중	Volviendo a la lista de encargos	返回委託列表
+切换日常账号	Switching accounts for daily tasks	日課用のアカウントを切替中	일일 작업 계정을 전환하는 중	Cambiando de cuenta para las tareas diarias	切換日常帳號
+已核对登录账号	Sign-in account verified	ログインアカウントを確認しました	로그인 계정 확인 완료	Cuenta de acceso verificada	已核對登入帳號
+切换账号超时，未开始该账号任务	Account switch timed out. Tasks for this account did not start.	アカウントの切替がタイムアウトしたため、このアカウントのタスクを開始できませんでした。	계정 전환 시간이 초과되어 이 계정의 작업을 시작하지 않았습니다.	Se agotó el tiempo para cambiar de cuenta. Las tareas de esta cuenta no se iniciaron.	切換帳號超時，未開始該帳號任務
+等待游戏界面	Waiting for the game interface	ゲーム画面を待機中	게임 화면을 기다리는 중	Esperando la interfaz del juego	等待遊戲介面
+等待游戏加载	Waiting for the game to load	ゲームの読み込みを待機中	게임 로딩을 기다리는 중	Esperando a que cargue el juego	等待遊戲載入
+等待账号进入游戏	Waiting for the account to enter the game	アカウントがゲームに入るのを待機中	계정이 게임에 접속하기를 기다리는 중	Esperando a que la cuenta entre en el juego	等待帳號進入遊戲
+登录列表中有多个匹配账号，未开始该账号任务	Multiple saved accounts match. Tasks for this account did not start.	ログイン一覧に該当するアカウントが複数あり、このアカウントのタスクを開始できませんでした。	로그인 목록에 일치하는 계정이 여러 개 있어 이 계정의 작업을 시작하지 않았습니다.	Hay varias cuentas coincidentes en la lista. Las tareas de esta cuenta no se iniciaron.	登入列表中有多個匹配帳號，未開始該帳號任務
+等待匹配的已保存账号	Waiting for a matching saved account	一致する保存済みアカウントを待機中	일치하는 저장된 계정을 기다리는 중	Esperando una cuenta guardada que coincida	等待匹配的已儲存帳號
+正在核对已选账号	Verifying the selected account	選択したアカウントを確認中	선택한 계정을 확인하는 중	Verificando la cuenta seleccionada	正在核對已選帳號
+等待退出确认	Waiting for sign-out confirmation	ログアウトの確認を待機中	로그아웃 확인 대기 중	Esperando la confirmación para cerrar sesión	等待退出確認
+等待登录记录	Waiting for a saved login	ログイン履歴を待機中	저장된 로그인 기록을 기다리는 중	Esperando un registro de inicio de sesión	等待登入記錄
+等待可识别的账号切换入口	Waiting for the account switch control	アカウント切替ボタンの検出を待機中	계정 전환 버튼을 찾는 중	Esperando a detectar el control de cambio de cuenta	等待可辨識的帳號切換入口
+制作台	Crafting table	製作台	제작대	Mesa de fabricación	製作臺
+烹饪锅	Cooking pot	調理鍋	조리 냄비	Olla de cocina	烹飪鍋
+材料委托	Material commissions	素材依頼	재료 의뢰	Encargos de materiales	材料委託
+首领委托	Boss commissions	ボス依頼	보스 의뢰	Encargos de jefes	首領委託
+装备委托	Equipment commissions	装備依頼	장비 의뢰	Encargos de equipo	裝備委託
+活跃	Activity	活躍度	활동도	Actividad	活躍
+目标界面无效	Invalid destination screen	移動先の画面が無効です	유효하지 않은 대상 화면	Pantalla de destino no válida	目標介面無效
+返回主界面超时	Timed out returning to the main screen	メイン画面に戻るまでにタイムアウトしました	메인 화면으로 돌아가는 시간 초과	Se agotó el tiempo para volver a la pantalla principal	返回主介面超時
+切换界面超时	Screen change timed out	画面の切替がタイムアウトしました	화면 전환 시간 초과	Se agotó el tiempo para cambiar de pantalla	切換介面超時
+游戏加载中	Game loading	ゲームを読み込み中	게임 로딩 중	Cargando el juego	遊戲載入中
+无法识别当前界面	Could not identify the current screen	現在の画面を識別できません	현재 화면을 인식할 수 없음	No se pudo identificar la pantalla actual	無法辨識當前介面
+正在恢复主界面	Returning to the main screen	メイン画面に戻っています	메인 화면으로 복귀 중	Volviendo a la pantalla principal	正在恢復主介面
+未开始	Not started	未開始	시작 전	Sin iniciar	未開始
+写入日常汇总失败	Could not write the daily summary	日課の集計を書き込めません	일일 요약을 기록할 수 없음	No se pudo escribir el resumen diario	寫入日常彙總失敗
+无法定位日常报告目录	Could not locate the daily report folder	日課レポートのフォルダーが見つかりません	일일 보고서 폴더를 찾을 수 없음	No se pudo localizar la carpeta de informes diarios	無法定位日常報告目錄
+未处理	Unprocessed	未処理	미처리	Pendiente	未處理
+成功	Succeeded	成功	성공	Correcto	成功
+失败	Failed	失敗	실패	Error	失敗
+跳过	Skipped	スキップ	건너뜀	Omitido	跳過
+一键日常执行情况汇总  	Daily task summary  	日課の実行結果  	일일 작업 결과 요약  	Resumen de tareas diarias  	一鍵日常執行情況彙總
+异常信息  	Error details  	エラーの詳細  	오류 정보  	Detalles del error  	異常資訊
+当前任务  	Current task  	実行中のタスク  	현재 작업  	Tarea actual  	當前任務
+创建日常报告目录失败	Could not create the daily report folder	日課レポートのフォルダーを作成できません	일일 보고서 폴더를 만들 수 없음	No se pudo crear la carpeta de informes diarios	建立日常報告目錄失敗
+报告已保存，未能打开	Report saved, but it could not be opened	レポートを保存しましたが、開けませんでした	보고서를 저장했지만 열 수 없습니다	Se guardó el informe, pero no se pudo abrir	報告已儲存，未能開啟
+任务中断	Task interrupted	タスクが中断されました	작업이 중단됨	Tarea interrumpida	任務中斷
+［账号］	[Account]	［アカウント］	［계정］	[Cuenta]	［帳號］
+异常结束	Ended with an error	エラーで終了	오류로 종료됨	Finalizado con error	異常結束
+未开始：账号列表为空	Not started because the account list is empty	アカウント一覧が空のため開始できません	계정 목록이 비어 있어 시작하지 않음	No se inició porque la lista de cuentas está vacía	未開始：帳號列表為空
+完成	Complete	完了	완료	Completado	完成
+日常执行异常	Daily task error	日課の実行中にエラーが発生しました	일일 작업 오류	Error en las tareas diarias	日常執行異常
+无法加载日常识别模块	Daily task detection module unavailable	日課の認識モジュールを読み込めません	일일 작업 인식 모듈을 불러올 수 없음	No se pudo cargar el módulo de detección de tareas diarias	無法載入日常辨識模組
+输入测试未在十秒内取得已选窗口控件	The input test could not find the selected window control within 10 seconds	入力テストで 10 秒以内に選択ウィンドウの操作部を取得できませんでした	입력 테스트가 10초 안에 선택한 창의 컨트롤을 찾지 못했습니다	La prueba de entrada no encontró el control de la ventana seleccionada en diez segundos	輸入測試未在十秒內取得已選視窗控制元件
+等待已选游戏窗口	Waiting for the selected game window	選択したゲームウィンドウを待機中	선택한 게임 창을 기다리는 중	Esperando la ventana de juego seleccionada	等待已選遊戲視窗
+等待账号工具窗口画面	Waiting for the account tool window	アカウントツールの画面を待機中	계정 도구 창의 화면을 기다리는 중	Esperando la ventana de gestión de cuentas	等待帳號工具視窗畫面
+工具窗口已变化	Tool window changed	ツールウィンドウが切り替わりました	도구 창이 변경됨	La ventana de herramientas ha cambiado	工具視窗已變化
+等候游戏画面	Waiting for a game frame	ゲーム映像の取得を待機中	게임 화면 캡처를 기다리는 중	Esperando una imagen del juego	等候遊戲畫面
+未知的日常任务	Unknown daily task	不明な日課です	알 수 없는 일일 작업	Tarea diaria desconocida	未知的日常任務
+等待文字识别超时	Text recognition timed out	文字認識の待機がタイムアウトしました	문자 인식 대기 시간 초과	Se agotó el tiempo de espera del reconocimiento de texto	等待文字辨識超時
+正在识别文字	Recognizing text	文字認識中	문자 인식 중	Reconociendo texto	正在辨識文字
+无法加载文字识别资源	Could not load text recognition resources	文字認識用のデータを読み込めません	문자 인식 리소스를 불러올 수 없음	No se pudieron cargar los recursos de reconocimiento de texto	無法載入文字辨識資源
+ok-ap · 等待日常任务	ok-ap · Waiting for daily tasks	ok-ap · 日課を待機中	ok-ap · 일일 작업 대기 중	ok-ap · Esperando las tareas diarias	ok-ap · 等待日常任務
+Blur	Blur	ぼかし	흐림	Desenfoque	模糊
+Inpaint	Inpainting	画像修復	이미지 복원	Reconstrucción	影像修補
+执行状态	Run status	実行状態	실행 상태	Estado de ejecución	執行狀態
+失败截图	Failure screenshots	失敗時のスクリーンショット	실패 시 스크린샷	Capturas de los errores	失敗時的截圖

@@ -1,4 +1,5 @@
 #include "settings_store.h"
+#include "import/settings_merge.h"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -134,9 +135,11 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
     case OptionId::CollectPickup:
         visit(o.collection.pickup);
         return true;
+    case OptionId::CollectNameFilter:visit(o.collection.filterNames);return true;
     case OptionId::Language:
         visit(o.language);
         return true;
+    case OptionId::UiLanguage:visit(o.uiLanguage);return true;
     case OptionId::UidBlur:
         visit(o.uidBlur);
         return true;
@@ -493,6 +496,11 @@ public:
             readable = false;
             return;
         }
+        parse(bytes);
+    }
+    explicit SettingsDocument(const std::vector<unsigned char>& bytes) { parse(bytes); }
+private:
+    void parse(const std::vector<unsigned char>& bytes) {
         std::wstring data;
         if (bytes.size() >= 2 &&
             ((bytes[0] == 0xff && bytes[1] == 0xfe) || (bytes[0] == 0xfe && bytes[1] == 0xff))) {
@@ -539,6 +547,7 @@ public:
                 ++i;
         }
     }
+public:
     std::optional<std::wstring> get(std::wstring_view section, std::wstring_view key) const {
         auto result = locate(section, key);
         if (result.entry == lines.size())
@@ -630,6 +639,19 @@ bool savedFlag(const SettingsDocument& doc, const wchar_t* section, const wchar_
     auto raw = doc.get(section, key);
     return raw && numberValue(*raw).value_or(0) != 0;
 }
+std::wstring optionValue(const TaskOptions& options, const OptionSpec& spec) {
+    if (spec.id == OptionId::CommissionStage)
+        return options.commission.stage;
+    if (spec.id == OptionId::TreasurePresence) {
+        char value[48]{};
+        const auto result = std::to_chars(value, value + std::size(value),
+                                          options.minigames.treasureOptions.presenceThreshold);
+        return std::wstring(value, result.ptr);
+    }
+    if (const auto* text = options.text(spec.id))
+        return encodeText(*text);
+    return std::to_wstring(options.get(spec.id));
+}
 bool writeSettingsIni(const TaskOptions& options, const TaskSwitches& tasks, bool pinned) {
     const auto folder = appFolder(true);
     if (folder.empty())
@@ -644,23 +666,40 @@ bool writeSettingsIni(const TaskOptions& options, const TaskSwitches& tasks, boo
         for (const auto& spec : specs) {
             if (!*spec.key)
                 continue;
-            if (spec.id == OptionId::CommissionStage)
-                doc.set(section, spec.key, options.commission.stage);
-            else if (spec.id == OptionId::TreasurePresence) {
-                char value[48]{};
-                const auto result = std::to_chars(value, value + std::size(value),
-                                                  options.minigames.treasureOptions.presenceThreshold);
-                if (result.ec == std::errc{})
-                    doc.set(section, spec.key, std::wstring(value, result.ptr));
-            } else if (const auto* text = options.text(spec.id))
-                doc.set(section, spec.key, encodeText(*text));
-            else
-                doc.set(section, spec.key, std::to_wstring(options.get(spec.id)));
+            doc.set(section, spec.key, optionValue(options, spec));
         }
     });
     return saveIni(L"settings.ini", doc.serialize());
 }
 } // namespace
+
+bool upstream::mergeSettings(const std::vector<unsigned char>& current, const MissingSettings& imported,
+                             std::string& output, unsigned& added, unsigned& kept) {
+    SettingsDocument doc(current);
+    if (!doc.readable)
+        return false;
+    auto merge = [&](const wchar_t* section, const wchar_t* key, const std::wstring& value) {
+        if (doc.get(section, key))
+            ++kept;
+        else {
+            doc.set(section, key, value);
+            ++added;
+        }
+    };
+    for (const auto& field : switches)
+        if (auto it = imported.tasks.find(field.key); it != imported.tasks.end())
+            merge(L"Tasks", field.key, it->second ? L"1" : L"0");
+    sections([&](const wchar_t* name, const auto& specs) {
+        for (const auto& spec : specs)
+            if (std::find(imported.options.begin(), imported.options.end(), spec.id) != imported.options.end())
+                merge(name, spec.key, optionValue(imported.values, spec));
+    });
+    if (added) {
+        const auto text = doc.serialize();
+        output.assign(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));
+    }
+    return true;
+}
 
 AppSettings loadAppSettings() {
     AppSettings result;

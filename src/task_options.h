@@ -41,6 +41,7 @@ enum class OptionId : int {
     MiningRules,
     LoggingRules,
     PickupRules,
+    CollectNameFilter,
     Language = 360,
     UidBlur,
     UidAlgorithm,
@@ -49,6 +50,7 @@ enum class OptionId : int {
     GameExecutable,
     LaunchDX11,
     LaunchGame,
+    UiLanguage,
     TreasureStable = 370,
     TreasureTolerance,
     TreasureCalibration,
@@ -176,8 +178,9 @@ inline constexpr OptionSpec characterLibraryRow{
     EditorKind::command};
 
 inline constexpr const wchar_t* ruleHelp =
-    L"用换行、逗号或顿号分隔正则表达式。名称匹配任一规则、规则无效或名称识别不清时会跳过当前目标。";
+    L"设置名称规则需要文字识别和正则组件。用换行、逗号或顿号分隔。匹配规则或名称识别不清时会跳过当前目标。";
 inline constexpr OptionSpec collectionOptionSpecs[]{
+    {OptionId::CollectNameFilter,L"高级名称过滤",0,1,L"FilterNames",L"安装文字识别组件后按名称排除商店、调查等交互。基础拾取只核对选中的 F 和图标。"},
     {OptionId::CollectMining, L"挖矿", 0, 1, L"Mining", L"识别 F 当前选中行的挖矿图标。"},
     {OptionId::CollectLogging, L"砍树", 0, 1, L"Logging", L"识别 F 当前选中行的砍树图标。"},
     {OptionId::CollectPickup, L"拾取", 0, 1, L"Pickup", L"识别 F 当前选中行的可拾取物品。"},
@@ -185,6 +188,7 @@ inline constexpr OptionSpec collectionOptionSpecs[]{
     {OptionId::LoggingRules, L"砍树黑名单", 0, 0, L"LoggingBlacklist", ruleHelp, 1, EditorKind::text},
     {OptionId::PickupRules, L"拾取黑名单", 0, 0, L"PickupBlacklist", ruleHelp, 1, EditorKind::text}};
 inline constexpr OptionSpec generalOptionSpecs[]{
+    {OptionId::UiLanguage,L"界面语言",0,6,L"UiLanguage",L"选择助手窗口与托盘界面的显示语言。",1,EditorKind::choice},
     {OptionId::CaptureMode, L"截图方式", 0, 4, L"CaptureMode",
      L"选择游戏画面来源。前台局部采集最轻量，自动模式会依次尝试可用方式。", 1, EditorKind::choice},
     {OptionId::GameExecutable, L"选择游戏程序", 0, 0, L"GameExecutable",
@@ -200,7 +204,7 @@ inline constexpr OptionSpec generalOptionSpecs[]{
     {OptionId::UidInterval, L"刷新间隔（秒）", 0, maxSettingValue, L"UidIntervalMs",
      L"设置 UID 区域的刷新间隔。", 100, EditorKind::value, 1000}};
 inline constexpr OptionSpec dailyOptionSpecs[]{
-    {OptionId::DailyHome, L"家园每日", 0, 1, L"Home", L"执行家园收菜、做饭和喂饭。"},
+    {OptionId::DailyHome, L"家园每日", 0, 1, L"Home", L"领取家园建筑和牧场产出。"},
     {OptionId::DailyCommission, L"委托每日", 0, 1, L"Commission", L"消耗体力完成选定的每日委托。"},
     {OptionId::DailyClaim, L"每日收菜", 0, 1, L"Claim", L"领取邮件、惊喜盒子、活跃度和大月卡奖励。"},
     {OptionId::DailyReport, L"生成汇总文件", 0, 1, L"Report", L"日常结束后将各项执行结果保存为报告。"},
@@ -261,6 +265,8 @@ inline constexpr OptionChoice languageChoices[]{{0, L"自动"},    {1, L"简体�
                                                 {3, L"English"}, {4, L"日本語"},   {5, L"한국어"},
                                                 {6, L"Español"}};
 inline constexpr OptionChoice blurChoices[]{{0, L"Blur"}, {1, L"Inpaint"}};
+inline constexpr OptionChoice uiLanguages[]{{0,L"简体中文"},{1,L"跟随系统"},{2,L"繁體中文"},{3,L"English"},
+                                           {4,L"日本語"},{5,L"한국어"},{6,L"Español"}};
 inline constexpr OptionChoice captureChoices[]{{0, L"前台局部采集"},
                                                {1, L"自动"},
                                                {2, L"Windows Graphics Capture"},
@@ -285,6 +291,7 @@ inline constexpr auto commissionChoices = [] {
     return choices;
 }();
 inline constexpr ChoiceList optionChoices(OptionId id) {
+    if(id==OptionId::UiLanguage)return {uiLanguages,std::size(uiLanguages)};
     if (id == OptionId::CaptureMode)
         return {captureChoices, std::size(captureChoices)};
     if (id == OptionId::Language)
@@ -403,6 +410,7 @@ struct TaskOptions {
     MinigameOptions minigames;
     CollectionOptions collection;
     int language{}; // 0 automatic, otherwise CollectionLanguage + 1
+    int uiLanguage{}; // 0 simplified Chinese, 1 system language, 2..6 optional localizations
     bool uidBlur{};
     int uidAlgorithm = 1, uidIntervalMs = 1000;
     device::CaptureMode captureMode = device::CaptureMode::foreground;

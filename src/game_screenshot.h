@@ -13,6 +13,7 @@ struct ScreenshotBox {
     std::array<int, 4> color{{255, 0, 0, 255}};
 };
 Rect screenshotUidMask(int width, int height);
+std::array<Rect,3> screenshotPrivacyMasks(int width,int height,bool loginScreen);
 std::vector<ScreenshotBox> physicalScreenshotBoxes(const std::vector<ScreenshotBox>& reference, int width, int height);
 // path points to the final PNG. The image is copied before masking, leaving recognition pixels untouched.
 // Login/account-selection screenshots additionally mask the username panel. Boxes use frame-local coordinates.

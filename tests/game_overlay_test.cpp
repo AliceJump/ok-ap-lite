@@ -1,5 +1,6 @@
 #include "game_overlay.h"
 #include "overlay_items.h"
+#include "i18n/text.h"
 #include "settings_store.h"
 
 #include <cstdlib>
@@ -95,7 +96,11 @@ void testPreferences() {
                                                                        {OptionId::DebugAspect, 2250}})
         require(edited.options.set(update.first, update.second), "set numeric/choice option");
     require(saveAppSettings(edited), "save rich UTF-16 options");
+    edited.options.set(OptionId::UiLanguage,3);
+    edited.options.set(OptionId::CollectNameFilter,1);
+    require(saveAppSettings(edited),"independent UI language and pickup mode save");
     const auto full = loadTaskOptions();
+    require(full.uiLanguage==3 && full.language==4 && full.collection.filterNames,"UI/game language and name mode round trip");
     require(
         full.collection.pickupBlacklist == large && full.collection.miningBlacklist == L"\\s+  " &&
             full.collection.loggingBlacklist == L"\n伐木\r" && full.collection.mining && full.language == 4 &&
@@ -606,8 +611,68 @@ void testPages(Host& state, HWND panel) {
     require(!GetDlgItem(panel, firstDailyId + 7) && !field(OptionId::DebugV),
             "debug controls survived leaving debug mode");
     click(panel, tab);
+    require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kFullOcrRow),"debug management shown in regular mode");
+    state.commands.debug=true;
+    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
+    click(panel,kTemplateShotRow);require(state.lastManage==kTemplateShotRow,"template capture was not routed");
+    click(panel,kFullOcrRow);require(state.lastManage==kFullOcrRow,"full OCR was not routed");
+    state.commands.debug=false;
+    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
+    require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kFullOcrRow),"stale debug management items");
     click(panel, tab);
     require(GetDlgItem(panel, kDialogId) && !field(OptionId::MiningRules), "return to original tasks");
+}
+
+thread_local bool japaneseHud{};
+const wchar_t* testTranslation(const wchar_t* text) {
+    if(!std::wcscmp(text,L"切换角色间隔 (ms)"))return japaneseHud?L"キャラクターを切り替える間隔（ミリ秒）":L"Interval between character switches (milliseconds)";
+    if(!std::wcscmp(text,L"自动冲刺"))return japaneseHud?L"自動ダッシュ":L"Auto Sprint";
+    if(!std::wcscmp(text,L"冲刺"))return japaneseHud?L"ダッシュ":L"Sprint";
+    if(!std::wcscmp(text,L"暂停任务"))return japaneseHud?L"タスクを一時停止":L"Pause tasks";
+    if(!std::wcscmp(text,L"锁定浮层"))return japaneseHud?L"オーバーレイをロック":L"Lock overlay";
+    if(!std::wcscmp(text,L"常驻"))return japaneseHud?L"常駐":L"Triggers";
+    return text;
+}
+void testLocalizedHud(Host& state,HWND owner,HWND game) {
+    struct Restore {
+        i18n::Lookup old=i18n::lookup;
+        i18n::Compose composition=i18n::compose;
+        ~Restore(){i18n::lookup=old;i18n::compose=composition;}
+    } restore;
+    auto show=[&](bool edit){
+        require(state.overlay.show(owner,game,edit,state.tasks,state.options,state.paused,true,true,state.commands),"localized HUD");
+        settle(240);
+    };
+    state.overlay.hide();state.tasks={};state.tasks.sprint=true;state.paused=false;state.commands={};
+    i18n::lookup=nullptr;i18n::compose=nullptr;
+    show(true);
+    const UINT dpi=GetDpiForWindow(state.overlay.editorWindow());
+    const auto base=bounds(state.overlay.editorWindow());
+    require(base.right-base.left==MulDiv(172,dpi,96),"default Chinese layout changed width");
+    for(bool jp:{false,true}) {
+        state.overlay.hide();japaneseHud=jp;i18n::lookup=testTranslation;
+        state.options.uiLanguage=jp?4:3;show(true);auto panel=state.overlay.editorWindow();
+        wchar_t label[160]{};
+        GetWindowTextW(GetDlgItem(panel,kSprintId),label,160);
+        require(!std::wcscmp(label,testTranslation(L"自动冲刺")),"localized native task name");
+        SendDlgItemMessageW(panel,kSprintId,WM_KEYDOWN,VK_RIGHT,0);settle(200);
+        const auto id=static_cast<int>(OptionId::SwitchInterval);
+        auto button=GetDlgItem(panel,id);GetWindowTextW(button,label,160);
+        require(!std::wcscmp(label,testTranslation(L"切换角色间隔 (ms)")),"localized setting accessibility");
+        HDC dc=GetDC(button);auto old=SelectObject(dc,reinterpret_cast<HFONT>(SendMessageW(button,WM_GETFONT,0,0)));SIZE size{};
+        GetTextExtentPoint32W(dc,label,static_cast<int>(std::wcslen(label)),&size);SelectObject(dc,old);ReleaseDC(button,dc);
+        const auto area=bounds(panel);
+        require(area.right-area.left>base.right-base.left && area.right-area.left>=size.cx+MulDiv(42,dpi,96),
+                "long translated field no longer fits its row");
+        const auto cycle=bounds(GetDlgItem(panel,overlay::categoryId)),lock=bounds(GetDlgItem(panel,405)),close=bounds(GetDlgItem(panel,403));
+        require(cycle.right<=lock.left && lock.right<=close.left && close.right<=area.right,"localized header actions overlap");
+        const auto pause=bounds(GetDlgItem(panel,402)),footer=bounds(GetDlgItem(panel,401));
+        require(pause.right<=footer.left && footer.bottom<=area.bottom && IsWindowVisible(GetDlgItem(panel,402)),"localized footer clipped");
+        click(panel,402);require(state.paused,"localized pause");click(panel,402);require(!state.paused,"localized resume");
+        show(false);auto hud=FindWindowW(L"OkApGameHud",nullptr);GetWindowTextW(hud,label,160);
+        require(std::wcsstr(label,testTranslation(L"冲刺")),"localized selected task missing from locked capsule");
+    }
+    state.overlay.hide();
 }
 
 void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
@@ -782,6 +847,7 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     SendMessageW(row, WM_KEYDOWN, VK_ESCAPE, 0);
     pump();
     require(state.locks == 2 && state.closes == 1, "lock/close/Escape routing failed");
+    testLocalizedHud(state,owner,game);
     ShowWindow(game, SW_HIDE);
     require(!state.overlay.show(owner, game, false, state.tasks, state.options, false, true, true) &&
             !state.overlay.editorWindow() && !FindWindowW(L"OkApGameHud", nullptr), "hidden game retained a status bar");

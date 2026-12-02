@@ -1,4 +1,5 @@
 #include "device/backends.h"
+#include "device/login_image.h"
 #include "device/wgc.h"
 #include "realtime/wake.h"
 #include <algorithm>
@@ -17,6 +18,13 @@ void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 int phase{};
+struct Marker {
+    Rect box;
+    const unsigned char* rgb;
+    const unsigned char* mask;
+};
+#include "login_markers.inc"
+constexpr Point loginAt{72, 91};
 constexpr int w = 256, h = 144;
 std::uint32_t color(int i) {
     // BT.601 studio-range Y/Cb/Cr primaries, rendered into our own test HWND.
@@ -40,6 +48,23 @@ void paint(HWND hwnd, HDC dc) {
     FillRect(dc, &top, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     SetDCBrushColor(dc, RGB(15, 160, 70));
     FillRect(dc, &bottom, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    if (phase) {
+        const auto b = login_out.box;
+        std::vector<DWORD> rgb(b.w * b.h);
+        for (int i = 0; i < b.w * b.h; ++i) {
+            const auto* pix = login_out.rgb + 3 * i;
+            rgb[i] = (DWORD(pix[0]) << 16) | (DWORD(pix[1]) << 8) | pix[2];
+        }
+        BITMAPINFO info{};
+        auto& head = info.bmiHeader;
+        head.biSize = sizeof(head);
+        head.biWidth = b.w;
+        head.biHeight = -b.h;
+        head.biPlanes = 1;
+        head.biBitCount = 32;
+        head.biCompression = BI_RGB;
+        SetDIBitsToDevice(dc, loginAt.x, loginAt.y, b.w, b.h, 0, 0, 0, b.h, rgb.data(), &info, DIB_RGB_COLORS);
+    }
 }
 LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_ERASEBKGND) return 1;
@@ -244,6 +269,23 @@ void checkWgc(bool required) {
                           "WGC crop/downsample/row-pitch transfer");
                     check(((dest.data[3 * w + 8] >> 16) & 255) > 180 && ((dest.data[12 * w + 8] >> 8) & 255) > 145,
                           "WGC scaled ROI was inverted or used a packed rather than mapped row pitch");
+                    struct MarkerReader final : Reader {
+                        WgcCapture& capture;
+                        Destination& destination;
+                        POINT origin;
+                        MarkerReader(WgcCapture& c, Destination& d, POINT p)
+                            : capture(c), destination(d), origin(p) {}
+                        Image read(Rect area) override {
+                            const Rect physical{loginAt.x + area.x - login_out.box.x,
+                                                loginAt.y + area.y - login_out.box.y, area.w, area.h};
+                            if (!capture.copy(physical, {w, h}, origin, destination.dc, destination.data, w, area))
+                                return {};
+                            return {destination.data, w, area};
+                        }
+                    } marker(engine, dest, origin);
+                    bool delivered = false;
+                    check(loginPageVisible(marker, &delivered) == (phase != 0) && delivered,
+                          "slim login gate reused a blank frame or missed the fresh composited marker");
                     ok = true;
                     break;
                 }

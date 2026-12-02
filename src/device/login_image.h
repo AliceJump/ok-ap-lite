@@ -1,9 +1,12 @@
 #pragma once
 #include "../vision.h"
-#include "../jenga/vision_module.h"
 
 namespace lite::device {
-// Examine the actual snapshot, including original sizes and stride. If the
-// visual module is unavailable, keep the account panel protected.
-bool maskLoginPanel(const Image& physical, const VisionModule& module);
+// The startup gate uses just the upstream login_out marker. captured is false
+// when the selected reader did not deliver its full small region.
+bool loginPageVisible(Reader& reader, bool* captured = nullptr);
+std::optional<Rect> findAccountSwitch(Reader& reader);
+// Detect the two login states and account chooser on the actual photo. The
+// baseline detector requires no optional component or separate vision runtime.
+bool maskLoginPanel(const Image& physical);
 } // namespace lite::device

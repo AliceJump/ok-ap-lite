@@ -10,6 +10,8 @@ namespace lite {
 struct DialogState {
     std::uint64_t nextCheck = 0;
     std::uint64_t dialogUntil = 0;
+    std::uint64_t sessionLimit = 0;
+    bool rememberChecked{};
 };
 
 // The caller delivers at most one click per step, then supplies a fresh frame.

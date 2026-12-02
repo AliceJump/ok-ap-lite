@@ -1,6 +1,7 @@
 #include "pickup.h"
 #include "collection/rules.h"
 #include "collection/ocr_fix.h"
+#include "collection/requirements.h"
 
 #include <algorithm>
 #include <array>
@@ -144,6 +145,9 @@ void selectionTests(const fs::path& dir) {
     Frame world;
     world.paste(pickup);
     CollectionOptions opts;
+    const int baseCalls=ocr.calls;
+    require(canPickUp(world,opts,ocr,lang) && ocr.calls==baseCalls,"starter pickup unexpectedly required OCR");
+    opts.filterNames=true;
     ocr.result = {OcrStatus::ready, {{L"低木", .8, {}}}};
     require(canPickUp(world, opts, ocr, lang), "exact threshold .80 must count");
     ocr.result.lines[0].confidence = .79999;
@@ -190,6 +194,73 @@ OcrResult await(GameOcr& ocr, Image im, CollectionLanguage language = Collection
     } while (std::chrono::steady_clock::now() < end);
     throw std::runtime_error("timed out waiting for offline OCR");
 }
+fs::path executableFolder() {
+    std::vector<wchar_t> name(512);
+    for(;;){auto n=GetModuleFileNameW(nullptr,name.data(),static_cast<DWORD>(name.size()));
+        if(!n)throw std::runtime_error("test executable path");
+        if(n<name.size())return fs::path(name.begin(),name.begin()+n).parent_path();
+        name.resize(name.size()*2);
+    }
+}
+struct PrivateComponents {
+    fs::path root;
+    std::wstring previous;
+    bool existed{};
+    PrivateComponents() {
+        const wchar_t* key=L"OKAP_COMPONENT_HOME";const auto n=GetEnvironmentVariableW(key,nullptr,0);
+        if(n){previous.resize(n);previous.resize(GetEnvironmentVariableW(key,previous.data(),n));existed=true;}
+        root=fs::temp_directory_path()/(L"OkApTextPacks-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+        require(fs::create_directory(root) && SetEnvironmentVariableW(key,root.c_str()),"isolate optional packages");
+    }
+    ~PrivateComponents(){
+        collection::releaseRules();SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",existed?previous.c_str():nullptr);
+        std::error_code ec;auto real=fs::weakly_canonical(root,ec);auto temp=fs::weakly_canonical(fs::temp_directory_path(ec),ec);
+        if(!ec && real.parent_path()==temp && real.filename().wstring().find(L"OkApTextPacks-")==0)fs::remove_all(real,ec);
+    }
+};
+void installModes(const fs::path& dir,const fs::path& sources){
+    using components::PackId;PrivateComponents store;GameOcr ocr;
+    auto install=[&](PackId id){
+        const auto* pack=components::package(id);require(pack!=nullptr,"compiled optional component catalog");
+        std::wstring error;require(components::installLocal(id,sources/pack->asset,&error),"explicit verified offline package install");
+    };
+    Frame frame;frame.paste(ImageFile(dir/"ordinary-pickup.png"));
+    CollectionIssue issue{};CollectionOptions settings;
+    require(canPickUp(frame,settings,ocr,CollectionLanguage::zhCN,&issue) && issue==CollectionIssue::none &&
+            !GetModuleHandleW(L"onnxruntime.dll"),"uninstalled starter image pickup");
+    settings.filterNames=true;
+    require(!canPickUp(frame,settings,ocr,CollectionLanguage::zhCN,&issue) && issue==CollectionIssue::missingRegex,
+            "missing advanced-name package quietly fell back to icon pickup");
+    settings.filterNames=false;settings.pickupBlacklist=L"商店";
+    require(!canPickUp(frame,settings,ocr,CollectionLanguage::zhCN,&issue) && issue==CollectionIssue::missingRegex,
+            "persisted rule quietly fell back to icon pickup");
+    for(auto id:collection::textPacks(CollectionLanguage::zhCN,true))require(!components::installed(id),"OCR installed implicitly");
+    install(PackId::ocrRegex);
+    require(!canPickUp(frame,settings,ocr,CollectionLanguage::zhCN,&issue) && issue==CollectionIssue::unavailableOcr,
+            "regex without recognition produced a positive name gate");
+    install(PackId::ocrCore);install(PackId::ocrMain);
+    const auto end=std::chrono::steady_clock::now()+30s;bool collected=false;
+    while(!collected && std::chrono::steady_clock::now()<end){
+        collected=canPickUp(frame,settings,ocr,CollectionLanguage::zhCN,&issue);
+        if(!collected)std::this_thread::sleep_for(10ms);
+    }
+    require(collected,"installing OCR did not recover pending capture");
+    {std::wstring reason;
+        require(!components::removeLocal(PackId::ocrCore,&reason) && !reason.empty(),"active inference package lost its lease");
+        require(!components::removeLocal(PackId::ocrMain,&reason),"active recognition model lost its lease");
+        require(!components::removeLocal(PackId::ocrRegex,&reason),"active blacklist matcher lost its lease");
+    }
+    settings.pickupBlacklist=L"低木";
+    require(!canPickUp(frame,settings,ocr,CollectionLanguage::zhCN,&issue),"installed rule not applied");
+    auto ko=ImageFile(dir/"label-ko.png");Image image{ko.pixels.data(),ko.w,{0,0,ko.w,ko.h}};
+    require(await(ocr,image,CollectionLanguage::koKR).status==OcrStatus::unavailable && !components::installed(PackId::ocrKo),
+            "missing Korean pack was ignored");
+    install(PackId::ocrKo);ocr.cancel();
+    const auto found=await(ocr,image,CollectionLanguage::koKR);
+    require(found.status==OcrStatus::ready && found.lines.size()==1 && found.lines[0].confidence>=.8 &&
+            found.lines[0].text.find(L"상점")!=std::wstring::npos,"Korean pack did not become usable");
+}
+
 void modelTests(const fs::path& dir) {
     ImageFile ore(dir / "two_dust_ore.png"), tree(dir / "red_fruit.png"), ordinary(dir / "ordinary-pickup.png");
     Frame frame;
@@ -271,10 +342,11 @@ void modelTests(const fs::path& dir) {
 int main(int argc, char** argv) {
     Gdiplus::GdiplusStartupInput init;
     ULONG_PTR token{};
-    if (argc != 2 || Gdiplus::GdiplusStartup(&token, &init, nullptr) != Gdiplus::Ok)
+    if ((argc != 2 && argc!=3) || Gdiplus::GdiplusStartup(&token, &init, nullptr) != Gdiplus::Ok)
         return 1;
     int rc = 0;
     try {
+        installModes(argv[1],argc>2?fs::path(argv[2]):executableFolder()/L"components");
         ruleTests();
         confusionTests(argv[1]);
         selectionTests(argv[1]);

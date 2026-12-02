@@ -3,3 +3,4 @@
 *.ico binary
 src/collection/vendor/** -whitespace
 third_party/notices/** -text -whitespace
+assets/i18n/upstream/** -whitespace

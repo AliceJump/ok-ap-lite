@@ -1,4 +1,6 @@
 #include "characters_window.h"
+#include "../i18n/text.h"
+#include "../i18n/layout.h"
 #include "../capture.h"
 #include <algorithm>
 #include <cwchar>
@@ -36,7 +38,7 @@ std::wstring display(const Template& entry) {
     const auto c = characterByName(entry.binding);
     if (c == Character::base && entry.binding != "BaseChar")
         return utf8(entry.binding);
-    return characters[static_cast<size_t>(c)].display;
+    return i18n::tr(characters[static_cast<size_t>(c)].display);
 }
 struct Snapshot final : Reader {
     static constexpr Rect area{1768, 215, 111, 206};
@@ -76,9 +78,9 @@ struct Manager {
     int px(int v) const { return MulDiv(v, dpi, 96); }
     HWND child(int id) const { return GetDlgItem(hwnd, id); }
     int item(int id, UINT message) const { return static_cast<int>(SendDlgItemMessageW(hwnd, id, message, 0, 0)); }
-    void status(const wchar_t* value) { SetWindowTextW(child(statusId), value); }
+    void status(const wchar_t* value) { SetWindowTextW(child(statusId), i18n::tr(value)); }
     bool add(int id, const wchar_t* type, const wchar_t* label, DWORD style, DWORD ex = 0) {
-        return CreateWindowExW(ex, type, label, WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, hwnd,
+        return CreateWindowExW(ex, type, i18n::tr(label), WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, hwnd,
                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr),
                                nullptr) != nullptr;
     }
@@ -86,7 +88,7 @@ struct Manager {
         if (!add(id, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL))
             return false;
         for (const auto& c : characters)
-            SendDlgItemMessageW(hwnd, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.display));
+            SendDlgItemMessageW(hwnd, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(i18n::tr(c.display)));
         return true;
     }
     void setFont() {
@@ -141,21 +143,25 @@ struct Manager {
         auto place = [&](int id, int x, int y, int w, int h) {
             MoveWindow(child(id), px(x), px(y), std::max(1, px(w)), std::max(1, px(h)), TRUE);
         };
-        place(heading, pad, 8, 100, 26);
-        place(captureId, x2 - 108, 8, 108, 26);
+        const int captureWidth=std::min(W/2,i18n::captionWidth(child(captureId),108,22));
+        place(heading, pad, 8, W-2*pad-captureWidth-gap, 26);
+        place(captureId, x2 - captureWidth, 8, captureWidth, 26);
         for (int i = 0; i < 3; ++i) {
             const int x = pad + (W - 2 * pad + gap) * i / 3;
             const int right = pad + (W - 2 * pad + gap) * (i + 1) / 3 - gap;
             const int width = right - x;
             place(cardPreview + i, x, 40, width, 49);
-            place(cardChoice + i, x, 94, width - 48, 270);
-            place(cardSave + i, right - 44, 93, 44, 25);
+            const int saveWidth=std::min(width/2,i18n::captionWidth(child(cardSave+i),44,12));
+            place(cardChoice + i, x, 94, width - saveWidth - 4, 270);
+            place(cardSave + i, right - saveWidth, 93, saveWidth, 25);
         }
-        place(libraryHeading, pad, 129, 160, 23);
+        place(libraryHeading, pad, 129, W-2*pad, 23);
         place(listId, pad, 156, W - 2 * pad, H - 232);
-        place(chosenId, pad, H - 64, W - 2 * pad - 164, 270);
-        place(bindId, x2 - 156, H - 65, 74, 26);
-        place(eraseId, x2 - 74, H - 65, 74, 26);
+        const int bindWidth=std::min(W/3,i18n::captionWidth(child(bindId),74,16));
+        const int eraseWidth=std::min(W/3,i18n::captionWidth(child(eraseId),74,16));
+        place(chosenId, pad, H - 64, W - 2 * pad - bindWidth - eraseWidth - 2*gap, 270);
+        place(bindId, x2 - eraseWidth-gap-bindWidth, H - 65, bindWidth, 26);
+        place(eraseId, x2 - eraseWidth, H - 65, eraseWidth, 26);
         place(statusId, pad, H - 31, W - 2 * pad, 23);
     }
     int find(const std::string& id) const {
@@ -302,11 +308,11 @@ struct Manager {
             DrawTextW(d.hDC, key.c_str(), -1, &sub, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         } else if (!list && clip) {
             const int slot = d.CtlID - cardPreview;
-            const auto title = L"槽位 " + std::to_wstring(slot + 1);
+            const auto title = i18n::tr(L"槽位 ") + std::to_wstring(slot + 1);
             DrawTextW(d.hDC, title.c_str(), -1, &label, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
             if (entry) {
                 wchar_t text[48]{};
-                std::swprintf(text, 48, L"置信度 %.0f%%",
+                std::swprintf(text, 48, i18n::tr(L"置信度 %.0f%%"),
                               characterByName(entry->binding) == Character::base ? 0 : confidence[slot] * 100);
                 DrawTextW(d.hDC, text, -1, &sub, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
             }
@@ -540,7 +546,7 @@ HWND showCharactersWindow(HWND owner, CharacterLibrary& library, HWND gameHint) 
               height = std::min<int>(mon.rcWork.bottom - mon.rcWork.top, MulDiv(482, dpi, 96));
     current = std::make_unique<Manager>(library, owner, gameHint);
     HWND w = CreateWindowExW(
-        WS_EX_CONTROLPARENT, klass, L"角色管理 · ok-ap", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        WS_EX_CONTROLPARENT, klass, i18n::Label(L"角色管理 · ok-ap").get(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         (mon.rcWork.left + mon.rcWork.right - width) / 2, (mon.rcWork.top + mon.rcWork.bottom - height) / 2, width,
         height, owner, nullptr, wc.hInstance, current.get());
     if (!w) {

@@ -1,0 +1,433 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: 1.0\n"
+"Report-Msgid-Bugs-To: you@example.com\n"
+"Last-Translator: you@example.com\n"
+"Language-Team: English\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "保存当前账号配置"
+msgstr "Save Current Account Settings"
+
+msgid "保存账号列表"
+msgstr "Save Account List"
+
+msgid "当前账号配置没有变化"
+msgstr "No changes to current account settings"
+
+msgid "该任务暂无可编辑配置项"
+msgstr "This task has no editable settings"
+
+msgid "截图测试"
+msgstr "Screenshot Test"
+
+msgid "就绪"
+msgstr "Ready"
+
+msgid "每行一个账号名，无需密码"
+msgstr "One account name per line, no password needed"
+
+msgid "配置默认隐藏，选择后展开对应配置项。"
+msgstr "Settings are hidden by default; select to expand."
+
+msgid "清空当前任务覆盖"
+msgstr "Clear Current Task Override"
+
+msgid "清空当前账号全部覆盖"
+msgstr "Clear All Account Overrides"
+
+msgid "请先选择账号"
+msgstr "Select an account first"
+
+msgid "请先选择账号与任务"
+msgstr "Select an account and a task first"
+
+msgid "任务"
+msgstr "Task"
+
+msgid "任务属性配置"
+msgstr "Task Attribute Settings"
+
+msgid "选择任务后自动渲染属性控件"
+msgstr "Renders the attribute widgets after selecting a task"
+
+msgid "已保存当前账号配置"
+msgstr "Current account settings saved"
+
+msgid "账号列表已保存（新建 {created}，复用 {reused}）"
+msgstr "Account list saved (created {created}, reused {reused})"
+
+msgid "已清空：{account} / {task} 覆盖"
+msgstr "Cleared override: {account} / {task}"
+
+msgid "已清空账号全部覆盖：{account}"
+msgstr "Cleared all account overrides: {account}"
+
+msgid "账号"
+msgstr "Account"
+
+msgid "账号基础设置"
+msgstr "Account Basic Settings"
+
+msgid "账号列表"
+msgstr "Account List"
+
+msgid "账号列表操作"
+msgstr "Account List Actions"
+
+msgid "账号配置"
+msgstr "Account Settings"
+
+msgid "账号配置中心"
+msgstr "Account Settings Center"
+
+msgid "账号任务覆盖操作"
+msgstr "Account Task Override Actions"
+
+msgid "账号任务选择"
+msgstr "Account Task Selection"
+
+msgid "状态"
+msgstr "Status"
+
+msgid "跳剧情"
+msgstr "Skip Dialog"
+
+msgid "跳过剧情触发式任务：自动点击跳过对话框和确认按钮。"
+msgstr ""
+"Skip dialog trigger task: automatically click skip dialog and confirm "
+"buttons."
+
+msgid "辅助星结"
+msgstr "Star Link Assist"
+
+msgid "星结辅助触发式任务：缔结星结时，光标指向目标出现可射击光圈，自动点击屏幕准心完成射击。"
+msgstr ""
+"Star Link assist trigger task: while bonding a Star Link, automatically "
+"clicks the screen crosshair to fire when the shootable ring appears over the"
+" target."
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "宝箱开锁"
+msgstr "Treasure Unlock"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "画调试框"
+msgstr "Show debug boxes"
+
+msgid "家园每日"
+msgstr "Home Daily"
+
+msgid "完成家园每日任务"
+msgstr "Complete home daily tasks"
+
+msgid "执行家园每日：收菜、做饭、喂饭"
+msgstr "Run home daily: harvest crops, cook, and feed"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "自动小游戏"
+msgstr "Auto Minigames"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "祖赞卡之梯"
+msgstr "Zuzanka’s Ladder"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "音游"
+msgstr "Rhythm Game"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游或宝箱开锁。"
+msgstr "When an enabled minigame appears, automatically completes Zuzanka’s Ladder, plays the rhythm game, or unlocks the treasure chest."
+
+#: src/tasks/trigger/auto_jenga_task.py
+msgid "正在对准图腾"
+msgstr "Aligning the totem"
+
+#: src/tasks/trigger/auto_jenga_task.py
+msgid "祖赞卡之梯辅助已停止"
+msgstr "Zuzanka’s Ladder assistance stopped"
+
+msgid "每日收菜"
+msgstr "Daily Claim"
+
+msgid "执行每日收菜：邮件、惊喜盒子、日常/周常活跃、大月卡"
+msgstr ""
+"Run daily claim: mail, surprise box, daily/weekly activity, monthly card"
+
+msgid "委托每日"
+msgstr "Commission Daily"
+
+msgid "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）"
+msgstr ""
+"Run commission daily: spend power to farm the selected daily commission "
+"(auto-combat must be unlocked first)"
+
+#: src/tasks/trigger/auto_rhythm_task.py
+msgid "输入延迟 (ms)"
+msgstr "Input latency (ms)"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "自动冲刺"
+msgstr "Auto Sprint"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "按住 Shift 半秒后自动冲刺，松开即停止。"
+msgstr "Hold Shift for half a second to start sprinting. Release it to stop."
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "快速奔跑角色数量"
+msgstr "Party size"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "1 人时只冲刺，2–3 人时按队伍顺序切人冲刺。"
+msgstr ""
+"With one character, keep sprinting. With two or three, switch characters in "
+"party order while sprinting."
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "自动收集"
+msgstr "Auto Collection"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "按已启用的类别自动拾取、挖矿或砍树。"
+msgstr "Automatically pick up items, mine, or chop trees for the enabled categories."
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "挖矿"
+msgstr "Mining"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "砍树"
+msgstr "Tree chopping"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "拾取"
+msgstr "Item pickup"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "挖矿黑名单"
+msgstr "Mining blacklist"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "砍树黑名单"
+msgstr "Tree chopping blacklist"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "拾取黑名单"
+msgstr "Pickup blacklist"
+
+#: src/tasks/trigger/auto_pickup_task.py
+msgid "用换行、逗号或顿号分隔正则表达式。名称匹配任一规则时跳过。规则无效或名称识别不清时跳过当前目标。"
+msgstr "Separate regular expressions with commas or line breaks. Skip the current target if its name matches any rule, a rule is invalid, or the name cannot be read."
+
+#: src/gui/character_tab.py
+msgid "角色管理"
+msgstr "Character Management"
+
+#: src/gui/character_tab.py
+msgid "当前队伍"
+msgstr "Current party"
+
+#: src/gui/character_tab.py
+msgid "截图"
+msgstr "Capture"
+
+#: src/gui/character_tab.py
+msgid "槽位 {number}"
+msgstr "Slot {number}"
+
+#: src/gui/character_tab.py
+msgid "角色"
+msgstr "Character"
+
+#: src/tasks/daily/daily_summary.py
+msgid "未知"
+msgstr "Unknown"
+
+#: src/gui/character_tab.py
+msgid "置信度 {score}"
+msgstr "Confidence {score}"
+
+#: src/gui/character_tab.py
+msgid "编辑"
+msgstr "Edit"
+
+#: src/gui/character_tab.py
+msgid "保存"
+msgstr "Save"
+
+#: src/gui/character_tab.py
+msgid "全部模板"
+msgstr "All templates"
+
+#: src/gui/character_tab.py
+msgid "头像"
+msgstr "Portrait"
+
+#: src/gui/character_tab.py
+msgid "角色名"
+msgstr "Character name"
+
+#: src/gui/character_tab.py
+msgid "模板名"
+msgstr "Template name"
+
+#: src/gui/character_tab.py
+msgid "删除"
+msgstr "Delete"
+
+#: src/gui/character_tab.py
+msgid "读写角色模板失败。{error}"
+msgstr "Could not read or write character templates. {error}"
+
+#: src/gui/character_tab.py
+msgid "请先连接游戏窗口，再截图。"
+msgstr "Connect to the game window before capturing."
+
+#: src/gui/character_tab.py
+msgid "正在截取队伍头像…"
+msgstr "Capturing party portraits…"
+
+#: src/gui/character_tab.py
+msgid "请在游戏中显示队伍头像后再截图。"
+msgstr "Capture while the party portraits are visible in the game."
+
+#: src/gui/character_tab.py
+msgid "截图失败。{error}"
+msgstr "Capture failed. {error}"
+
+#: src/tasks/onetime/daily_task.py
+msgid "任务结束后将执行情况写入 {folder}"
+msgstr "Write the task report to {folder} when finished."
+
+#: src/char/base_char.py
+msgid "默认"
+msgstr "Default"
+
+#: src/char/starborn.py
+msgid "星临者"
+msgstr "Starborn"
+
+#: src/char/abby.py
+msgid "阿比"
+msgstr "Abby"
+
+#: src/char/anais.py
+msgid "艾妮丝"
+msgstr "Anais"
+
+#: src/char/cathbelle.py
+msgid "姬瑟贝露"
+msgstr "Cathbelle"
+
+#: src/char/faridah.py
+msgid "法兰塔"
+msgstr "Faridah"
+
+#: src/char/han_youyou.py
+msgid "寒悠悠"
+msgstr "Han Youyou"
+
+#: src/char/katalua.py
+msgid "卡塔露"
+msgstr "Katalua"
+
+#: src/char/lan_xiangzi.py
+msgid "兰香子"
+msgstr "Lan Xiangzi"
+
+#: src/char/lily.py
+msgid "莉莉"
+msgstr "Lily"
+
+#: src/char/luruka.py
+msgid "璐璐卡"
+msgstr "Luruka"
+
+#: src/char/maple.py
+msgid "枫糖"
+msgstr "Maple"
+
+#: src/char/metsa.py
+msgid "米砂"
+msgstr "Metsa"
+
+#: src/char/minamoto_chiyo.py
+msgid "源千代"
+msgstr "Minamoto Chiyo"
+
+#: src/char/mitty.py
+msgid "米蒂"
+msgstr "Mitty"
+
+#: src/char/morwyn.py
+msgid "末音"
+msgstr "Morwyn"
+
+#: src/char/nono.py
+msgid "诺诺"
+msgstr "Nono"
+
+#: src/char/peipei.py
+msgid "佩佩"
+msgstr "Peipei"
+
+#: src/char/pengpeng.py
+msgid "芃芃"
+msgstr "Pengpeng"
+
+#: src/char/ruby.py
+msgid "红宝石"
+msgstr "Ruby"
+
+#: src/char/shalle.py
+msgid "夏儿"
+msgstr "Shalle"
+
+#: src/char/symphoria.py
+msgid "西芙莉雅"
+msgstr "Symphoria"
+
+#: src/char/terara.py
+msgid "忒拉拉"
+msgstr "Terara"
+
+#: src/char/tushan_xiaoyu.py
+msgid "涂山小玉"
+msgstr "Tushan Xiaoyu"
+
+#: src/core/game_window.py
+msgid "无法将游戏窗口置于前台，已取消截图。"
+msgstr "Could not bring the game window to the foreground. Screenshot cancelled."
+
+#: src/core/game_window.py
+msgid "截图时游戏窗口已失去焦点，请重试。"
+msgstr "The game window lost focus during capture. Please try again."
+
+#: src/core/game_window.py
+msgid "未能获取游戏画面，请重试。"
+msgstr "Could not capture the game screen. Please try again."
+
+#: src/tasks/test/test_screenshot_task.py
+msgid "已截图"
+msgstr "Screenshot taken"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动战斗"
+msgstr "Auto Combat"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "检测到进入战斗时自动战斗。"
+msgstr "Automatically fights when combat is detected."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "使用游戏内自动战斗"
+msgstr "Use in-game auto-battle"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "关闭时由脚本战斗，通关后开启游戏内自动战斗领取奖励。"
+msgstr "When this is off, the script fights and then turns on in-game auto-battle to collect the rewards."

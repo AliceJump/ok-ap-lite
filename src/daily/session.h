@@ -5,6 +5,8 @@
 #include "commission.h"
 #include "frame.h"
 #include "diagnostics/tools.h"
+#include "../device/tool_window.h"
+#include "../capture.h"
 
 namespace lite::daily {
 // The controller owns physical key/button releases and passes their delivery
@@ -13,6 +15,7 @@ class Session {
 public:
     explicit Session(int task) : job_(task) {}
     int job() const { return job_; }
+    const device::InteractionTarget& interactionTarget() const { return interactionTarget_; }
     Tick advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language, const diagnostics::Options& debug,
                  const DailyOptions& daily, const CommissionOptions& commission,
                  const ClaimOptions& claim, AccountStore& accounts, std::uint64_t now);
@@ -27,6 +30,8 @@ public:
         previous_.reset();
         pendingSince_.reset();
         bands_.hide();
+        childCapture_.reset();
+        interactionTarget_={};
     }
     void cancel();
 private:
@@ -40,6 +45,9 @@ private:
     Claim claim_;
     DailyRunner runner_;
     std::unique_ptr<diagnostics::Run> diagnostic_;
+    std::unique_ptr<ScreenReader> childCapture_;
+    device::InteractionTarget interactionTarget_;
+    std::optional<std::uint64_t> interactionStarted_;
     diagnostics::BandOverlay bands_;
 };
 } // namespace lite::daily

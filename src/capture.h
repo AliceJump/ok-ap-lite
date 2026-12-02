@@ -26,6 +26,7 @@ public:
     // This binding never permits clicks or scrolling.
     BindResult bindForLaunch(HWND game);
     BindResult bindForScreenshot(HWND game);
+    BindResult bindToolWindow(HWND game,HWND child,bool requireGameForeground=true);
     void setCaptureMode(device::CaptureMode mode);
     device::CaptureMode activeCaptureMode() const { return backends_.active(); }
     std::optional<double> captureTimeSeconds() const override { return captureTime_; }
@@ -50,6 +51,9 @@ private:
     Image copy(Rect output, Rect physical);
     bool transfer(Rect output,Rect physical,HDC destination,std::uint32_t* pixels,int stride);
     HWND game_ = nullptr;
+    HWND toolOwner_{};
+    DWORD toolOwnerPid_{},toolOwnerThread_{};
+    bool toolForeground_{true};
     DWORD pid_{}, thread_{};
     bool referenceAspect_{}, frameReady_{}, previewOnly_{}, allowBackground_{};
     device::CaptureMode requestedMode_{device::CaptureMode::foreground};

@@ -5,10 +5,29 @@ Tick Session::advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLangu
                       const DailyOptions& daily, const CommissionOptions& commission,
                       const ClaimOptions& claim, AccountStore& accounts, std::uint64_t now) {
     activeTime(now);
-    if (!vision_.load()) return {Status::failed,{},0,L"无法加载日常识别模块"};
-    const auto image=screen.read({0,0,1920,1080});
+    // Screenshots, the Qt account-switch marker and treasure-band diagnostics
+    // use the base detectors. The three OCR input methods request OCR directly.
+    if ((job_<=4 || job_==8) && !vision_.load()) return {Status::failed,{},0,L"无法加载日常识别模块"};
+    Reader* source=&screen;
+    if(job_==6){
+        if(!interactionStarted_)interactionStarted_=elapsed_;
+        if(elapsed_-*interactionStarted_>=10000)return {Status::failed,{},0,L"输入测试未在十秒内取得已选窗口控件"};
+        const auto selected=device::findInteractionTarget(target);
+        interactionTarget_={};
+        if(!selected)return {Status::running,{},100,L"等待已选游戏窗口"};
+        if(selected.child()){
+            if(!childCapture_)childCapture_=std::make_unique<ScreenReader>();
+            const auto result=childCapture_->bindToolWindow(selected.game.hwnd,selected.receiver.hwnd,
+                                                           debug.method!=diagnostics::Method::post);
+            if(result!=BindResult::ready)return {Status::running,{},20,L"等待账号工具窗口画面"};
+            source=childCapture_.get();
+        } else childCapture_.reset();
+        if(!selected.current(debug.method!=diagnostics::Method::post))return {Status::running,{},20,L"工具窗口已变化"};
+        interactionTarget_=selected;
+    }
+    const auto image=source->read({0,0,1920,1080});
     if (!image) return {Status::running,{},100,L"等候游戏画面"};
-    NativeFrame frame(vision_,ocr,language,image,&screen);
+    NativeFrame frame(vision_,ocr,language,image,source);
     try {
         Tick out;
         switch (job_) {

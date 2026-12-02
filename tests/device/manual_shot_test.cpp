@@ -1,4 +1,6 @@
 #include "device/manual_shot.h"
+#include "installed_vision.h"
+#include "device/selected_capture.h"
 #include "device/login_image.h"
 #include "capture.h"
 #include "local_files.h"
@@ -12,12 +14,12 @@
 
 namespace fixture {
 using namespace lite;
-struct Pattern {
-    const char* name;
+struct Marker {
     Rect box;
-    const unsigned char* bgr;
+    const unsigned char* rgb;
+    const unsigned char* mask;
 };
-#include "daily_templates.inc"
+#include "login_markers.inc"
 const HWND game = reinterpret_cast<HWND>(std::uintptr_t{0x711});
 std::atomic<bool> foreground{true}, failFocus{}, login{}, holdPending{}, present{true}, loseWhileCapturing{};
 std::atomic<int> probes{}, shots{}, focusRequests{};
@@ -57,15 +59,11 @@ class Source {
         const int w = login ? 1920 : 1280, h = login ? 1080 : 720, stride = w + 5;
         std::vector<std::uint32_t> pixels(std::size_t(stride) * h, fill);
         if (login) {
-            for (const auto& pattern : patterns)
-                if (std::string_view(pattern.name) == "login_in") {
-                    const Rect b = pattern.box;
-                    for (int y = 0; y < b.h; ++y)
-                        for (int x = 0; x < b.w; ++x) {
-                            const auto* px = pattern.bgr + 3 * (y * b.w + x);
-                            pixels[(b.y + y) * stride + b.x + x] =
-                                (unsigned(px[2]) << 16) | (unsigned(px[1]) << 8) | px[0];
-                        }
+            const Rect b = login_in.box;
+            for (int y = 0; y < b.h; ++y)
+                for (int x = 0; x < b.w; ++x) {
+                    const auto* px = login_in.rgb + 3 * (y * b.w + x);
+                    pixels[(b.y + y) * stride + b.x + x] = (unsigned(px[0]) << 16) | (unsigned(px[1]) << 8) | px[2];
                 }
         }
         return sink({pixels.data(), stride, {0, 0, w, h}});
@@ -82,6 +80,7 @@ class Source {
 #define GetForegroundWindow ::fixture::current
 #define IsIconic ::fixture::iconic
 #define ScreenReader ::fixture::Source
+#include "../../src/device/selected_capture.cpp"
 #include "../../src/device/manual_shot.cpp"
 #undef ScreenReader
 #undef IsIconic
@@ -114,7 +113,15 @@ void verify() {
     const auto folder = fs::temp_directory_path() / (L"OkApManual-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
                                                      std::to_wstring(GetTickCount64()));
     require(fs::create_directory(folder), "private screenshot profile");
+    struct Clean {
+        fs::path root;
+        ~Clean() { test_component::cleanProfile(root, L"OkApManual-"); }
+    } clean{folder};
     SetEnvironmentVariableW(L"LOCALAPPDATA", folder.c_str());
+    require(SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME", (folder / L"private-components").c_str()) != FALSE,
+            "isolated component store unavailable");
+    require(!components::installed(components::PackId::vision),
+            "ordinary manual screenshot should run without installing a vision package");
     const auto output = folder / L"results";
     ManualScreenshot shot;
     fixture::present = false;

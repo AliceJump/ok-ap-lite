@@ -83,7 +83,7 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
             if (!sent) held_=0;
             break;
         case Action::Kind::click:
-            if(session_->job()==6) sent=diagnostics::dispatchClick(game,a.position,options.debug.method);
+            if(session_->job()==6) sent=diagnostics::dispatchClick(session_->interactionTarget(),a.position,options.debug.method);
             else clicked_=sent=screen.press(a.position)==ClickResult::posted;
             break;
         case Action::Kind::scroll: sent=screen.scroll(a.position,a.value); break;

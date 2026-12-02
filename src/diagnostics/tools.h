@@ -2,6 +2,7 @@
 #include "options.h"
 #include "daily/navigation.h"
 #include "game_screenshot.h"
+#include "device/tool_window.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -30,6 +31,7 @@ class Run {
 // Dispatch only the interaction diagnostic's proposed click. All logical coordinates are game-relative.
 // The caller can foreground a user-selected game before starting a manual diagnostic.
 bool dispatchClick(HWND game, Point point, Method method);
+bool dispatchClick(const device::InteractionTarget& captured,Point point,Method method);
 class BandOverlay {
   public:
     BandOverlay();

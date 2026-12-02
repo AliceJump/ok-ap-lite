@@ -1,14 +1,26 @@
 #include "capture.h"
+#include "base/runtime.h"
+#include "i18n/text.h"
+#if defined(OKAP_STARTER)
+#include "base/starter.h"
+#endif
 #include "dialog.h"
 #include "game_keys.h"
 #include "gameplay.h"
 #include "combat/characters_window.h"
 #include "command_line.h"
+#include "option_editor.h"
+#include "components/features.h"
+#include "components/cli.h"
+#include "components/manager.h"
 #include "daily/accounts_window.h"
 #include "daily/controller.h"
 #include "device/launcher.h"
+#include "device/login_image.h"
 #include "device/manual_shot.h"
+#include "device/tool_window.h"
 #include "diagnostics/logs.h"
+#include "diagnostics/manual_analysis.h"
 #include "diagnostics/threads.h"
 #include "uid_overlay.h"
 #include "schedule/schedule.h"
@@ -38,11 +50,12 @@ constexpr UINT kTrayCallback = WM_APP + 2;
 constexpr UINT kShowPanel = WM_APP + 3;
 constexpr UINT kLayerLayout = WM_APP + 27;
 constexpr UINT kCliRun = WM_APP + 90, kCliStatus = WM_APP + 91;
+constexpr UINT kCliPrepare=WM_APP+92, kCliTrigger=WM_APP+93, kTriggerCallerGone=WM_APP+94;
 constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
-constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13;
 constexpr UINT kTrayId = 1;
 constexpr int kLockHotkey = 1, kPauseHotkey = 2, kScreenshotHotkey=3, kDumpHotkey=4;
 enum class LayerMode { off, locked, editing };
@@ -89,28 +102,39 @@ struct Overlay {
     HWINEVENTHOOK hook{};
     ScreenReader screen;
     GameKeys keys;
+#if defined(OKAP_STARTER)
+    base::IdlePlayback gameplay;
+    base::IdleJobs dailyRun;
+    base::IconOnlyCollection ocr;
+#else
     Gameplay gameplay;
     std::unique_ptr<combat::CharacterLibrary> characters;
+    std::unique_ptr<daily::AccountStore> accounts;
+    std::unique_ptr<diagnostics::ManualAnalysis> analysis;
     GameOcr ocr;
     daily::Controller dailyRun;
+#endif
     device::LaunchController launcher;
     device::ManualScreenshot manual;
     std::unique_ptr<ScreenReader> launchCapture;
-    VisionModule launchVision;
     HWND launchFocus{};
     std::wstring launchStatus, notice;
     std::future<diagnostics::ExportResult> exporting;
-    std::unique_ptr<daily::AccountStore> accounts;
     CollectionLanguage language = CollectionLanguage::zhCN;
     bool exitAfterJob{}, headless{}, debug{};
     int requestedJob{}, exitCode{};
     unsigned requestedHours{};
+    int onlyTrigger{};
+    HANDLE triggerClient{},triggerWait{};
+    struct TriggerLease { HWND window{}; UINT serial{}; } lease;
     UINT jobSerial{}, lastSerial{};
     int lastJobExit{};
     TaskOptions options;
     StarLinkState star{};
     DialogState dialog{};
     TaskSwitches tasks;
+    TaskSwitches effective;
+    components::Mask installedComponents{};
     bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{};
     UINT interval{};
     std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{};
@@ -122,13 +146,21 @@ struct Overlay {
                 lockKeyReady, pauseKeyReady, settingsDirty, menuPage, dailyRun.job(), debug,launcher.pending()};
     }
 
-    bool suspended() const { return paused || launcher.pending() || layerMode == LayerMode::editing || combat::charactersCapturing(); }
+    static bool capturingCharacters() {
+#if defined(OKAP_STARTER)
+        return false;
+#else
+        return combat::charactersCapturing();
+#endif
+    }
+    bool suspended() const { return paused || launcher.pending() || layerMode == LayerMode::editing || capturingCharacters(); }
 
     bool scansNeeded() const {
-        return dailyRun.job() || tasks.dialogs || tasks.star || tasks.pickup || tasks.combat ||
-               (tasks.minigame && (options.minigames.jenga || options.minigames.rhythm || options.minigames.treasure));
+        return dailyRun.job() || effective.dialogs || effective.star || effective.pickup || effective.combat ||
+               (effective.minigame && (options.minigames.jenga || options.minigames.rhythm || options.minigames.treasure));
     }
 
+#if !defined(OKAP_STARTER)
     combat::CharacterLibrary& characterLibrary() {
         if (!characters) characters = std::make_unique<combat::CharacterLibrary>();
         return *characters;
@@ -137,6 +169,41 @@ struct Overlay {
     daily::AccountStore& accountStore() {
         if (!accounts) { accounts=std::make_unique<daily::AccountStore>(); accounts->load(); }
         return *accounts;
+    }
+#endif
+
+    void syncEffective() {
+        effective=tasks;
+        if(onlyTrigger) {
+            effective={};
+            for(const auto& task:trayTasks) if(task.id==onlyTrigger)effective.*task.enabled=true;
+        }
+        for(const auto& task:trayTasks) {
+            if(!(effective.*task.enabled))continue;
+            const auto need=components::forTask(task.id,options,language);
+            if(need & ~installedComponents)effective.*task.enabled=false;
+        }
+    }
+    void refreshComponents() {
+        installedComponents=components::installedMask();
+        syncEffective();
+    }
+    bool allow(components::Mask need,const wchar_t* feature,components::AfterInstall after={}) {
+        if(!(need & ~installedComponents)) {
+#if defined(OKAP_STARTER)
+            if(need & components::bit(components::PackId::runtime)) {
+                base::Resume resume;
+                resume.message=after.message; resume.w=after.w; resume.l=after.l;
+                resume.paused=paused; resume.debug=debug; resume.headless=headless; resume.exitAfter=exitAfterJob;
+                if(!base::requestTransfer(window,resume)) notify(L"高级任务组件校验失败，请重新安装");
+                return false;
+            }
+#endif
+            return true;
+        }
+        if(headless)return false;
+        components::ensure(window,components::asList(need),feature,after);
+        return false;
     }
 
     const wchar_t* displayTitle() const {
@@ -152,11 +219,11 @@ struct Overlay {
 
     void updateControls() {
         const auto* shown = displayTitle();
-        SetWindowTextW(window, shown);
-        updateTrayPanel(tasks, shown, pinned, options, commands());
+        SetWindowTextW(window, i18n::Label(shown).get());
+        updateTrayPanel(effective, shown, pinned, options, commands());
         layer.setSettingsSaveFailed(settingsDirty);
         layer.setStatus(shown);
-        layer.update(tasks, options, paused, lockKeyReady, pauseKeyReady,commands());
+        layer.update(effective, options, paused, lockKeyReady, pauseKeyReady,commands());
     }
 
     void caption(const wchar_t* value) {
@@ -197,7 +264,9 @@ struct Overlay {
         gameplay.reset(keys);
         starBoxes.clear();
         keys.detach();
+#if !defined(OKAP_STARTER)
         if (!combat::charactersWindow()) characters.reset();
+#endif
         game = nullptr;
         screen.release();
         star = {};
@@ -224,17 +293,18 @@ struct Overlay {
         HWND foreground = GetForegroundWindow();
         if (game && game == foreground && !IsIconic(game)) return;
         detach();
-        if (!tasks.any() && !dailyRun.job()) {
+        if (!effective.any() && !dailyRun.job()) {
             caption(L"ok-ap");
         } else if (target(foreground)) {
             game = foreground;
             screen.setCaptureMode(options.captureMode);
             if (dailyRun.job()) KillTimer(window,kWaitGame);
             language=gameLanguage(game,options.language);
-            if (dailyRun.job() || tasks.pickup || tasks.sprint || tasks.combat || tasks.minigame) {
-                const bool ready = keys.bind(window,game,tasks.sprint && !dailyRun.job());
+            syncEffective();
+            if (dailyRun.job() || effective.pickup || effective.sprint || effective.combat || effective.minigame) {
+                const bool ready = keys.bind(window,game,effective.sprint && !dailyRun.job());
                 keys.setSprintOptions(options.sprint);
-                sprintReady = !tasks.sprint || ready;
+                sprintReady = !effective.sprint || ready;
             }
             connectedCaption();
             if (scansNeeded()) schedule(50);
@@ -286,10 +356,12 @@ struct Overlay {
             schedule(static_cast<UINT>(resumeAt - now));
             return;
         }
-        const bool permitRhythm=!dailyRun.job() && tasks.minigame && options.minigames.rhythm;
+        const bool permitRhythm=!dailyRun.job() && effective.minigame && options.minigames.rhythm;
         const auto binding = screen.bind(game,permitRhythm);
         const bool rhythmOnly=binding==BindResult::rhythmOnly;
-        if(binding==BindResult::capturePending) {
+        const bool qtIndependent=binding==BindResult::capturePending && dailyRun.job()==6 &&
+                                 device::hasInteractionChild(game);
+        if(binding==BindResult::capturePending && !qtIndependent) {
             // The device still owns this target and may be waiting for its next compositor frame.
             // Release due physical input without discarding the asynchronous capture session.
             auto delay=gameplay.pendingFrame(screen,keys,options,now);
@@ -297,7 +369,7 @@ struct Overlay {
             schedule(delay);
             return;
         }
-        if (binding != BindResult::ready && !rhythmOnly) {
+        if (binding != BindResult::ready && !rhythmOnly && !qtIndependent) {
             dailyRun.suspend(keys,screen,gameplay,ocr);
             ocr.cancel();
             gameplay.reset(keys);
@@ -310,6 +382,8 @@ struct Overlay {
             return;
         }
         if (!inputDenied) connectedCaption();
+        GameplayStep activity{};
+#if !defined(OKAP_STARTER)
         if (dailyRun.job()) {
             const auto prior=dailyRun.status();
             const auto result=dailyRun.advance(window,game,screen,keys,gameplay,ocr,language,options,accountStore(),characterLibrary(),now);
@@ -324,8 +398,9 @@ struct Overlay {
             } else schedule(result.nextMs);
             return;
         }
-        const auto activity = gameplay.step(window, screen, keys, tasks, options,
-                                            tasks.combat && !rhythmOnly ? &characterLibrary() : nullptr, now,rhythmOnly);
+        activity = gameplay.step(window, screen, keys, effective, options,
+                                            effective.combat && !rhythmOnly ? &characterLibrary() : nullptr, now,rhythmOnly);
+#endif
         if (rhythmOnly) {
             starBoxes.clear();
             schedule(activity.nextMs);
@@ -333,7 +408,7 @@ struct Overlay {
         }
         std::optional<Point> action = activity.click;
         bool fromStar = false;
-        if (!activity.exclusive && tasks.star && now >= nextStar) {
+        if (!activity.exclusive && effective.star && now >= nextStar) {
             action = starLinkStep(screen, star, now, options.star);
             if(star.inScene && options.star.drawDebug) {
                 std::vector<DebugBox> boxes{{kStarRoi,RGB(45,120,255)}};
@@ -343,17 +418,17 @@ struct Overlay {
             fromStar = action.has_value();
             nextStar = now + (star.inScene ? 65 : 250);
         }
-        if (!activity.exclusive && !action && tasks.dialogs && now >= nextDialog) {
+        if (!activity.exclusive && !action && effective.dialogs && now >= nextDialog) {
             action = dialogStep(screen, dialog, now);
             nextDialog = now + 250;
         }
         if(activity.exclusive) starBoxes.clear();
         // Mouse tasks get first choice on this scan. Pickup always rechecks
         // the selected game row before issuing another F.
-        if (!activity.exclusive && !action && tasks.pickup && now >= nextPickup) {
+        if (!activity.exclusive && !action && effective.pickup && now >= nextPickup) {
             const bool selected = canPickUp(screen,options.collection,ocr,language);
             const bool sent = selected && screen.stillCurrent() && keys.pickup();
-            pickupWaitingForGap = selected && !sent && tasks.sprint;
+            pickupWaitingForGap = selected && !sent && effective.sprint;
             nextPickup = realtime::nowMs() + (selected ? 100 : 250);
         }
         if (action) {
@@ -379,9 +454,9 @@ struct Overlay {
         const auto end = realtime::nowMs();
         std::uint64_t due = end + activity.nextMs;
         if (!activity.exclusive) {
-            if (tasks.dialogs) due = std::min(due,nextDialog);
-            if (tasks.star) due = std::min(due,nextStar);
-            if (tasks.pickup) due = std::min(due,nextPickup);
+            if (effective.dialogs) due = std::min(due,nextDialog);
+            if (effective.star) due = std::min(due,nextStar);
+            if (effective.pickup) due = std::min(due,nextPickup);
         }
         schedule(static_cast<UINT>(std::clamp<ULONGLONG>(due > end ? due - end : 1, activity.exclusive ? 1 : 16, 250)));
     }
@@ -426,15 +501,15 @@ void setTip(NOTIFYICONDATAW& data) {
     std::wstring tip = L"ok-ap · ";
     bool first = true;
     for (const auto& task : trayTasks) {
-        if (!(app.tasks.*task.enabled)) continue;
+        if (!(app.effective.*task.enabled)) continue;
         if (!first) tip += L"、";
-        tip += task.name;
+        tip += i18n::tr(task.name);
         first = false;
     }
-    if (first) tip += L"待机";
-    if (app.paused) tip += L"（已暂停）";
-    else if (app.layerMode == LayerMode::editing) tip += L"（编辑浮层）";
-    if (!app.lockKeyReady || !app.pauseKeyReady) tip += L" · 快捷键不可用";
+    if (first) tip += i18n::tr(L"待机");
+    if (app.paused) tip += i18n::tr(L"（已暂停）");
+    else if (app.layerMode == LayerMode::editing) tip += i18n::tr(L"（编辑浮层）");
+    if (!app.lockKeyReady || !app.pauseKeyReady) tip += i18n::tr(L" · 快捷键不可用");
     lstrcpynW(data.szTip, tip.c_str(), ARRAYSIZE(data.szTip));
 }
 
@@ -520,7 +595,7 @@ void openPanel(bool rightClick = false, std::optional<POINT> position = {},
         r = {pt.x-dx,pt.y-dy,pt.x+dx+1,pt.y+dy+1};
         haveIcon = true;
     }
-    showTrayPanel(app.window, pt, app.tasks, app.displayTitle(), app.pinned, app.options,
+    showTrayPanel(app.window, pt, app.effective, app.displayTitle(), app.pinned, app.options,
                   haveIcon ? &r : nullptr, app.commands(), density);
 }
 
@@ -529,7 +604,7 @@ void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG,
 }
 
 void syncForegroundHook() {
-    if ((app.paused || (!app.tasks.any() && !app.dailyRun.job())) && !app.options.uidBlur &&
+    if ((app.paused || (!app.effective.any() && !app.dailyRun.job())) && !app.options.uidBlur &&
         app.layerMode == LayerMode::off && (app.pinned || !trayPanelVisible())) {
         KillTimer(app.window, kRetryHook);
         if (app.hook) UnhookWinEvent(app.hook);
@@ -575,10 +650,11 @@ void trackLayerGame(HWND game) {
 
 void refreshLayer(bool settled = false) {
     HWND fg = GetForegroundWindow();
-    const bool capture=combat::charactersCapturing();
+    const bool capture=app.capturingCharacters();
     HWND target=(!app.headless && !capture && (app.options.uidBlur || app.layerMode!=LayerMode::off) &&
                  (sameLayerGame(fg) || isGameWindow(fg))) ? fg : nullptr;
-    if(app.options.uidBlur && !app.headless) {
+    if(app.options.uidBlur && !app.headless &&
+       !(components::forField(OptionId::UidBlur,1,app.options,app.language)&~app.installedComponents)) {
         app.uid.update(target,true,app.options.uidAlgorithm==1,static_cast<unsigned>(app.options.uidIntervalMs),realtime::nowMs());
         const auto delay=app.uid.nextDelay(realtime::nowMs());
         if(delay) SetTimer(app.window,kUidTimer,delay,nullptr); else KillTimer(app.window,kUidTimer);
@@ -601,7 +677,7 @@ void refreshLayer(bool settled = false) {
         return;
     }
     trackLayerGame(game);
-    app.layerFailed = !app.layer.show(app.window,game,app.layerMode==LayerMode::editing,app.tasks,app.options,
+    app.layerFailed = !app.layer.show(app.window,game,app.layerMode==LayerMode::editing,app.effective,app.options,
                                      app.paused,app.lockKeyReady,app.pauseKeyReady,app.commands());
     if (app.layerFailed) {
         // A closing or resizing game can temporarily have no usable client.
@@ -668,7 +744,9 @@ bool persistSettings(const TaskOptions& next) {
             break;
         }
     }
+    if(app.options.uiLanguage!=next.uiLanguage) i18n::selectLanguage(next.uiLanguage);
     app.options = next;
+    app.syncEffective();
     app.screen.setCaptureMode(next.captureMode);
     app.keys.setSprintOptions(next.sprint);
     return true;
@@ -679,7 +757,13 @@ void toggleTask(UINT id) {
                                    [id](const auto& item) { return static_cast<UINT>(item.id)==id; });
     if (task==std::end(trayTasks)) return;
     bool& enabled = app.tasks.*task->enabled;
-    enabled = !enabled;
+    if(app.effective.*task->enabled) enabled=false;
+    else {
+        const auto need=components::forTask(task->id,app.options,app.language);
+        if(!app.allow(need,task->name,{kEnableInstalledTask,id,0}))return;
+        enabled=true;
+    }
+    app.syncEffective();
     // Hidden options can be edited in the INI while the process is running.
     // Refresh that section without losing any pending task or pin changes.
     persistSettings(loadTaskOptions());
@@ -695,6 +779,9 @@ bool changeOption(OptionId id, int value) {
     if (!spec || !spec->visibleInMenu()) return false;
     TaskOptions next = loadTaskOptions();
     if (!next.set(id, value)) return false;
+    const auto language=gameLanguage(app.game,next.language);
+    if(!app.allow(components::forField(id,value,next,language),spec->label,
+                  {kPanelOption,static_cast<WPARAM>(id),value}))return false;
     const bool saved = persistSettings(next);
     if (saved && (id == OptionId::Jenga || id == OptionId::Rhythm || id == OptionId::Treasure || id == OptionId::Language ||
                   id == OptionId::CaptureMode)) {
@@ -721,6 +808,7 @@ bool changeOptionText(HWND sender, const COPYDATASTRUCT* data) {
     if (text[length] || std::find(text,text+length,L'\0')!=text+length) return false;
     const std::wstring value(text,length);
     auto settings=loadTaskOptions();
+    if(!value.empty() && !app.allow(components::forField(id,1,settings,app.language),spec->label))return false;
     if(collectionRuleError(value) || !settings.setText(id,value)) return false;
     const bool saved=persistSettings(settings);
     if(saved) {app.ocr.cancel(); app.nextPickup=0;}
@@ -730,7 +818,6 @@ bool changeOptionText(HWND sender, const COPYDATASTRUCT* data) {
 void clearLaunch() {
     KillTimer(app.window,kLaunchTimer);
     app.launchCapture.reset();
-    app.launchVision.reset();
     app.launchFocus=nullptr;
     app.launchStatus.clear();
 }
@@ -773,22 +860,9 @@ void launchTick() {
         auto& reader=*app.launchCapture;
         reader.setCaptureMode(app.options.captureMode);
         if(reader.bindForLaunch(game.hwnd)==BindResult::ready) {
-            if(app.launcher.stage()==device::LaunchStage::login) {
-                if(!app.launchVision.load()) {
-                    app.launcher.cancel(); clearLaunch();
-                    if(app.dailyRun.job()) stopJob(L"登录界面识别模块无法加载",1);
-                    else app.notify(L"登录界面识别模块无法加载");
-                    return;
-                }
-                auto geometry=app.launchVision.symbol<int(*)(const char*,Rect*)>("okap_daily_geometry");
-                Rect rect{};
-                if(geometry && geometry("login_out",&rect)) {
-                    const auto image=reader.read({rect.x-4,rect.y-2,rect.w+8,rect.h+4});
-                    captured=static_cast<bool>(image);
-                    auto match=app.launchVision.symbol<int(*)(const char*,const Image*,int,double,Rect*)>("okap_daily_match");
-                    login=captured && match && match("login_out",&image,static_cast<int>(daily::Filter::color),.8,&rect);
-                }
-            } else captured=static_cast<bool>(reader.read({960,540,1,1}));
+            if(app.launcher.stage()==device::LaunchStage::login)
+                login=device::loginPageVisible(reader,&captured);
+            else captured=static_cast<bool>(reader.read({960,540,1,1}));
         }
     }
     const auto before=app.launcher.stage();
@@ -827,15 +901,25 @@ void manageDevice(OptionId id) {
 }
 
 UINT startJob(int job,bool menuToggle,unsigned hours=0) {
-    if (job<1 || job>8 || (menuToggle && job>4 && !app.debug)) return 0;
+    if (app.onlyTrigger || job<1 || job>8 || (menuToggle && job>4 && !app.debug)) return 0;
     if (app.dailyRun.job()) {
         if (!menuToggle || app.dailyRun.job()!=job) return 0;
         stopJob(L"任务已停止",3);
         return 0;
     }
+    const auto required=components::forJob(job,app.options,app.language);
+    if(!menuToggle && (required&~app.installedComponents)) {
+        if(app.requestedJob==job && (app.headless || app.exitAfterJob)) { app.exitCode=5;PostMessageW(app.window,WM_CLOSE,0,0); }
+        return 0;
+    }
+    if(!app.allow(required,L"一次性任务",{menuToggle?kRunOneTime:kCliRun,static_cast<WPARAM>(job),hours})) {
+        if(app.headless && app.exitAfterJob){app.exitCode=5;PostMessageW(app.window,WM_CLOSE,0,0);}
+        return 0;
+    }
     if (app.layerMode==LayerMode::editing) changeLayer(LayerMode::locked);
     app.detach();
     app.notice.clear();
+#if !defined(OKAP_STARTER)
     app.dailyRun.start(job);
     if (!++app.jobSerial) ++app.jobSerial;
     if(hours) SetTimer(app.window,kJobLimit,std::min(hours,12u)*3600000u,nullptr);
@@ -845,6 +929,59 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
     } else SetTimer(app.window,kWaitGame,60000,nullptr);
     syncForegroundHook(); app.refresh(); app.updateControls();
     return app.jobSerial;
+#else
+    return 0; // A one-time task always enters through the runtime component.
+#endif
+}
+
+void releaseTriggerLease() {
+    if(app.triggerWait)UnregisterWaitEx(app.triggerWait,INVALID_HANDLE_VALUE);
+    if(app.triggerClient)CloseHandle(app.triggerClient);
+    app.triggerWait=app.triggerClient=nullptr;
+}
+void CALLBACK triggerClientExited(void* data,BOOLEAN) {
+    const auto saved=*static_cast<Overlay::TriggerLease*>(data);
+    PostMessageW(saved.window,kTriggerCallerGone,saved.serial,0);
+}
+UINT runForwardedTrigger(int id,DWORD caller) {
+    const auto* task=std::find_if(std::begin(trayTasks),std::end(trayTasks),[&](const auto& item){return item.id==id;});
+    if(task==std::end(trayTasks) || app.onlyTrigger || app.dailyRun.job() || !caller || caller==GetCurrentProcessId())return 0;
+    if(components::forTask(id,app.options,app.language)&~app.installedComponents)return 0;
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,caller);
+    if(!process)return 0;
+    std::vector<wchar_t> image(32768),self(32768);DWORD size=static_cast<DWORD>(image.size());
+    if(!QueryFullProcessImageNameW(process,0,image.data(),&size) ||
+       !GetModuleFileNameW(nullptr,self.data(),static_cast<DWORD>(self.size())) || _wcsicmp(image.data(),self.data())) {
+        CloseHandle(process);return 0;
+    }
+    if(!++app.jobSerial)++app.jobSerial;
+    app.lease={app.window,app.jobSerial}; app.triggerClient=process;
+    if(!RegisterWaitForSingleObject(&app.triggerWait,process,triggerClientExited,&app.lease,INFINITE,WT_EXECUTEONLYONCE)){
+        releaseTriggerLease();return 0;
+    }
+    app.detach();app.onlyTrigger=id;app.syncEffective();syncForegroundHook();app.refresh();app.updateControls();
+    return app.jobSerial;
+}
+int prepareCli(int jobOrNegativeTrigger) {
+    if(!jobOrNegativeTrigger || jobOrNegativeTrigger>8 || app.dailyRun.job() || app.onlyTrigger || app.launcher.pending())return 3;
+    components::Mask need{};
+    if(jobOrNegativeTrigger>0)need=components::forJob(jobOrNegativeTrigger,app.options,app.language);
+    else {
+        if(jobOrNegativeTrigger< -10000)return 3;
+        const auto id=-jobOrNegativeTrigger;
+        auto it=std::find_if(std::begin(trayTasks),std::end(trayTasks),[&](const auto& t){return t.id==id;});
+        if(it==std::end(trayTasks))return 3;
+        need=components::forTask(id,app.options,app.language);
+    }
+    app.refreshComponents();
+    if(need&~app.installedComponents)return 5;
+#if defined(OKAP_STARTER)
+    if(need&components::bit(components::PackId::runtime)) {
+        base::Resume resume{};resume.paused=app.paused;resume.debug=app.debug;resume.headless=app.headless;resume.exitAfter=app.exitAfterJob;
+        return base::requestTransfer(app.window,resume) ? 2 : 5;
+    }
+#endif
+    return 1;
 }
 
 void exportDiagnostics() {
@@ -895,18 +1032,25 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.pauseKeyReady = !app.headless && RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
             const auto loaded = loadAppSettings();
             app.options = loaded.options;
+            i18n::selectLanguage(app.options.uiLanguage);
             app.screen.setCaptureMode(loaded.options.captureMode);
             app.tasks = loaded.tasks;
+            app.language=gameLanguage(nullptr,loaded.options.language);
+            app.refreshComponents();
             app.pinned = loaded.pinned;
             app.menuPage = static_cast<PanelPage>(loadMenuPage());
             app.overlayPrefs = loadOverlayPreferences();
             app.layerMode = !app.headless && app.overlayPrefs.enabled ? LayerMode::locked : LayerMode::off;
             app.layer.setPosition(app.overlayPrefs.position);
             SetPropW(hwnd,L"OkAp.NativeJobs",reinterpret_cast<HANDLE>(1));
+            SetPropW(hwnd,L"OkAp.JobProtocol",reinterpret_cast<HANDLE>(2));
+            if(app.onlyTrigger && (components::forTask(app.onlyTrigger,app.options,app.language)&~app.installedComponents)) {
+                app.exitCode=5;PostMessageW(hwnd,WM_CLOSE,0,0);return 0;
+            }
             if(app.requestedJob) PostMessageW(hwnd,kCliRun,static_cast<WPARAM>(app.requestedJob),app.requestedHours);
             if(app.headless) {
                 syncForegroundHook();
-                if(!app.requestedJob && app.tasks.any()) PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
+                if(!app.requestedJob && app.effective.any()) PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
                 return 0;
             }
             enableDebugHotkeys();
@@ -923,7 +1067,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (!app.icon) return -1;
             publishIcon();
             syncForegroundHook();
-            if (app.layerMode != LayerMode::off || app.tasks.any() || app.options.uidBlur)
+            if (app.layerMode != LayerMode::off || app.effective.any() || app.options.uidBlur)
                 PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
             return 0;
         }
@@ -939,26 +1083,98 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case kPanelToggle:
             toggleTask(static_cast<UINT>(w));
             return 0;
+        case kEnableInstalledTask:
+            for(const auto& task:trayTasks) if(static_cast<WPARAM>(task.id)==w && !(app.effective.*task.enabled)) {
+                toggleTask(task.id);break;
+            }
+            return 0;
+        case kComponentsChanged:
+            app.refreshComponents();
+            i18n::selectLanguage(app.options.uiLanguage);
+#if defined(OKAP_STARTER)
+            if(!w && (app.installedComponents & components::bit(components::PackId::runtime))) {
+                const bool savedAdvanced=app.options.uidBlur || std::any_of(std::begin(trayTasks),std::end(trayTasks),
+                    [&](const TaskEntry& task){return app.effective.*task.enabled &&
+                        (components::forTask(task.id,app.options,app.language)&components::bit(components::PackId::runtime));});
+                if(savedAdvanced) app.allow(components::bit(components::PackId::runtime),L"恢复已启用的高级任务");
+            }
+#endif
+            app.detach();app.refresh();syncForegroundHook();app.updateControls();return 0;
+        case kPrepareTextField: {
+            const auto id=static_cast<OptionId>(w);
+            const auto* spec=optionSpec(id);
+            if(!spec || spec->editor!=EditorKind::text)return 0;
+            return app.allow(components::forField(id,1,app.options,app.language),spec->label,
+                             {kResumeTextField,w,0}) ? 0 : 1;
+        }
+        case kResumeTextField: {
+            const auto id=static_cast<OptionId>(w);
+            const auto* spec=optionSpec(id);
+            const auto* current=app.options.text(id);
+            if(!spec || !current || spec->editor!=EditorKind::text ||
+               !app.allow(components::forField(id,1,app.options,app.language),spec->label,{kResumeTextField,w,0}))return 0;
+            if(auto value=editOptionText(hwnd,*spec,*current,collectionRuleError))return sendTextOption(hwnd,hwnd,id,*value);
+            return 0;
+        }
         case combat::kCharacterCaptureChanged:
             refreshLayer();
             app.refresh();
             return 0;
         case kOpenCharacters:
+#if defined(OKAP_STARTER)
+            app.allow(components::bit(components::PackId::runtime),L"角色管理",{kOpenCharacters,w,l});
+#else
             combat::showCharactersWindow(hwnd, app.characterLibrary(), app.layerGame);
+#endif
             return 0;
         case kManageSettings:
-            if(w==kScheduleRow) lite::schedule::showScheduleWindow(hwnd);
+            if(w==kComponentsRow) components::showManager(hwnd);
+            else if((w==kTemplateShotRow || w==kFullOcrRow) && app.debug) {
+                auto need=components::bit(components::PackId::runtime);
+                if(w==kFullOcrRow)need|=components::bit(components::PackId::ocrCore) |
+                    components::bit(app.language==CollectionLanguage::koKR ? components::PackId::ocrKo : components::PackId::ocrMain);
+                if(!app.allow(need,w==kTemplateShotRow ? L"模板截图" : L"整帧文字识别",{kManageSettings,w,0}))return 0;
+#if !defined(OKAP_STARTER)
+                if(!app.analysis)app.analysis=std::make_unique<diagnostics::ManualAnalysis>();
+                const auto action=w==kTemplateShotRow ? diagnostics::ManualAction::templateShot : diagnostics::ManualAction::fullOcr;
+                if(app.analysis->begin(action,app.game,app.options.gameExecutable,app.options.captureMode,app.language,
+                                       app.dailyRun.job() || app.gameplay.active(),app.paused))
+                    SetTimer(hwnd,kAnalysisTimer,100,nullptr);
+                else app.notify(app.analysis->result().message);
+#endif
+            }
+            else if(w==kScheduleRow) {
+#if defined(OKAP_STARTER)
+                app.allow(components::bit(components::PackId::runtime),L"定时日常",{kManageSettings,w,l});
+#else
+                lite::schedule::showScheduleWindow(hwnd);
+#endif
+            }
             else if(w==kExportLogsRow) exportDiagnostics();
             else if(w==static_cast<WPARAM>(OptionId::GameExecutable) || w==static_cast<WPARAM>(OptionId::LaunchGame))
                 manageDevice(static_cast<OptionId>(w));
-            else if(w==kAccountsRow || w==static_cast<WPARAM>(OptionId::AccountList) || w==static_cast<WPARAM>(OptionId::AccountOverrides))
+            else if(w==kAccountsRow || w==static_cast<WPARAM>(OptionId::AccountList) || w==static_cast<WPARAM>(OptionId::AccountOverrides)) {
+#if defined(OKAP_STARTER)
+                app.allow(components::bit(components::PackId::runtime),L"账号配置",{kManageSettings,w,l});
+#else
                 daily::showAccountsWindow(hwnd,app.accountStore(),app.options.daily,app.options.commission,
                                           app.options.claim,w==static_cast<WPARAM>(OptionId::AccountList));
+#endif
+            }
             return 0;
         case kRunOneTime: return startJob(static_cast<int>(w),true);
         case kCliRun: return l>=0 && l<=12 ? startJob(static_cast<int>(w),false,static_cast<unsigned>(l)) : 0;
+        case kCliPrepare: return prepareCli(static_cast<int>(static_cast<INT_PTR>(w)));
+        case kCliTrigger: return runForwardedTrigger(static_cast<int>(w),static_cast<DWORD>(l));
+        case kTriggerCallerGone:
+            if(app.onlyTrigger && app.triggerClient && app.lease.serial==w) {
+                releaseTriggerLease();
+                app.lastSerial=app.jobSerial;app.lastJobExit=0;
+                app.detach();app.onlyTrigger=0;app.syncEffective();syncForegroundHook();app.refresh();app.updateControls();
+            }
+            return 0;
         case kCliStatus:
-            if(w==app.jobSerial && app.dailyRun.job()) return 0;
+            if(w==app.jobSerial && (app.dailyRun.job() || app.onlyTrigger)) return 0;
             return w==app.lastSerial ? app.lastJobExit+1 : 4;
         case WM_COPYDATA: return changeOptionText(reinterpret_cast<HWND>(w),reinterpret_cast<const COPYDATASTRUCT*>(l));
         case kPanelPageChanged:
@@ -1059,7 +1275,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (app.layerMode != LayerMode::off && reinterpret_cast<HWND>(w) != GetForegroundWindow())
                 SetTimer(hwnd,kSettleForeground,75,nullptr);
             if (app.suspended()) { app.refresh(); return 0; }
-            if (!app.tasks.any() && !app.dailyRun.job()) return 0;
+            if (!app.effective.any() && !app.dailyRun.job()) return 0;
             // A rapid switch away and back still ends the previous attachment.
             if (app.game && app.game != reinterpret_cast<HWND>(w)) {
                 app.screen.cancelCursorMove();
@@ -1081,6 +1297,15 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             else if(w==kManualTimer && !app.manual.pending()) {
                 KillTimer(hwnd,kManualTimer); app.notify(app.manual.message());
             }
+#if !defined(OKAP_STARTER)
+            else if(w==kAnalysisTimer && app.analysis && !app.analysis->pending()) {
+                KillTimer(hwnd,kAnalysisTimer);
+                const auto result=app.analysis->result();
+                app.notify(result.message);
+                if(result.state==diagnostics::AnalysisState::done)diagnostics::openAnalysisFolder(hwnd,result);
+                app.analysis.reset();
+            }
+#endif
             else if(w==kJobLimit) { KillTimer(hwnd,kJobLimit); stopJob(L"任务已到达计划时限",1); }
             else if(w==kNoticeTimer) { KillTimer(hwnd,kNoticeTimer); app.notice.clear(); app.updateControls(); }
             else if(w==kExportTimer && app.exporting.valid() &&
@@ -1106,10 +1331,16 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 if (!app.hook) trayForegroundChanged(GetForegroundWindow(),GetTickCount());
                 syncForegroundHook();
                 refreshLayer();
-                if (app.tasks.any() || app.dailyRun.job() || app.layerMode != LayerMode::off) app.refresh();
+                if (app.effective.any() || app.dailyRun.job() || app.layerMode != LayerMode::off) app.refresh();
             }
             return 0;
         case WM_DESTROY: {
+            KillTimer(hwnd,kAnalysisTimer);
+#if !defined(OKAP_STARTER)
+            if(app.analysis)app.analysis->cancel();
+#endif
+            releaseTriggerLease();RemovePropW(hwnd,L"OkAp.JobProtocol");
+            components::closeManager();
             KillTimer(hwnd,kManualTimer); app.manual.cancel();
             KillTimer(hwnd,kJobLimit); KillTimer(hwnd,kNoticeTimer); KillTimer(hwnd,kExportTimer);
             app.launcher.cancel(); clearLaunch();
@@ -1144,38 +1375,80 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
     }
     return DefWindowProcW(hwnd, message, w, l);
 }
+int forwardJob(HWND first,const StartOptions& startup) {
+    if(!GetPropW(first,L"OkAp.JobProtocol"))return 3;
+    DWORD pid{};GetWindowThreadProcessId(first,&pid);
+    HANDLE owner=OpenProcess(SYNCHRONIZE,FALSE,pid);
+    if(!owner)return 1;
+    struct Close {HANDLE h;~Close(){CloseHandle(h);}} close{owner};
+    AllowSetForegroundWindow(pid);
+    const int selection=startup.job ? startup.job : -startup.triggerId;
+    const auto deadline=GetTickCount64()+15000;
+    HWND target=first;
+    for(;;) {
+        DWORD current{};DWORD_PTR ready{};
+        if(target && GetWindowThreadProcessId(target,&current) && current==pid && GetPropW(target,L"OkAp.JobProtocol") &&
+           SendMessageTimeoutW(target,kCliPrepare,static_cast<WPARAM>(static_cast<INT_PTR>(selection)),0,SMTO_ABORTIFHUNG,2000,&ready)) {
+            if(ready==1)break;
+            if(ready!=2)return ready==5 ? 5 : 3;
+        }
+        if(GetTickCount64()>=deadline || WaitForSingleObject(owner,40)!=WAIT_TIMEOUT)return 1;
+        target=FindWindowW(kClass,nullptr);
+    }
+    DWORD_PTR serial{};
+    const UINT msg=startup.job ? kCliRun : kCliTrigger;
+    const WPARAM id=static_cast<WPARAM>(startup.job ? startup.job : startup.triggerId);
+    const LPARAM parameter=startup.job ? startup.timeoutHours : GetCurrentProcessId();
+    if(!SendMessageTimeoutW(target,msg,id,parameter,SMTO_ABORTIFHUNG,5000,&serial) || !serial)return 3;
+    if(startup.job && !startup.exitAfter)return 0;
+    while(WaitForSingleObject(owner,200)==WAIT_TIMEOUT) {
+        DWORD_PTR status{};
+        if(!SendMessageTimeoutW(target,kCliStatus,serial,0,SMTO_ABORTIFHUNG,2000,&status))return 1;
+        if(status)return static_cast<int>(status-1);
+    }
+    // The owner disappeared before publishing a result for this exact job.
+    return 1;
+}
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR tail, int) {
-    const auto startup=lite::readCommandLine(tail);
+static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resume* resume) {
+    auto startup=resume ? lite::StartOptions{} : lite::readCommandLine(tail);
+    if(resume) {
+        app.paused=resume->paused!=FALSE;
+        startup.debug=resume->debug!=FALSE; startup.headless=resume->headless!=FALSE;
+        startup.exitAfter=resume->exitAfter!=FALSE;
+    }
     if(!startup.valid || startup.help) { lite::showUsage(!startup.valid,startup.headless); return startup.valid ? 0 : 2; }
+    if(startup.listComponents || !startup.installComponent.empty()) {
+        const int result=components::command(startup);
+        if(result==0 && !startup.installComponent.empty())if(HWND owner=FindWindowW(kClass,nullptr))PostMessageW(owner,kComponentsChanged,0,0);
+        return result;
+    }
     app.headless=startup.headless;
     app.debug=startup.debug;
     app.requestedJob=startup.job;
+    app.onlyTrigger=startup.triggerId;
     app.requestedHours=startup.timeoutHours;
     app.exitAfterJob=startup.exitAfter;
     // Menus use native buttons. Leave the IME available to text and account editors.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto mutex=lite::desktopMutexName();
-    HANDLE singleton = CreateMutexW(nullptr, FALSE, mutex.c_str());
+    const bool inherited=resume && resume->singleton;
+    HANDLE singleton = inherited ? resume->singleton : CreateMutexW(nullptr,FALSE,mutex.c_str());
     if (!singleton) return 1;
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (!inherited && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(singleton);
         int code=0;
-        if (HWND existing = FindWindowW(kClass, nullptr)) {
-            if(startup.job && GetPropW(existing,L"OkAp.NativeJobs")) {
-                DWORD_PTR serial{};
-                DWORD pid{}; GetWindowThreadProcessId(existing,&pid); AllowSetForegroundWindow(pid);
-                if(!SendMessageTimeoutW(existing,kCliRun,startup.job,startup.timeoutHours,SMTO_ABORTIFHUNG,5000,&serial) || !serial) code=3;
-                else if(startup.exitAfter) {
-                    HANDLE owner=OpenProcess(SYNCHRONIZE,FALSE,pid);
-                    while(owner && WaitForSingleObject(owner,200)==WAIT_TIMEOUT) {
-                        DWORD_PTR status{};
-                        if(!SendMessageTimeoutW(existing,kCliStatus,serial,0,SMTO_ABORTIFHUNG,2000,&status)) { code=1; break; }
-                        if(status) { code=static_cast<int>(status-1); break; }
-                    }
-                    if(owner) CloseHandle(owner); else code=1;
-                }
-            } else if (startup.job) code=3;
+        HWND existing=FindWindowW(kClass,nullptr);
+        const auto until=GetTickCount64()+2500;
+        while(!existing && GetTickCount64()<until) {
+            Sleep(25);existing=FindWindowW(kClass,nullptr);
+        }
+        if (existing) {
+            if(startup.job || startup.triggerId) {
+                code=forwardJob(existing,startup);
+                if(code==5) writeCommandResult(L"尚未安装所需组件。请使用 --list-components 或打开「管理 → 功能组件」。\r\n",true,startup.headless);
+            }
             else if (GetPropW(existing, L"OkAp.TaskOptions")) {
                 DWORD pid{};
                 GetWindowThreadProcessId(existing, &pid);
@@ -1189,7 +1462,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR tail, int) {
                             L"ok-ap", MB_OK | MB_ICONINFORMATION);
             }
         } else code=1;
-        CloseHandle(singleton);
         return code;
     }
     WNDCLASSW windowClass{};
@@ -1201,6 +1473,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR tail, int) {
     HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, kClass, L"ok-ap", WS_POPUP,
         0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     if (!hwnd) return 1;
+    if(resume && resume->message) PostMessageW(hwnd,resume->message,resume->w,resume->l);
     MSG msg{};
     for (;;) {
         const auto wake=app.precise.wait(msg);
@@ -1210,18 +1483,63 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR tail, int) {
             if(app.interval) { SetTimer(hwnd,kScanTimer,app.interval,nullptr); continue; }
             CloseHandle(singleton); return 1;
         }
+#if !defined(OKAP_STARTER)
         if (HWND accounts=lite::daily::accountsWindow(); accounts && (msg.hwnd==accounts || IsChild(accounts,msg.hwnd)) &&
             IsDialogMessageW(accounts,&msg)) continue;
         if (HWND scheduler=lite::schedule::scheduleWindow(); scheduler && (msg.hwnd==scheduler || IsChild(scheduler,msg.hwnd)) &&
             IsDialogMessageW(scheduler,&msg)) continue;
+#endif
+        if (HWND manager=lite::components::managerWindow(); manager && (msg.hwnd==manager || IsChild(manager,msg.hwnd)) &&
+            IsDialogMessageW(manager,&msg)) continue;
+#if !defined(OKAP_STARTER)
         if (HWND chars = combat::charactersWindow(); chars && (msg.hwnd == chars || IsChild(chars, msg.hwnd)) &&
             IsDialogMessageW(chars, &msg)) continue;
+#endif
         if (HWND editor = app.layer.editorWindow(); editor && (msg.hwnd==editor || IsChild(editor,msg.hwnd)) &&
             IsDialogMessageW(editor,&msg)) continue;
         if (HWND panel = trayPanelWindow(); panel && IsDialogMessageW(panel, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+#if defined(OKAP_STARTER)
+    if(!base::carrySingleton(singleton))CloseHandle(singleton);
+#else
     CloseHandle(singleton);
+#endif
     return static_cast<int>(msg.wParam);
 }
+
+#if defined(OKAP_RUNTIME_LIBRARY)
+extern "C" __declspec(dllexport) int WINAPI okap_runtime_main_v1(HINSTANCE instance, PWSTR tail,
+                                                                 const lite::base::Resume* resume) {
+    if(resume && resume->bytes!=sizeof(lite::base::Resume)) return 5;
+    return runNativeHost(instance,tail,resume);
+}
+#else
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR tail, int) {
+#if defined(OKAP_STARTER)
+    using namespace lite;
+    const auto startup=readCommandLine(tail);
+    if(startup.valid && !startup.help && !startup.listComponents && startup.installComponent.empty() &&
+       components::installed(components::PackId::runtime)) {
+        const auto prefs=loadAppSettings();
+        const auto lang=gameLanguage(nullptr,prefs.options.language);
+        const bool advanced=startup.job || (startup.triggerId &&
+            (components::forTask(startup.triggerId,prefs.options,lang)&components::bit(components::PackId::runtime))) ||
+            (!startup.headless && prefs.options.uidBlur) || std::any_of(std::begin(trayTasks),std::end(trayTasks),[&](const TaskEntry& task){
+                return !startup.triggerId && prefs.tasks.*task.enabled &&
+                    (components::forTask(task.id,prefs.options,lang)&components::bit(components::PackId::runtime));
+            });
+        if(advanced && base::runtime().load()) return base::runtime().run(instance,tail,nullptr);
+    }
+    const int result=runNativeHost(instance,tail,nullptr);
+    if(const auto* resume=base::pendingTransfer()) {
+        if(!base::releaseWindowClasses(instance)) return 5;
+        return base::runtime().run(instance,tail,resume);
+    }
+    return result;
+#else
+    return runNativeHost(instance,tail,nullptr);
+#endif
+}
+#endif

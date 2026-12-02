@@ -89,11 +89,17 @@ int main(int argc, char** argv) {
     expect(dialogStep(frame, state, 180), {889, 555}, "checkbox must precede confirmation");
     frame.marker = "dialog_remember_check";
     require(!dialogStep(frame, state, 600), "checkbox settle interval ignored");
-    expect(dialogStep(frame, state, 681), {1126, 663}, "checked confirmation missing");
+    frame.confirm = false;
+    require(!dialogStep(frame, state, 681), "checkbox alone was treated as a confirmation");
     frame.marker = "";
-    require(!dialogStep(frame, state, 850), "generic confirm clicked without checked state");
+    frame.confirm = true;
+    expect(dialogStep(frame, state, 850), {1126,663}, "lost checked status across the transition to the confirm button");
     frame.marker = "dialog_remember_check";
-    require(!dialogStep(frame, state, 1800), "expired session clicked another confirmation");
+    require(!dialogStep(frame, state, 1850), "expired session clicked another confirmation");
+    frame.marker = "";
+    require(!dialogStep(frame,state,1900),"unrelated confirmation reused the old dialog");
+    state={}; beginDialog(frame,state);
+    require(!dialogStep(frame,state,180),"a new story inherited the checked flag");
     frame.confirm = false;
 
     for (int width : {95, 215, 297, 344}) {

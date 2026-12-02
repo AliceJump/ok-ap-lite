@@ -1,4 +1,5 @@
 #include "game_overlay.h"
+#include "i18n/text.h"
 #include "option_editor.h"
 #include "overlay_items.h"
 #include "menu_tip.h"
@@ -190,6 +191,7 @@ struct GameOverlay::View {
     RECT work{};
 
     int dpi = 96, scroll{}, maxScroll{};
+    mutable int cachedEditorWidth{};
 
     // Morph and animation state
     bool morphActive{};
@@ -266,6 +268,7 @@ struct GameOverlay::View {
     }
 
     void setFonts(UINT value) {
+        cachedEditorWidth=0;
         dpi = value ? static_cast<int>(value) : 96;
         LOGFONTW lf{};
         lf.lfHeight = -px(12);
@@ -293,38 +296,40 @@ struct GameOverlay::View {
     }
 
     void setNames() {
+        cachedEditorWidth=0;
         if (!window) return;
         if (editing) {
-            SetDlgItemTextW(window, pauseId, paused ? L"继续任务" : L"暂停任务");
+            SetDlgItemTextW(window, pauseId, i18n::tr(paused ? L"继续任务" : L"暂停任务"));
             const auto current = static_cast<int>(page);
-            const std::wstring name = std::wstring(overlay::categories[current]) + L"，切换到" +
-                                      overlay::categories[(current + 1) % 3];
+            const std::wstring name = std::wstring(i18n::tr(overlay::categories[current])) + i18n::tr(L"，切换到") +
+                                      i18n::tr(overlay::categories[(current + 1) % 3]);
             SetDlgItemTextW(window, overlay::categoryId, name.c_str());
-            if(expanded)for(auto id:items)SetDlgItemTextW(window,id,subLabel(id));
+            if(expanded)for(auto id:items)SetDlgItemTextW(window,id,i18n::tr(subLabel(id)));
             for (const auto& task : entries) {
                 if (task.kind == overlay::Kind::daily) {
-                    const auto label = std::wstring(task.name) + (checked(task.id) ? L"，停止" : L"");
+                    const auto label = std::wstring(i18n::tr(task.name)) + (checked(task.id) ? i18n::tr(L"，停止") : L"");
                     SetDlgItemTextW(window, task.id, label.c_str());
-                }
+                } else SetDlgItemTextW(window,task.id,i18n::tr(task.name));
                 if (task.group == TaskGroup::none) continue;
-                const auto label = std::wstring(expanded && expandedTask == &task ? L"收起" : L"展开") + task.shortName + L"选项";
+                const auto label = std::wstring(i18n::tr(expanded && expandedTask == &task ? L"收起" : L"展开")) +
+                                   i18n::tr(task.shortName) + i18n::tr(L"选项");
                 SetDlgItemTextW(window, overlay::expanderId(task), label.c_str());
             }
         } else {
             std::wstring summary = L"ok-ap · ";
-            if (paused) summary += L"已暂停";
+            if (paused) summary += i18n::tr(L"已暂停");
             else if (const auto* job = runningName())
-                summary += job;
-            else if (!tasks.any()) summary += L"待机";
+                summary += i18n::tr(job);
+            else if (!tasks.any()) summary += i18n::tr(L"待机");
             else {
                 bool first = true;
                 for (const auto& t : trayTasks) if (tasks.*t.enabled) {
                     if (!first) summary += L" · ";
-                    summary += t.shortName;
+                    summary += i18n::tr(t.shortName);
                     first = false;
                 }
             }
-            if (const auto* text = statusText(); *text) { summary += L" · "; summary += text; }
+            if (const auto* text = statusText(); *text) { summary += L" · "; summary += i18n::tr(text); }
             SetWindowTextW(window, summary.c_str());
         }
     }
@@ -358,6 +363,7 @@ struct GameOverlay::View {
 
     void refreshStatus(bool warnAppearedOrChanged) {
         setNames();
+        if(editing && i18n::lookup && !IsRectEmpty(&work))position(work,true);
         resetIdleTimer();
         if (warnAppearedOrChanged) triggerPulse(2);
         if (!editing && !IsRectEmpty(&work)) {
@@ -393,6 +399,43 @@ struct GameOverlay::View {
         return {x, y};
     }
 
+    std::wstring fieldValue(int id)const {
+        if(id>=overlay::groupFirst)return L"›";
+        const auto* spec=optionSpec(static_cast<OptionId>(id));
+        if(!spec || spec->isToggle())return {};
+        if(spec->editor==EditorKind::choice)return optionChoiceLabel(spec->id,options.get(spec->id));
+        if(spec->editor==EditorKind::text) {
+            const auto* current=options.text(spec->id);return current && !current->empty()?L"已设置":L"编辑";
+        }
+        if(spec->id==OptionId::GameExecutable && !options.gameExecutable.empty()) {
+            const auto slash=options.gameExecutable.find_last_of(L"\\/");
+            return options.gameExecutable.substr(slash==std::wstring::npos?0:slash+1);
+        }
+        return spec->editor==EditorKind::command ? L"›" : optionNumberText(*spec,options.get(spec->id));
+    }
+    int detailWidth(const std::wstring& text)const {
+        if(text.empty())return 0;
+        return std::min(px(i18n::lookup ? 112 : 55),ui::textWidth(small,text.c_str())+px(8));
+    }
+    int editorWidth()const {
+        if(!i18n::lookup)return px(panelWidth);
+        if(cachedEditorWidth)return cachedEditorWidth;
+        int w=px(panelWidth);
+        for(const auto& entry:entries) {
+            const int margin=8+(entry.kind==overlay::Kind::management?8:22)+(entry.group==TaskGroup::none?0:22);
+            const int action=entry.kind==overlay::Kind::daily && checked(entry.id) ? ui::textWidth(small,L"停止")+px(7) : px(4);
+            w=std::max(w,ui::textWidth(normal,entry.name)+px(margin)+action);
+        }
+        if(expanded)for(int id:items)w=std::max(w,px(34)+ui::textWidth(normal,subLabel(id))+detailWidth(fieldValue(id)));
+        if(const auto* status=editorStatusText();*status)
+            w=std::max(w,px(18+6+7+5+headerActionsWidth+2)+ui::textWidth(heading,L"ok-ap")+ui::textWidth(small,status));
+        const auto footer=std::max(ui::textWidth(normal,paused?L"继续":L"暂停"),ui::textWidth(normal,L"锁定"));
+        w=std::max(w,2*(footer+px(28)));
+        // Bound long paths and unusually long translations inside the game.
+        // The full label remains available on its native button and tooltip.
+        cachedEditorWidth=std::min(w,px(360));
+        return cachedEditorWidth;
+    }
     int desiredEditorHeight(int aw, int ah) const {
         (void)aw;
         const int accH = static_cast<int>(std::lround(px(accordionHeight()) * accProgress));
@@ -404,7 +447,7 @@ struct GameOverlay::View {
         const int aw = area.right - area.left, ah = area.bottom - area.top;
         int w = 0, h = 0;
         if (editing) {
-            w = std::min(px(panelWidth), aw);
+            w = std::min(editorWidth(), aw);
             h = desiredEditorHeight(aw, ah);
         } else {
             const int cw = curCapW > 0 ? curCapW : measureCapsuleWidth();
@@ -451,7 +494,7 @@ struct GameOverlay::View {
     }
 
     bool add(int id, const wchar_t* name) {
-        HWND row = CreateWindowExW(0, L"BUTTON", name, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 1, 1,
+        HWND row = CreateWindowExW(0, L"BUTTON", i18n::tr(name), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 1, 1,
             window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
         if (!row) return false;
         const auto previous = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(row, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(buttonProc)));
@@ -718,6 +761,7 @@ struct GameOverlay::View {
         return true;
     }
     bool syncOptionRows(const std::vector<int>& next) {
+        cachedEditorWidth=0;
         std::vector<int> added;
         for (int id : next)
             if (!GetDlgItem(window, id)) {
@@ -733,7 +777,7 @@ struct GameOverlay::View {
                 removeRow(id);
         items = next;
         for (int id : next)
-            SetDlgItemTextW(window, id, subLabel(id));
+            SetDlgItemTextW(window, id, i18n::tr(subLabel(id)));
         return true;
     }
     std::vector<int> nextFields() const {
@@ -890,6 +934,7 @@ struct GameOverlay::View {
         else {
             const HWND host = owner, sender = window;
             if (spec->editor == EditorKind::text) {
+                if(SendMessageW(host,kPrepareTextField,id,0)!=0)return;
                 if (const auto* current = options.text(spec->id)) {
                     auto value = editOptionText(sender, *spec, *current);
                     if (value && IsWindow(sender) && IsWindow(host))
@@ -1129,7 +1174,7 @@ struct GameOverlay::View {
                             static_cast<unsigned>((col.hoverAlpha * contentAlpha * hAlpha) / 255.0f + 0.5f));
             }
             const float cy = (r.top + r.bottom) * 0.5f;
-            int labelOffset = 8, trail = 4;
+            int labelOffset = 8, trail = px(4);
             COLORREF textCol = (col.highContrast && (hov || foc)) ? col.onAccent : col.ink;
             if (t.kind == overlay::Kind::trigger) {
                 drawCheckbox(c, r.left + 11.5f * s, cy, s, checked(t.id), col, contentAlpha);
@@ -1140,8 +1185,8 @@ struct GameOverlay::View {
                     c.fillRound({r.left + px(8), static_cast<LONG>(cy) - px(3), r.left + px(15),
                                  static_cast<LONG>(cy) + px(4)},
                                 1.3f * s, col.amber, contentAlpha);
-                    trail = 29;
-                    c.text({r.right - px(trail), r.top, r.right - px(3), r.bottom}, L"停止", small, col.amber,
+                    trail = i18n::lookup?std::max(px(29),ui::textWidth(small,L"停止")+px(7)):px(29);
+                    c.text({r.right - trail, r.top, r.right - px(3), r.bottom}, L"停止", small, col.amber,
                            DT_SINGLELINE | DT_VCENTER | DT_RIGHT, contentAlpha);
                 } else {
                     if (commands.runningOneTime)
@@ -1150,7 +1195,7 @@ struct GameOverlay::View {
                                 contentAlpha);
                 }
             }
-            c.text({r.left + px(labelOffset), r.top, r.right - px(trail), r.bottom}, t.name, normal, textCol,
+            c.text({r.left + px(labelOffset), r.top, r.right - trail, r.bottom}, t.name, normal, textCol,
                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
 
             if (t.group != TaskGroup::none) {
@@ -1187,7 +1232,6 @@ struct GameOverlay::View {
                     c.setClip(accClip);
                     for (int j = 0; j < static_cast<int>(items.size()); ++j) {
                         const int oid = items[j];
-                        const auto* spec = optionSpec(static_cast<OptionId>(oid));
                         const RECT orow{box.left + pad, y + px(j * optHeight), box.right - pad,
                                         y + px((j + 1) * optHeight)};
                         HWND ob = GetDlgItem(window, static_cast<int>(oid));
@@ -1203,31 +1247,13 @@ struct GameOverlay::View {
                             c.line(ckX - 0.6f * s, ocy + 2.4f * s, ckX + 3.0f * s, ocy - 2.2f * s, 1.3f * s, col.accent, contentAlpha);
                         }
                         const COLORREF oc = (col.highContrast && (ohov || ofoc)) ? col.onAccent : col.ink;
-                        std::wstring value;
                         if (oid == overlay::backId) {
                             const float x = orow.left + 12 * s;
                             c.line(x + s, ocy - 3 * s, x - 2 * s, ocy, s, col.accent, contentAlpha);
                             c.line(x - 2 * s, ocy, x + s, ocy + 3 * s, s, col.accent, contentAlpha);
-                        } else if (oid >= overlay::groupFirst)
-                            value = L"›";
-                        else if (spec && !spec->isToggle()) {
-                            if (spec->editor == EditorKind::choice)
-                                value = optionChoiceLabel(spec->id, options.get(spec->id));
-                            else if (spec->editor == EditorKind::text) {
-                                const auto* current = options.text(spec->id);
-                                value = current && !current->empty() ? L"已设置" : L"编辑";
-                            } else if (spec->id == OptionId::GameExecutable &&
-                                       !options.gameExecutable.empty()) {
-                                const auto slash = options.gameExecutable.find_last_of(L"\\/");
-                                value =
-                                    options.gameExecutable.substr(slash == std::wstring::npos ? 0 : slash + 1);
-                            } else if (spec->editor == EditorKind::command)
-                                value = L"›";
-                            else
-                                value = optionNumberText(*spec, options.get(spec->id));
                         }
-                        const int trailing =
-                            value.empty() ? 0 : std::min(px(55), ui::textWidth(small, value.c_str()) + px(8));
+                        const auto value=fieldValue(oid);
+                        const int trailing=detailWidth(value);
                         if (trailing) {
                             c.text({orow.right - trailing, orow.top, orow.right - px(6), orow.bottom},
                                    value.c_str(), small, oc,
@@ -1746,6 +1772,8 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
     if (!view_) return;
     auto& v = *view_;
     bool changed = v.paused != paused || v.lockKey != lockKeyAvailable || v.pauseKey != pauseKeyAvailable;
+    changed |= v.options.uiLanguage != options.uiLanguage;
+    v.options.uiLanguage=options.uiLanguage;
     changed |= v.commands.runningOneTime != commands.runningOneTime || v.commands.launchingGame!=commands.launchingGame;
     const bool hostPageChanged = commands.page != v.commands.page;
     const bool debugChanged = commands.debug != v.commands.debug;
@@ -1767,6 +1795,7 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
         }
     }
     if (v.editing) {
+        changed |= v.options.uiLanguage!=options.uiLanguage;
         if (v.expanded) {
             for (int id : v.items)
                 if (const auto* spec = optionSpec(static_cast<OptionId>(id))) {
@@ -1779,7 +1808,7 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
         }
         v.options = options;
         if (v.window &&
-            ((hostPageChanged && v.page != commands.page) || (debugChanged && v.page == PanelPage::daily))) {
+            ((hostPageChanged && v.page != commands.page) || (debugChanged && v.page != PanelPage::triggers))) {
             v.selectPage(hostPageChanged ? commands.page : v.page, commands.debug, false);
             changed = true;
         }
@@ -1799,6 +1828,7 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
     if (!changed || !v.window) return;
 
     v.setNames();
+    if(v.editing && !IsRectEmpty(&v.work))v.position(v.work,true);
     v.resetIdleTimer();
     if (becamePaused) v.triggerPulse(1);
 

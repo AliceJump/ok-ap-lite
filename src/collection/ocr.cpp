@@ -1,6 +1,7 @@
 #include "ocr.h"
 #include "ocr_model.h"
 #include "rules.h"
+#include "requirements.h"
 
 #include <algorithm>
 #include <atomic>
@@ -215,6 +216,10 @@ OcrResult GameOcr::read(Image source, CollectionLanguage lang, double scale) {
     }
     if (!same(state.inFlight) && std::none_of(state.pending.begin(), state.pending.end(), same) &&
         state.pending.size() < 12) {
+        if(!state.activeModel || !state.activeModel->supports(lang)) {
+            const auto missing=collection::missingTextPacks(lang,false);
+            if(!missing.empty())return {OcrStatus::unavailable,{},L"请在组件管理中安装当前语言的文字识别引擎和模型。"};
+        }
         state.pending.push_back(std::make_shared<Crop>(source, lang, scale));
         state.unload = false;
         if (!state.running) {

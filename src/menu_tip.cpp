@@ -1,4 +1,5 @@
 #include "menu_tip.h"
+#include "i18n/text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -132,6 +133,8 @@ void HoverTip::stepFade() {
 }
 
 bool HoverTip::show(HWND row, POINT cursor, const wchar_t* text, const Palette& colors, bool fadeIn) {
+    const i18n::Label label(text);
+    text=label.get();
     hide();
     if (!row || !text || !*text || !IsWindowVisible(row)) return false;
     WNDCLASSW wc{};

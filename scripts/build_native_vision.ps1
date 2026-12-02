@@ -77,7 +77,16 @@ if ($LASTEXITCODE) { throw 'Native vision build failed.' }
 $dll = Join-Path $out 'okap-vision.dll'
 $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
 $identity = Join-Path $include 'vision_build_id.h'
-$define = '#define OKAP_VISION_BUILD_ID L"' + $hash + '"'
+$bytes = (Get-Item -LiteralPath $dll).Length
+$define = @('#pragma once', ('#define OKAP_VISION_BUILD_ID L"' + $hash + '"'),
+            ('#define OKAP_VISION_SHA256 "' + $hash + '"'), ('#define OKAP_VISION_BYTES ' + $bytes + 'ULL')) -join [Environment]::NewLine
 if (!(Test-Path -LiteralPath $identity) -or (Get-Content -LiteralPath $identity -Raw).TrimEnd() -ne $define) {
     Set-Content -LiteralPath $identity -Value $define -Encoding ascii
 }
+$package = Join-Path $out 'component-input/vision'
+$notices = Join-Path $package 'licenses'
+$null = New-Item -ItemType Directory -Force -Path $notices
+Copy-Item -LiteralPath $dll -Destination (Join-Path $package 'okap-vision.dll') -Force
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $package 'LICENSE.txt') -Force
+Get-ChildItem -File -LiteralPath (Join-Path $root 'src/jenga/vision/licenses') -Filter '*.txt' |
+    Copy-Item -Destination $notices -Force

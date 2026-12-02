@@ -31,6 +31,8 @@ inline std::vector<Entry> pageEntries(PanelPage page, bool debug) {
     } else {
         for (const auto& t : panel::management)
             result.push_back({t.id, t.name, t.name, t.help, t.group, Kind::management});
+        if(debug)for(const auto& t:panel::debugManagement)
+            result.push_back({t.id,t.name,t.name,t.help,t.group,Kind::management});
     }
     return result;
 }

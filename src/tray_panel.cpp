@@ -1,4 +1,5 @@
 #include "tray_panel.h"
+#include "i18n/text.h"
 #include "panel_catalog.h"
 #include "option_editor.h"
 #include "menu_surface.h"
@@ -91,6 +92,7 @@ const TaskEntry* taskForRow(int id) {
 const panel::PageItem* extraItem(int id) {
     for(const auto& item:panel::dailyItems) if(item.id==id) return &item;
     for(const auto& item:panel::management) if(item.id==id) return &item;
+    for(const auto& item:panel::debugManagement) if(item.id==id) return &item;
     return nullptr;
 }
 TaskGroup groupFor(int id) {
@@ -101,12 +103,16 @@ TaskGroup groupFor(int id) {
 bool hasOptions(int id) { return groupFor(id)!=TaskGroup::none; }
 int bodyCount() {
     if(page==PanelPage::daily) return commands.debug ? static_cast<int>(std::size(panel::dailyItems)) : 4;
-    if(page==PanelPage::manage) return static_cast<int>(std::size(panel::management));
+    if(page==PanelPage::manage)
+        return static_cast<int>(std::size(panel::management)+(commands.debug?std::size(panel::debugManagement):0));
     return taskRows;
 }
 int bodyId(int i) {
     if(page==PanelPage::daily) return panel::dailyItems[i].id;
-    if(page==PanelPage::manage) return panel::management[i].id;
+    if(page==PanelPage::manage) {
+        constexpr int ordinary=static_cast<int>(std::size(panel::management));
+        return i<ordinary ? panel::management[i].id : panel::debugManagement[i-ordinary].id;
+    }
     return dialogRow+i;
 }
 bool isJob(int id) { return id>=firstDailyId && id<firstDailyId+static_cast<int>(std::size(panel::dailyItems)); }
@@ -146,7 +152,7 @@ int idAt(const Popup& pane, int index) {
     return sideMode==SideMode::options ? static_cast<int>(sideItems[index]) : choiceRows[index];
 }
 
-const wchar_t* rowText(int id) {
+const wchar_t* sourceRowText(int id) {
     if(id==static_cast<int>(OptionId::LaunchGame) && commands.launchingGame) return L"取消启动";
     if(id==firstPageId) return categoryNames[static_cast<int>(page)];
     if(id==sideBackId) return L"返回";
@@ -163,11 +169,14 @@ const wchar_t* rowText(int id) {
     return optionSpec(static_cast<OptionId>(id))->label;
 }
 
+const wchar_t* rowText(int id) { return i18n::tr(sourceRowText(id)); }
+
 const wchar_t* commandHelp(const wchar_t* description, bool shortcutAvailable, const wchar_t* shortcut) {
-    static wchar_t helpText[120];
-    std::swprintf(helpText, std::size(helpText), L"%ls%ls", description,
-                  shortcutAvailable ? shortcut : L"快捷键不可用，可直接使用此菜单。");
-    return helpText;
+    static std::wstring helpText;
+    helpText=i18n::tr(description);
+    if(i18n::lookup) helpText+=L" ";
+    helpText+=i18n::tr(shortcutAvailable ? shortcut : L"快捷键不可用，可直接使用此菜单。");
+    return helpText.c_str();
 }
 
 const wchar_t* rowHelp(int id) {
@@ -420,6 +429,14 @@ int measureWidth(const Popup& pane) {
             const int extra=t.group==TaskGroup::none ? 38 : 35+splitWidth;
             maxRowW=std::max(maxRowW,ui::textWidth(pane.font,t.name)+px(pane.hwnd,extra));
         }
+        if(i18n::lookup) {
+            auto include=[&](const panel::PageItem& row) {
+                maxRowW=std::max(maxRowW,ui::textWidth(pane.font,row.name)+px(pane.hwnd,hasOptions(row.id)?35+splitWidth:38));
+            };
+            const std::size_t visible=commands.debug?std::size(panel::dailyItems):4;
+            for(std::size_t i=0;i<visible;++i)include(panel::dailyItems[i]);
+            for(const auto& row:panel::management)include(row);
+        }
     }
     const int n = count(pane);
     for (int i = 0; i < n; ++i) {
@@ -433,6 +450,10 @@ int measureWidth(const Popup& pane) {
             const auto* spec = optionSpec(static_cast<OptionId>(id));
             const int extra = hasOptions(id) ? (35 + splitWidth) : (spec && !spec->isToggle() ? 68 : 38);
             maxRowW = std::max(maxRowW, labelW + px(pane.hwnd, extra));
+            if(i18n::lookup && spec && spec->editor==EditorKind::choice) {
+                const auto* name=optionChoiceLabel(spec->id,options.get(spec->id));
+                maxRowW=std::max(maxRowW,labelW+ui::textWidth(pane.smallFont,name)+px(pane.hwnd,43));
+            }
         }
     }
     if (&pane == &root && *status) {
@@ -440,7 +461,7 @@ int measureWidth(const Popup& pane) {
     } else if (&pane != &root && *note(pane)) {
         maxRowW = std::max(maxRowW, ui::textWidth(pane.smallFont ? pane.smallFont : pane.font, note(pane)) + px(pane.hwnd, 26));
     }
-    return std::clamp(maxRowW, px(pane.hwnd, minMenuWidth), px(pane.hwnd, maxMenuWidth));
+    return std::clamp(maxRowW, px(pane.hwnd, minMenuWidth), px(pane.hwnd, i18n::lookup?320:maxMenuWidth));
 }
 
 void place(Popup& pane, bool holdPosition = false) {
@@ -492,6 +513,17 @@ void revealRow(HWND button) {
     MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&r), 2);
     Popup& pane = parent == root.hwnd ? root : side;
     if (pane.viewportHeight >= px(parent, height(pane))) return;
+    if (&pane==&root) {
+        RECT client{};GetClientRect(parent,&client);
+        const auto available=taskViewport(client);
+        for(int i=0;i<bodyCount();++i)if(bodyId(i)==GetDlgCtrlID(button)){
+            const auto logical=rowBounds(root,i,client.right);
+            if(logical.top<available.top)scrollTo(root,root.scroll+logical.top-available.top);
+            else if(logical.bottom>available.bottom)scrollTo(root,root.scroll+logical.bottom-available.bottom);
+            break;
+        }
+        return;
+    }
     if (r.top < 0) scrollTo(pane, pane.scroll + r.top);
     else if (r.bottom > pane.viewportHeight) scrollTo(pane, pane.scroll + r.bottom - pane.viewportHeight);
 }
@@ -561,7 +593,9 @@ void navigate(HWND w, WPARAM key) {
     if (key == VK_HOME) i = 0;
     else if (key == VK_END) i = n - 1;
     else i = (i + (key == VK_UP ? -1 : 1) + n) % n;
-    SetFocus(GetDlgItem(pane.hwnd, idAt(pane, i)));
+    HWND next=GetDlgItem(pane.hwnd,idAt(pane,i));
+    revealRow(next);
+    SetFocus(next);
 }
 
 LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
@@ -932,6 +966,7 @@ void choose(HWND w, int id) {
             if(!values.empty()) changeChoiceView(values[0].group ? SideMode::groups : SideMode::values);
         } else if (spec->isToggle()) SendMessageW(host, kPanelOption, id, !checked(id));
         else {
+            if(spec->editor==EditorKind::text && SendMessageW(host,kPrepareTextField,id,0)) return;
             editingNumber = true;
             stopLeaveTimer();
             cancelHelp();
@@ -1210,6 +1245,7 @@ void hideTrayPanel() {
 
 void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed, const TaskOptions& settings,
                      PanelCommands current) {
+    const bool languageChanged=options.uiLanguage!=settings.uiLanguage;
     const bool hadNote = *note(side) != 0, priorPinned = pinned, hadStatus = *status != 0;
     const bool overlayChanged = commands.overlayEnabled != current.overlayEnabled ||
         commands.overlayEditing != current.overlayEditing || commands.lockKeyAvailable != current.lockKeyAvailable;
@@ -1221,6 +1257,16 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
     commands = current;
     parseStatus(title);
     if (!root.hwnd) return;
+    if(languageChanged) {
+        cancelHelp();
+        for(auto* pane:{&root,&side}) if(pane->hwnd) {
+            for(int i=0;i<count(*pane);++i) {
+                const int id=idAt(*pane,i);
+                SetDlgItemTextW(pane->hwnd,id,rowText(id));
+            }
+        }
+        SetDlgItemTextW(root.hwnd,firstPageId,rowText(firstPageId));
+    }
 
     bool sideRowsChanged = false;
     if (side.hwnd && sideMode==SideMode::options) {

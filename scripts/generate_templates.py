@@ -158,12 +158,14 @@ def generate():
 
 
 if __name__ == "__main__":
+    from generate_login_markers import generate as generate_login_markers
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     output = parser.parse_args().output
     generated = generate()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(generated, encoding="ascii")
+    generate_login_markers(output.parent / "login_markers.inc")
     fixes = sorted(p for p in (TEMPLATES.parent / "ocr_fix").iterdir() if p.suffix.lower() in (".json", ".json5"))
     sources = ["constexpr const char* bundledFixes[] = {"]
     for path in fixes:

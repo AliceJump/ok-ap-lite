@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "components/catalog.h"
 #include <cstring>
 #include <utility>
 
@@ -20,11 +21,15 @@ class VisionModule {
     ~VisionModule() { reset(); }
     VisionModule(const VisionModule&) = delete;
     VisionModule& operator=(const VisionModule&) = delete;
-    VisionModule(VisionModule&& from) noexcept : library_(std::exchange(from.library_, nullptr)) {}
+    VisionModule(VisionModule&& from) noexcept
+        : library_(std::exchange(from.library_, nullptr)), pinned_(std::exchange(from.pinned_, INVALID_HANDLE_VALUE)),
+          lease_(std::move(from.lease_)) {}
     VisionModule& operator=(VisionModule&& from) noexcept {
         if (this != &from) {
             reset();
             library_ = std::exchange(from.library_, nullptr);
+            pinned_ = std::exchange(from.pinned_, INVALID_HANDLE_VALUE);
+            lease_ = std::move(from.lease_);
         }
         return *this;
     }
@@ -41,6 +46,8 @@ class VisionModule {
 
   private:
     HMODULE library_{};
+    HANDLE pinned_{INVALID_HANDLE_VALUE};
+    components::Lease lease_;
 };
 
 } // namespace lite

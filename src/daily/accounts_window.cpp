@@ -1,4 +1,6 @@
 #include "accounts_window.h"
+#include "../i18n/text.h"
+#include "../i18n/layout.h"
 #include <algorithm>
 #include <memory>
 
@@ -48,16 +50,17 @@ struct View {
     }
     HWND item(int id) const { return GetDlgItem(window, id); }
     int selected(int id) const { return static_cast<int>(SendDlgItemMessageW(window, id, CB_GETCURSEL, 0, 0)); }
-    void note(const wchar_t* text) { SetWindowTextW(item(message), text); }
+    void note(const wchar_t* text) { SetWindowTextW(item(message), i18n::tr(text)); }
     int px(int v) const { return MulDiv(v, dpi, 96); }
     bool add(int id, const wchar_t* cls, const wchar_t* name, DWORD style, DWORD ex = 0) {
-        return CreateWindowExW(ex, cls, name, WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, window,
+        return CreateWindowExW(ex, cls, i18n::tr(name), WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, window,
                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr),
                                nullptr) != nullptr;
     }
     bool combo(int id) { return add(id, L"COMBOBOX", L"", WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWNLIST); }
     void entry(int id, const std::wstring& text) {
-        SendDlgItemMessageW(window, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+        const auto* label=id==accountCombo ? text.c_str() : i18n::tr(text.c_str());
+        SendDlgItemMessageW(window, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
     }
     void redrawFont() {
         NONCLIENTMETRICSW m{};
@@ -106,7 +109,7 @@ struct View {
         dirty = false;
         const auto fields = rows(previousGroup);
         SetWindowTextW(item(sectionLabel),
-                       fields.empty() ? L"此任务沿用全局设置。" : L"勾选需要为本账号覆盖的设置");
+                       i18n::tr(fields.empty() ? L"此任务沿用全局设置。" : L"勾选需要为本账号覆盖的设置"));
         for (int i = 0; i < 3; ++i) {
             const bool show = i < static_cast<int>(fields.size());
             ShowWindow(item(flags + i), show ? SW_SHOW : SW_HIDE);
@@ -115,7 +118,7 @@ struct View {
                 continue;
             const auto& row = fields[i];
             const int ci = values + i;
-            SetWindowTextW(item(flags + i), row.label);
+            SetWindowTextW(item(flags + i), i18n::tr(row.label));
             SendDlgItemMessageW(window, ci, CB_RESETCONTENT, 0, 0);
             bool override = false;
             int sel = 0;
@@ -161,7 +164,7 @@ struct View {
             if (std::find(ids.begin(), ids.end(), a.id) != ids.end())
                 return;
             ids.push_back(a.id);
-            entry(accountCombo, a.username + (listed ? L"" : L"（已有覆盖）"));
+            entry(accountCombo, a.username + (listed ? L"" : i18n::tr(L"（已有覆盖）")));
         };
         for (const auto& a : store.ordered())
             push(a, true);
@@ -208,12 +211,13 @@ struct View {
             MoveWindow(item(id), px(x), px(y), std::max(1, px(width)), std::max(1, px(height)), TRUE);
         };
         const int listHeight = std::clamp(h - 302, 50, 140);
-        place(listCaption, pad, 7, 200, 23);
-        place(listSave, w - pad - 80, 6, 80, 25);
+        const int listButton=std::min(w/2,i18n::captionWidth(item(listSave),80,18));
+        place(listCaption, pad, 7, w-2*pad-listButton-8, 23);
+        place(listSave, w - pad - listButton, 6, listButton, 25);
         place(listEdit, pad, 37, w - 2 * pad, listHeight);
         const int y = listHeight + 50, halfw = (w - 2 * pad - 10) / 2;
-        place(accountCaption, pad, y, 48, 22);
-        place(taskCaption, pad + halfw + 10, y, 48, 22);
+        place(accountCaption, pad, y, halfw, 22);
+        place(taskCaption, pad + halfw + 10, y, halfw, 22);
         place(accountCombo, pad, y + 24, halfw, 250);
         place(taskCombo, pad + halfw + 10, y + 24, halfw, 150);
         place(sectionLabel, pad, y + 60, w - 2 * pad, 23);
@@ -239,8 +243,8 @@ struct View {
             return;
         }
         refresh(true);
-        const auto result = L"账号列表已保存。新增 " + std::to_wstring(changes.created) + L" 个，复用 " +
-                            std::to_wstring(changes.reused) + L" 个。";
+        const auto result = i18n::format(L"账号列表已保存。新增 {0} 个，复用 {1} 个。",
+                                         {std::to_wstring(changes.created),std::to_wstring(changes.reused)});
         note(result.c_str());
     }
     bool savePrevious(int command) {
@@ -393,11 +397,11 @@ HWND showAccountsWindow(HWND owner, AccountStore& store, const DailyOptions& def
     MONITORINFO monitor{sizeof(MONITORINFO), {}, {}, 0};
     GetMonitorInfoW(MonitorFromPoint(pos, MONITOR_DEFAULTTOPRIMARY), &monitor);
     const int d = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
-    const int w = std::min<int>(monitor.rcWork.right - monitor.rcWork.left, MulDiv(540, d, 96));
+    const int w = std::min<int>(monitor.rcWork.right - monitor.rcWork.left, MulDiv(i18n::lookup?660:540, d, 96));
     const int h = std::min<int>(monitor.rcWork.bottom - monitor.rcWork.top, MulDiv(480, d, 96));
     view = std::make_unique<View>(store, defaults, commission, claim);
     HWND window = CreateWindowExW(
-        WS_EX_CONTROLPARENT, className, L"账号配置 · ok-ap", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        WS_EX_CONTROLPARENT, className, i18n::Label(L"账号配置 · ok-ap").get(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         (monitor.rcWork.left + monitor.rcWork.right - w) / 2, (monitor.rcWork.top + monitor.rcWork.bottom - h) / 2,
         w, h, owner, nullptr, wc.hInstance, view.get());
     if (!window) {

@@ -1,0 +1,91 @@
+source	en	ja	ko	es	zh-TW
+每天	Daily	毎日	매일	Cada día	每天
+每周一	Every Monday	毎週月曜	매주 월요일	Cada lunes	每週一
+每月 1 日	1st of each month	毎月1日	매월 1일	El día 1 de cada mes	每月 1 日
+单次	Once	1回のみ	한 번	Una vez	單次
+自定义间隔	Custom interval	間隔を指定	사용자 지정 간격	Intervalo personalizado	自訂間隔
+停用	Disable	無効化	비활성화	Desactivar	停用
+启用	Enable	有効化	활성화	Activar	啟用
+刷新	Refresh	更新	새로 고침	Actualizar	重新整理
+执行频率	Frequency	頻度	실행 빈도	Frecuencia	執行頻率
+开始时间	Start time	開始時刻	시작 시간	Hora de inicio	開始時間
+间隔天数	Days apart	間隔日数	간격(일)	Días de intervalo	間隔天數
+间隔小时	Hours apart	間隔時間	간격(시간)	Horas de intervalo	間隔小時
+执行时限（小时，0 表示不限）	Time limit in hours (0 = unlimited)	制限時間（時、0 は無制限）	시간 제한(시간, 0은 무제한)	Límite en horas (0 = sin límite)	執行時限（小時，0 表示不限）
+完成后退出程序	Exit when finished	完了時に終了	완료 후 종료	Salir al terminar	完成後結束程式
+后台启动	Start headless	画面なしで起動	화면 없이 시작	Iniciar sin interfaz	背景啟動
+新增计划	New schedule	新規予約	일정 추가	Nuevo horario	新增排程
+更新所选	Update selected	選択項目を更新	선택 항목 갱신	Actualizar selección	更新所選
+删除	Delete	削除	삭제	Eliminar	刪除
+请输入有效的时间、间隔和时限。	Enter a valid time, interval and time limit.	正しい時刻、間隔、制限時間を入力してください。	올바른 시간, 간격 및 제한을 입력하세요.	Introduce una hora, un intervalo y un límite válidos.	請輸入有效的時間、間隔與時限。
+删除所选的定时日常计划？	Delete the selected schedule?	選択した予約を削除しますか？	선택한 일정을 삭제할까요?	¿Eliminar el horario seleccionado?	刪除所選的日常排程？
+计划已删除。	Schedule deleted.	予約を削除しました。	일정을 삭제했습니다.	Horario eliminado.	已刪除排程。
+计划已更新。	Schedule updated.	予約を更新しました。	일정을 갱신했습니다.	Horario actualizado.	已更新排程。
+其他计划（只读）	Other schedule (read-only)	別の予約（読み取り専用）	다른 일정(읽기 전용)	Otro horario (solo lectura)	其他排程（唯讀）
+下次	Next	次回	다음	Próxima	下次
+上次	Last	前回	이전	Anterior	上次
+结果	Result	結果	결과	Resultado	結果
+只读	Read-only	読み取り専用	읽기 전용	Solo lectura	唯讀
+运行中	Running	実行中	실행 중	En ejecución	執行中
+已禁用	Disabled	無効	비활성화됨	Desactivado	已停用
+等待中	Waiting	待機中	대기 중	Esperando	等待中
+未知	Unknown	不明	알 수 없음	Desconocido	未知
+高级任务	Advanced tasks	追加タスク	고급 작업	Tareas avanzadas	進階任務
+复杂图像识别	Image recognition	画像認識	이미지 인식	Reconocimiento de imágenes	複雜影像辨識
+文字检测与推理引擎	OCR engine	文字認識エンジン	문자 인식 엔진	Motor de OCR	文字偵測與推論引擎
+中文、日文及拉丁文字识别	Chinese, Japanese and Latin OCR	中国語・日本語・ラテン文字の認識	중국어·일본어·라틴 문자 인식	OCR chino, japonés y latino	中、日及拉丁文字辨識
+韩文识别	Korean OCR	韓国語の文字認識	한글 인식	OCR coreano	韓文辨識
+名称匹配规则	Name matching rules	名前の照合ルール	이름 매칭 규칙	Reglas de nombres	名稱比對規則
+其他界面语言	Interface languages	表示言語	표시 언어	Idiomas de interfaz	其他介面語言
+安装所需组件后继续使用「{0}」。	Install the required components to use {0}.	必要なコンポーネントをインストールすると「{0}」を使えます。	{0} 사용에 필요한 구성 요소를 설치하세요.	Instala los componentes necesarios para usar {0}.	安裝所需元件後即可使用「{0}」。
+已选 {0} 项，共 {1}。	Selected {0} · {1} total.	{0} 件を選択、合計 {1}。	선택 {0}개 · 총 {1}.	Selección: {0} · Total: {1}.	已選 {0} 項，共 {1}。
+选择要安装的功能组件。	Choose the components to install.	インストールするコンポーネントを選択します。	설치할 구성 요소를 선택하세요.	Elige los componentes que quieres instalar.	選擇要安裝的功能元件。
+已安装	Installed	インストール済み	설치됨	Instalado	已安裝
+选择组件包（其他所需组件可放在同一目录）	Choose a package from the folder containing the required components	必要なコンポーネントがあるフォルダーからパッケージを選択	필요한 구성 요소가 있는 폴더에서 패키지 선택	Elige un paquete de la carpeta con los componentes necesarios	在含有所需元件的資料夾中選擇元件套件
+这个组件包不属于当前主程序版本。	This package belongs to a different app version.	このパッケージは別のバージョン向けです。	현재 버전용 패키지가 아닙니다.	Este paquete corresponde a otra versión.	此元件套件不適用於目前版本。
+请在所选组件中选择一个对应文件。	Choose a package for a selected component.	選択したコンポーネントに対応するファイルを指定してください。	선택한 구성 요소의 패키지 파일을 지정하세요.	Elige un paquete de uno de los componentes seleccionados.	請選擇所選元件對應的檔案。
+未找到对应的组件包	Package not found	対応するパッケージがありません	패키지를 찾을 수 없음	No se encontró el paquete	找不到對應的元件套件
+所选组件已安装。	Selected components installed.	選択したコンポーネントをインストールしました。	선택한 구성 요소를 설치했습니다.	Componentes seleccionados instalados.	已安裝所選元件。
+无法开始组件安装。	Could not start installation.	インストールを開始できません。	설치를 시작할 수 없습니다.	No se pudo iniciar la instalación.	無法開始安裝元件。
+取消安装	Cancel install	中止	설치 취소	Cancelar	取消安裝
+正在安装并核对文件…	Installing and verifying files…	ファイルをインストールして検証しています…	파일 설치 및 확인 중…	Instalando y verificando archivos…	正在安裝並驗證檔案…
+本地安装	Install from file	ファイルから	파일에서 설치	Desde archivo	本機安裝
+移除	Remove	削除	제거	Quitar	移除
+安装所选	Install	インストール	설치	Instalar	安裝所選
+移除以下组件并释放本机空间？	Remove these components and free disk space?	以下のコンポーネントを削除して空き容量を増やしますか？	다음 구성 요소를 제거하고 공간을 확보할까요?	¿Quitar estos componentes y liberar espacio?	移除以下元件並釋放磁碟空間？
+移除组件	Remove components	コンポーネントを削除	구성 요소 제거	Quitar componentes	移除元件
+所选组件已移除。	Components removed.	選択したコンポーネントを削除しました。	구성 요소를 제거했습니다.	Componentes eliminados.	已移除所選元件。
+组件安装失败。	Installation failed.	インストールに失敗しました。	설치에 실패했습니다.	Error al instalar.	元件安裝失敗。
+正在取消安装…	Cancelling installation…	インストールを中止しています…	설치 취소 중…	Cancelando instalación…	正在取消安裝…
+账号列表已保存。新增 {0} 个，复用 {1} 个。	Accounts saved. Added {0}, reused {1}.	アカウントを保存しました。新規 {0} 件、再利用 {1} 件。	계정을 저장했습니다. 새 계정 {0}개, 기존 계정 {1}개.	Cuentas guardadas. Nuevas: {0}; reutilizadas: {1}.	已儲存帳號清單。新增 {0} 個，沿用 {1} 個。
+浮层偏好保存失败	Could not save HUD settings	HUD 設定を保存できません	HUD 설정 저장 실패	No se pudieron guardar los ajustes del HUD	浮層偏好儲存失敗
+浮层位置保存失败	Could not save HUD position	HUD の位置を保存できません	HUD 위치 저장 실패	No se pudo guardar la posición del HUD	浮層位置儲存失敗
+冲刺监听不可用	Sprint listener unavailable	ダッシュ入力を監視できません	질주 입력 감지 불가	Detección de esprint no disponible	無法監聽衝刺輸入
+浮层暂时无法显示	HUD unavailable	HUD を表示できません	HUD 표시 불가	HUD no disponible	暫時無法顯示浮層
+请以管理员运行	Run as administrator	管理者として実行してください	관리자 권한으로 실행하세요	Ejecuta como administrador	請以系統管理員身分執行
+请设为 16:9 窗口	Use a 16:9 window	16:9 のウィンドウにしてください	16:9 창으로 설정하세요	Usa una ventana 16:9	請設為 16:9 視窗
+（已暂停）	 (paused)	（一時停止）	 (일시 정지)	 (en pausa)	（已暫停）
+（编辑浮层）	 (editing HUD)	（HUD 編集中）	 (HUD 편집 중)	 (editando HUD)	（編輯浮層）
+ · 快捷键不可用	 · Shortcut unavailable	 · ショートカット無効	 · 단축키 사용 불가	 · Atajo no disponible	 · 快速鍵無法使用
+高级任务组件校验失败，请重新安装	Runtime verification failed. Reinstall the component.	追加タスクのファイルを検証できません。再インストールしてください。	고급 구성 요소 확인 실패. 다시 설치하세요.	Error al verificar el componente. Vuelve a instalarlo.	進階任務元件驗證失敗，請重新安裝
+已取消启动	Launch cancelled	起動をキャンセルしました	실행 취소됨	Inicio cancelado	已取消啟動
+游戏程序路径未保存	Game path not saved	ゲームのパスを保存できません	게임 경로 미저장	Ruta del juego sin guardar	遊戲程式路徑未儲存
+任务已停止	Task stopped	タスクを停止しました	작업 중지됨	Tarea detenida	任務已停止
+一次性任务	One-time task	単発タスク	일회성 작업	Tarea puntual	單次任務
+游戏启动失败	Game launch failed	ゲームを起動できません	게임 실행 실패	No se pudo iniciar el juego	遊戲啟動失敗
+正在导出诊断日志	Exporting diagnostics	診断ログを出力中	진단 로그 내보내는 중	Exportando diagnóstico	正在匯出診斷紀錄
+导出诊断日志	Export diagnostic logs	診断ログを出力	진단 로그 내보내기	Exportar diagnóstico	匯出診斷紀錄
+无法开始导出日志	Could not start exporting logs	ログの出力を開始できません	로그 내보내기 시작 실패	No se pudo iniciar la exportación	無法開始匯出紀錄
+恢复已启用的高级任务	Resume enabled advanced tasks	有効な追加タスクを再開	활성화한 고급 작업 재개	Reanudar tareas avanzadas	恢復已啟用的進階任務
+线程诊断已保存	Thread dump saved	スレッド情報を保存しました	스레드 진단 저장됨	Diagnóstico de hilos guardado	已儲存執行緒診斷
+线程诊断保存失败	Could not save thread dump	スレッド情報を保存できません	스레드 진단 저장 실패	No se pudo guardar el diagnóstico de hilos	無法儲存執行緒診斷
+任务已到达计划时限	Scheduled time limit reached	予約の制限時間に達しました	예약 시간 제한 도달	Límite de tiempo alcanzado	已達排程時限
+诊断日志已导出	Diagnostic logs exported	診断ログを出力しました	진단 로그 내보내기 완료	Registros exportados	已匯出診斷紀錄
+诊断日志导出失败	Could not export diagnostic logs	診断ログを出力できません	진단 로그 내보내기 실패	No se pudieron exportar los registros	無法匯出診斷紀錄
+等待游戏超时	Timed out waiting for the game	ゲームの待機がタイムアウトしました	게임 대기 시간 초과	Tiempo de espera del juego agotado	等待遊戲逾時
+等待游戏窗口稳定	Waiting for the window to settle	ゲームウィンドウが安定するまで待機中	게임 창이 안정되기를 기다리는 중	Esperando que se estabilice la ventana	等待遊戲視窗穩定
+等待游戏画面	Waiting for the game frame	ゲーム画面を待機中	게임 화면 대기 중	Esperando la imagen del juego	等待遊戲畫面
+等待游戏登录界面	Waiting for the login screen	ログイン画面を待機中	로그인 화면 대기 중	Esperando el inicio de sesión	等待遊戲登入畫面
+游戏已就绪	Game ready	ゲームの準備完了	게임 준비됨	Juego listo	遊戲已就緒
+请选择游戏程序或手动打开游戏	Choose the game executable or start the game	ゲームの実行ファイルを選ぶかゲームを起動してください	게임 실행 파일을 선택하거나 게임을 실행하세요	Selecciona el ejecutable o inicia el juego	請選擇遊戲程式或手動開啟遊戲
+游戏启动失败或已超时	Game launch failed or timed out	ゲームを起動できないか、制限時間を超えました	게임 실행 실패 또는 시간 초과	Error o tiempo agotado al iniciar el juego	遊戲啟動失敗或已逾時

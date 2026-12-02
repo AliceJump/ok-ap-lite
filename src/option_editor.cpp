@@ -1,4 +1,5 @@
 #include "option_editor.h"
+#include "i18n/text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,7 +54,7 @@ LRESULT CALLBACK numberEdit(HWND edit, UINT message, WPARAM w, LPARAM l) {
 HWND control(HWND parent, DWORD ex, const wchar_t* type, const wchar_t* text, DWORD style, int id, RECT units) {
     MapDialogRect(parent, &units);
     auto child =
-        CreateWindowExW(ex, type, text, WS_CHILD | WS_VISIBLE | style, units.left, units.top,
+        CreateWindowExW(ex, type, i18n::tr(text), WS_CHILD | WS_VISIBLE | style, units.left, units.top,
                         units.right - units.left, units.bottom - units.top, parent,
                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
     if (child)
@@ -65,10 +66,10 @@ INT_PTR CALLBACK numberProc(HWND dlg, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_INITDIALOG) {
         auto* data = reinterpret_cast<NumberDialog*>(l);
         SetWindowLongPtrW(dlg, DWLP_USER, l);
-        SetWindowTextW(dlg, data->spec.label);
+        SetWindowTextW(dlg, i18n::tr(data->spec.label));
         const auto range = data->spec.max == maxSettingValue
-                               ? L"最小值  " + optionNumberText(data->spec, data->spec.min)
-                               : L"范围  " + optionNumberText(data->spec, data->spec.min) + L" – " +
+                               ? std::wstring(i18n::tr(L"最小值"))+L"  " + optionNumberText(data->spec, data->spec.min)
+                               : std::wstring(i18n::tr(L"范围"))+L"  " + optionNumberText(data->spec, data->spec.min) + L" – " +
                                      optionNumberText(data->spec, data->spec.max);
         control(dlg, 0, L"STATIC", range.c_str(), 0, -1, {8, 7, 167, 19});
         const DWORD numeric = data->spec.divisor == 1 && data->spec.min >= 0 ? ES_NUMBER : 0;
@@ -153,7 +154,7 @@ INT_PTR CALLBACK textProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_INITDIALOG) {
         auto* d = reinterpret_cast<TextDialog*>(l);
         SetWindowLongPtrW(dlg, DWLP_USER, l);
-        SetWindowTextW(dlg, d->spec.label);
+        SetWindowTextW(dlg, i18n::tr(d->spec.label));
         control(dlg, 0, L"STATIC", d->spec.description ? d->spec.description : L"", 0, -1, {8, 6, 228, 29});
         HWND edit = control(dlg, WS_EX_CLIENTEDGE, L"EDIT", L"",
                             WS_TABSTOP | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL, valueId,
@@ -195,7 +196,7 @@ INT_PTR CALLBACK textProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
         entered == d->shown ? d->value : lineEndings(entered, d->value.find(L'\r') != std::wstring::npos);
     if (d->validate)
         if (auto error = d->validate(value)) {
-            SetDlgItemTextW(dlg, errorId, error->c_str());
+            SetDlgItemTextW(dlg, errorId, i18n::tr(error->c_str()));
             SetFocus(edit);
             return TRUE;
         }

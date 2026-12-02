@@ -15,8 +15,8 @@ struct SelectedCapture {
 
 // selectCapture is a user-initiated foreground request. captureFresh runs on
 // the caller's worker; Image storage belongs to it until onFrame returns.
-SelectedCapture selectCapture(HWND preferred,const std::wstring& path,CaptureMode mode);
-FreshResult captureFresh(const SelectedCapture& request,const std::atomic<bool>& stop,
+SelectedCapture selectCapture(HWND preferred, const std::wstring& path, CaptureMode mode);
+FreshResult captureFresh(const SelectedCapture& request, const std::atomic<bool>& stop,
                          const Reader::Snapshot& onFrame);
 bool stillForeground(const SelectedCapture& request);
 
