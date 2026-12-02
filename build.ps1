@@ -190,6 +190,8 @@ try {
     & $pythonExe (Join-Path $root 'scripts/build_host.py') --variant starter @hostArgs --output (Join-Path $out 'ok-ap-tray.exe')
     if ($LASTEXITCODE) { throw 'Building the standalone tray program failed.' }
     if ($Test) {
+        & $pythonExe (Join-Path $root 'tests/components/distribution_paths_test.py') (Join-Path $out 'ok-ap-tray.exe') $packages
+        if ($LASTEXITCODE) { throw 'Minimal and portable component path checks failed.' }
         & $pythonExe -m unittest discover -s (Join-Path $root 'tests/tools') -p 'test_extract_maps.py'
         if ($LASTEXITCODE) { throw 'Map asset exporter regression failed.' }
         $env:OKAP_COMPONENT_HOME = Join-Path $out 'test-components'
@@ -281,4 +283,8 @@ try {
     $env:OKAP_COMPONENT_HOME = $originalComponentHome
     Pop-Location
 }
+$distributionArgs = @('--build-dir', $out)
+if ($ReleaseTag) { $distributionArgs += @('--tag', $ReleaseTag) }
+& $pythonExe (Join-Path $root 'scripts/build_distributions.py') @distributionArgs
+if ($LASTEXITCODE) { throw 'Building or verifying the offline full edition failed.' }
 Write-Output (Join-Path $out 'ok-ap-tray.exe')

@@ -46,23 +46,48 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v7.0.2
         with:
+          name: ok-ap-full-windows-x64
+          path: build/distributions/ok-ap-lite-${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}-full-windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        with:
           name: ok-ap-optional-components
           path: |
             build/components/*.okpkg
             build/components/components.json
             build/THIRD_PARTY_NOTICES.zip
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: ok-ap-release-measurement-objects
+          retention-days: 3
+          path: |
+            build/obj-runtime/*.obj
+            build/obj-starter/dialog.cpp.obj
+            build/obj-starter/star_link.cpp.obj
+            build/obj-starter/templates.cpp.obj
+            build/obj-starter/text_button.cpp.obj
+            build/include/*
+          if-no-files-found: error
 
   publish:
     needs: build
     if: github.ref_type == 'tag' && github.event_name == 'push'
     runs-on: windows-latest
+    concurrency:
+      group: publish-${{ github.repository }}-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Publish the verified starter and individual components
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Publish both verified editions and individual components
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
