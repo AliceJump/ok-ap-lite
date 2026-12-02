@@ -3,8 +3,10 @@
 #include "menu_motion.h"
 #include "menu_outside.h"
 #include "menu_tip.h"
+#include "ui_canvas.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cwchar>
 #include <iterator>
 #include <windowsx.h>
@@ -15,84 +17,132 @@ namespace {
 constexpr wchar_t rootClass[] = L"OkApTaskFlyout", sideClass[] = L"OkApTaskOptions";
 constexpr int dialogRow = 201, starRow = 202, pinRow = 104, exitRow = 105;
 constexpr int taskRows = static_cast<int>(std::size(trayTasks));
+constexpr int commandRows[]{kPanelPauseId, kPanelOverlayId, pinRow, exitRow};
 constexpr UINT closeInactive = WM_APP + 80, closeAfterLeave = 1, switchAfterHover = 2;
 constexpr UINT_PTR settleFocus = 3;
-constexpr UINT_PTR hoverHelpDelay = 4, hoverHelpExpiry = 5;
+constexpr UINT_PTR hoverHelpDelay = 4, hoverHelpExpiry = 5, rowAnim = 6;
 constexpr UINT helpDelayMs = 450, helpDurationMs = 30000;
-constexpr int inset = 4, menuWidth = 180, checkHitWidth = 24;
+constexpr int inset = 4, minMenuWidth = 96, maxMenuWidth = 180, splitWidth = 22;
 
 struct Popup {
     HWND hwnd{};
-    HFONT font{};
+    HFONT font{}, smallFont{};
     bool material{};
     int scroll{}, viewportHeight{};
     menu::Motion motion;
     menu::FrameBuffer frame;
 };
+
+struct PopAnim {
+    ULONGLONG started{};
+    bool active{};
+    bool on{};
+};
+
 Popup root, side;
 menu::OutsideClicks outside;
 menu::HoverTip help;
 HWND helpRow{};
-ULONGLONG helpDue{};
+ULONGLONG helpDue{}, helpHiddenAt{};
+POINT helpCursor{};
+bool helpFastReshow{};
 RECT trayIcon{};
 DWORD observeSince{};
 UINT_PTR watchSession{};
 bool observing{};
-HWND host{}, hot{}, pressedCheck{};
+HWND host{}, hot{}, pressedRow{};
 WNDPROC originalButton{};
 menu::Palette palette{};
 StarOptions options{};
 POINT rootAnchor{};
-bool pendingHover{};
+bool pendingHover{}, hotSplit{}, pressedSplit{}, splitClick{};
+ULONGLONG hotSince{};
+PopAnim pops[taskRows]{};
 TaskSwitches switches{};
-bool pinned{}, extended{}, keyboard{}, quickClick{}, touchRows{};
-wchar_t status[80]{}, feedback[56]{};
+PanelCommands commands{};
+bool pinned{}, keyboard{}, touchRows{};
+wchar_t status[80]{};
+menu::StatusTone statusTone{menu::StatusTone::muted};
 
 int px(HWND w, int dips) { return MulDiv(dips, GetDpiForWindow(w), 96); }
+
 const TaskEntry* taskForRow(int id) {
     const int index = id - dialogRow;
     return index >= 0 && index < taskRows ? &trayTasks[index] : nullptr;
 }
+
 int rowHeight() { return touchRows ? 40 : 26; }
+
+bool animationsAllowed() {
+    BOOL enabled = TRUE;
+    return !palette.highContrast && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled;
+}
 
 bool checked(int id) {
     if (const auto* task = taskForRow(id)) return switches.*task->enabled;
+    if (id == kPanelOverlayId) return commands.overlayEnabled;
+    if (id == kPanelPauseId) return commands.paused;
     if (id == pinRow) return pinned;
     return id != exitRow && options.get(static_cast<OptionId>(id));
 }
 
 int count(const Popup& pane) {
-    if (&pane == &root) return taskRows + (extended ? 2 : 0);
+    if (&pane == &root) return taskRows + static_cast<int>(std::size(commandRows));
     return static_cast<int>(visibleStarOptions.size());
 }
 
 int idAt(const Popup& pane, int index) {
     if (&pane == &root) {
         if (index < taskRows) return dialogRow + index;
-        return index == taskRows ? pinRow : exitRow;
+        return commandRows[index - taskRows];
     }
     return static_cast<int>(visibleStarOptions[index]);
 }
 
 const wchar_t* rowText(int id) {
     if (const auto* task = taskForRow(id)) return task->name;
-    if (id == pinRow) return L"固定面板";
-    if (id == exitRow) return L"退出 ok-ap";
+    if (id == kPanelOverlayId) {
+        if (!commands.overlayEnabled) return L"开浮层";
+        return commands.overlayEditing ? L"关浮层" : L"解锁";
+    }
+    if (id == kPanelPauseId) return commands.paused ? L"继续" : L"暂停";
+    if (id == pinRow) return L"固定";
+    if (id == exitRow) return L"退出";
     return optionSpec(static_cast<OptionId>(id))->label;
+}
+
+const wchar_t* commandHelp(const wchar_t* description, bool shortcutAvailable, const wchar_t* shortcut) {
+    static wchar_t helpText[120];
+    std::swprintf(helpText, std::size(helpText), L"%ls%ls", description,
+                  shortcutAvailable ? shortcut : L"快捷键不可用，可直接使用此菜单。");
+    return helpText;
 }
 
 const wchar_t* rowHelp(int id) {
     if (const auto* task = taskForRow(id)) return task->description;
+    if (id == kPanelOverlayId) {
+        const wchar_t* description = L"在游戏内打开半透明状态条，选择任务或调整设置。";
+        if (commands.overlayEnabled) description = commands.overlayEditing
+            ? L"关闭状态条并记住此选择。"
+            : L"解锁后可以拖动状态条、选择任务或调整设置。";
+        return commandHelp(description, commands.lockKeyAvailable, L"Ctrl+Alt+F10 可锁定或解锁。");
+    }
+    if (id == kPanelPauseId) return commandHelp(commands.paused ? L"恢复当前已开启任务的自动操作。"
+        : L"暂停所有任务的自动操作，保留每项任务的开关设置。", commands.pauseKeyAvailable, L"快捷键 Ctrl+Alt+F11。");
     if (id == pinRow) return L"固定后，切到其他窗口时面板也会保持显示。再点一次可取消固定。";
     if (id == exitRow) return L"退出托盘助手，停止所有正在运行的任务。";
     const auto* spec = optionSpec(static_cast<OptionId>(id));
     return spec && spec->visibleInMenu() ? spec->description : nullptr;
 }
 
-void cancelHelp() {
+void cancelHelp(bool clearReshow = true) {
+    if (clearReshow) {
+        helpHiddenAt = 0;
+        helpFastReshow = false;
+    }
     if (helpRow && root.hwnd) {
-        KillTimer(root.hwnd,hoverHelpDelay);
-        KillTimer(root.hwnd,hoverHelpExpiry);
+        KillTimer(root.hwnd, hoverHelpDelay);
+        KillTimer(root.hwnd, hoverHelpExpiry);
     }
     helpRow = nullptr;
     helpDue = 0;
@@ -101,11 +151,24 @@ void cancelHelp() {
 
 void scheduleHelp(HWND row) {
     if (row == helpRow) return;
-    cancelHelp();
+    const auto now = GetTickCount64();
+    const bool reshow = helpHiddenAt && (now - helpHiddenAt <= 180);
+    cancelHelp(true);
     if (!root.hwnd || !rowHelp(GetDlgCtrlID(row))) return;
     helpRow = row;
-    helpDue = GetTickCount64() + helpDelayMs;
-    if (!SetTimer(root.hwnd,hoverHelpDelay,helpDelayMs,nullptr)) cancelHelp();
+    helpFastReshow = reshow;
+    const UINT delay = reshow ? 60u : helpDelayMs;
+    helpDue = now + delay;
+    if (!SetTimer(root.hwnd, hoverHelpDelay, delay, nullptr)) cancelHelp();
+}
+
+void showHelp(bool fadeIn = true) {
+    if (!help.show(helpRow, helpCursor, rowHelp(GetDlgCtrlID(helpRow)), palette, fadeIn)) {
+        cancelHelp();
+        return;
+    }
+    helpDue = GetTickCount64() + helpDurationMs;
+    if (!SetTimer(root.hwnd, hoverHelpExpiry, helpDurationMs, nullptr)) cancelHelp();
 }
 
 void tickHelp(UINT_PTR which) {
@@ -113,45 +176,59 @@ void tickHelp(UINT_PTR which) {
         cancelHelp();
         return;
     }
-    // A queued timer for an earlier row can arrive after KillTimer.
     if ((which == hoverHelpExpiry) != bool(help.window())) return;
     const auto now = GetTickCount64();
     if (now < helpDue) {
-        if (!SetTimer(root.hwnd,which,static_cast<UINT>(helpDue-now),nullptr)) cancelHelp();
+        if (!SetTimer(root.hwnd, which, static_cast<UINT>(helpDue - now), nullptr)) cancelHelp();
         return;
     }
-    KillTimer(root.hwnd,which);
-    if (which == hoverHelpExpiry ||
-        !help.show(helpRow,root.hwnd,side.hwnd,rowHelp(GetDlgCtrlID(helpRow)),palette)) {
-        cancelHelp();
-        return;
+    KillTimer(root.hwnd, which);
+    if (which == hoverHelpExpiry) cancelHelp();
+    else {
+        const bool fade = !helpFastReshow;
+        helpFastReshow = false;
+        showHelp(fade);
     }
-    helpDue = now + helpDurationMs;
-    if (!SetTimer(root.hwnd,hoverHelpExpiry,helpDurationMs,nullptr)) cancelHelp();
 }
 
-// The usual popup contains only task rows. Status text takes space when
-// action is needed; the pinned popup gains a small grip for dragging.
 const wchar_t* note(const Popup& pane) {
-    if (&pane == &root) return status;
-    if (*feedback) return feedback;
+    if (&pane == &root) return L"";
+    if (commands.settingsSaveFailed) return L"设置保存失败";
     return !options.green && !options.yellow && !options.red
         ? L"全关时检测全部颜色" : L"";
 }
 
 int rowTop(const Popup& pane, int i) {
     const bool primary = &pane == &root;
-    return inset + (primary && pinned ? 10 : 0) + i * rowHeight() + (primary && i >= taskRows && extended ? 7 : 0);
+    return inset + (primary && pinned ? 10 : 0) + (primary && *status ? 22 : 0) +
+           i * rowHeight() + (primary && i >= taskRows ? 7 : 0);
 }
 
 int height(const Popup& pane) {
-    return rowTop(pane, count(pane) - 1) + rowHeight() + inset + (*note(pane) ? 22 : 0);
+    const bool primary = &pane == &root;
+    return rowTop(pane, count(pane) - 1) + rowHeight() + inset + (!primary && *note(pane) ? 22 : 0);
 }
 
 void invalidate(HWND hwnd) {
     if (!hwnd) return;
     HWND surface = (hwnd == root.hwnd || hwnd == side.hwnd) ? hwnd : GetParent(hwnd);
     if (surface) RedrawWindow(surface, nullptr, nullptr, RDW_INVALIDATE | RDW_NOERASE | RDW_NOCHILDREN);
+}
+
+bool rowAnimationsRunning() {
+    if (!animationsAllowed()) return false;
+    const auto now = GetTickCount64();
+    if (hot && now - hotSince < 80) return true;
+    for (const auto& pop : pops) {
+        if (pop.active && now - pop.started < 160) return true;
+    }
+    return false;
+}
+
+void syncRowAnimTimer() {
+    if (!root.hwnd) return;
+    if (rowAnimationsRunning()) SetTimer(root.hwnd, rowAnim, 16, nullptr);
+    else KillTimer(root.hwnd, rowAnim);
 }
 
 bool inMenu(HWND window) {
@@ -173,38 +250,41 @@ void syncMenuWatch() {
         outside.stop();
         if (root.hwnd) KillTimer(root.hwnd, settleFocus);
     }
-    if (changed) SendMessageW(host,kPanelTrackingChanged,0,0);
+    if (changed) SendMessageW(host, kPanelTrackingChanged, 0, 0);
 }
 
 void checkAfterFocusTransfer() {
-    if (observing) PostMessageW(root.hwnd,closeInactive,watchSession,0);
+    if (observing) PostMessageW(root.hwnd, closeInactive, watchSession, 0);
 }
 
 void dismissUnpinned() {
     if (!observing || pinned) return;
-    // The shell can deliver its select *after* the menu loses focus.
-    SendMessageW(host,kPanelDeactivating,outside.recentTrayPress(GetTickCount()),0);
+    SendMessageW(host, kPanelDeactivating, outside.recentTrayPress(GetTickCount()), 0);
     hideTrayPanel();
 }
 
 void createFont(Popup& pane) {
+    const int dpi = GetDpiForWindow(pane.hwnd);
     LOGFONTW info{};
-    info.lfHeight = -px(pane.hwnd, 12);
+    info.lfHeight = -MulDiv(12, dpi, 96);
     info.lfQuality = CLEARTYPE_QUALITY;
     info.lfCharSet = DEFAULT_CHARSET;
     lstrcpynW(info.lfFaceName, L"Microsoft YaHei UI", LF_FACESIZE);
     HFONT font = CreateFontIndirectW(&info);
+    info.lfHeight = -MulDiv(21, dpi, 192);
+    HFONT smallFont = CreateFontIndirectW(&info);
     for (int i = 0; i < count(pane); ++i) {
-        SendDlgItemMessageW(pane.hwnd, idAt(pane,i), WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+        SendDlgItemMessageW(pane.hwnd, idAt(pane, i), WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
     }
     if (pane.font) DeleteObject(pane.font);
+    if (pane.smallFont) DeleteObject(pane.smallFont);
     pane.font = font;
+    pane.smallFont = smallFont;
 }
 
 void layout(Popup& pane) {
     RECT client{};
-    // Only a real work-area constraint should add a scrollbar.
-    const int content = px(pane.hwnd,height(pane));
+    const int content = px(pane.hwnd, height(pane));
     if (content > pane.viewportHeight) {
         SCROLLINFO info{};
         info.cbSize = sizeof(info);
@@ -216,20 +296,20 @@ void layout(Popup& pane) {
         pane.scroll = GetScrollPos(pane.hwnd, SB_VERT);
     } else {
         pane.scroll = 0;
-        if (GetWindowLongPtrW(pane.hwnd,GWL_STYLE) & WS_VSCROLL) ShowScrollBar(pane.hwnd,SB_VERT,FALSE);
+        if (GetWindowLongPtrW(pane.hwnd, GWL_STYLE) & WS_VSCROLL) ShowScrollBar(pane.hwnd, SB_VERT, FALSE);
     }
     GetClientRect(pane.hwnd, &client);
-    const int pad = px(pane.hwnd,inset);
+    const int pad = px(pane.hwnd, inset);
     for (int i = 0; i < count(pane); ++i) {
-        MoveWindow(GetDlgItem(pane.hwnd,idAt(pane,i)),pad,px(pane.hwnd,rowTop(pane,i)) - pane.scroll,
-                   std::max<int>(1,client.right - 2*pad),px(pane.hwnd,rowHeight()),FALSE);
+        MoveWindow(GetDlgItem(pane.hwnd, idAt(pane, i)), pad, px(pane.hwnd, rowTop(pane, i)) - pane.scroll,
+                   std::max<int>(1, client.right - 2 * pad), px(pane.hwnd, rowHeight()), FALSE);
     }
     if (!pane.material) {
         RECT outer{};
         GetWindowRect(pane.hwnd, &outer);
-        HRGN region = CreateRoundRectRgn(0,0,outer.right-outer.left+1,outer.bottom-outer.top+1,
-                                          px(pane.hwnd,16),px(pane.hwnd,16));
-        if (region && !SetWindowRgn(pane.hwnd,region,TRUE)) DeleteObject(region);
+        HRGN region = CreateRoundRectRgn(0, 0, outer.right - outer.left + 1, outer.bottom - outer.top + 1,
+                                         px(pane.hwnd, 16), px(pane.hwnd, 16));
+        if (region && !SetWindowRgn(pane.hwnd, region, TRUE)) DeleteObject(region);
     }
     invalidate(pane.hwnd);
 }
@@ -240,6 +320,29 @@ void setMaterial(Popup& pane) {
     if (pane.material && !previous) SetWindowRgn(pane.hwnd, nullptr, TRUE);
 }
 
+int measureWidth(const Popup& pane) {
+    int maxRowW = 0;
+    const int n = count(pane);
+    for (int i = 0; i < n; ++i) {
+        const int id = idAt(pane, i);
+        const int labelW = ui::textWidth(pane.font, rowText(id));
+        const bool conflict = (id == kPanelPauseId && !commands.pauseKeyAvailable) ||
+                              (id == kPanelOverlayId && !commands.lockKeyAvailable);
+        if (conflict) {
+            maxRowW = std::max(maxRowW, labelW + ui::textWidth(pane.smallFont, L"占用") + px(pane.hwnd, 43));
+        } else {
+            const int extra = id == starRow ? (35 + splitWidth) : 38;
+            maxRowW = std::max(maxRowW, labelW + px(pane.hwnd, extra));
+        }
+    }
+    if (&pane == &root && *status) {
+        maxRowW = std::max(maxRowW, ui::textWidth(pane.font, status) + px(pane.hwnd, 40));
+    } else if (&pane != &root && *note(pane)) {
+        maxRowW = std::max(maxRowW, ui::textWidth(pane.smallFont ? pane.smallFont : pane.font, note(pane)) + px(pane.hwnd, 26));
+    }
+    return std::clamp(maxRowW, px(pane.hwnd, minMenuWidth), px(pane.hwnd, maxMenuWidth));
+}
+
 void place(Popup& pane, bool holdPosition = false) {
     if (help.window()) cancelHelp();
     pane.motion.finish(pane.hwnd);
@@ -247,17 +350,17 @@ void place(Popup& pane, bool holdPosition = false) {
     RECT parent{};
     if (&pane == &side) {
         parent = root.motion.destination(root.hwnd);
-        anchor = {parent.right - 1, parent.top + px(root.hwnd,rowTop(root,1)) - root.scroll};
+        anchor = {parent.right - 1, parent.top + px(root.hwnd, rowTop(root, 1)) - root.scroll};
     } else if (holdPosition) {
         GetWindowRect(pane.hwnd, &parent);
-        anchor = {parent.left,parent.top};
+        anchor = {parent.left, parent.top};
     }
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
-    if (!GetMonitorInfoW(MonitorFromPoint(anchor,MONITOR_DEFAULTTONEAREST),&monitor)) return;
+    if (!GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &monitor)) return;
     const RECT work = monitor.rcWork;
-    const int width = std::min<int>(px(pane.hwnd,menuWidth),work.right-work.left);
-    const int h = std::min<int>(px(pane.hwnd,height(pane)),work.bottom-work.top);
+    const int width = std::min<int>(measureWidth(pane), work.right - work.left);
+    const int h = std::min<int>(px(pane.hwnd, height(pane)), work.bottom - work.top);
     pane.viewportHeight = h;
     int x = anchor.x, y = anchor.y;
     if (&pane == &side) {
@@ -265,17 +368,17 @@ void place(Popup& pane, bool holdPosition = false) {
         if (x + width > work.right) x = parent.left - width;
     } else if (!holdPosition) {
         x -= width / 2;
-        y -= h + px(pane.hwnd,8);
-        if (y < work.top) y = anchor.y + px(pane.hwnd,8);
+        y -= h + px(pane.hwnd, 8);
+        if (y < work.top) y = anchor.y + px(pane.hwnd, 8);
     }
-    SetWindowPos(pane.hwnd,HWND_TOPMOST,std::clamp<LONG>(x,work.left,work.right-width),
-                 std::clamp<LONG>(y,work.top,work.bottom-h),width,h,SWP_NOACTIVATE);
+    SetWindowPos(pane.hwnd, HWND_TOPMOST, std::clamp<LONG>(x, work.left, work.right - width),
+                 std::clamp<LONG>(y, work.top, work.bottom - h), width, h, SWP_NOACTIVATE);
     layout(pane);
 }
 
 void scrollTo(Popup& pane, int y) {
     cancelHelp();
-    pane.scroll = std::max(0,y);
+    pane.scroll = std::max(0, y);
     layout(pane);
     if (&pane == &root && side.hwnd) place(side);
 }
@@ -283,32 +386,32 @@ void scrollTo(Popup& pane, int y) {
 void revealRow(HWND button) {
     const HWND parent = GetParent(button);
     RECT r{};
-    GetWindowRect(button,&r);
-    MapWindowPoints(nullptr,parent,reinterpret_cast<POINT*>(&r),2);
-    Popup& pane = parent==root.hwnd ? root : side;
-    if (pane.viewportHeight >= px(parent,height(pane))) return;
-    if (r.top < 0) scrollTo(pane,pane.scroll+r.top);
-    else if (r.bottom > pane.viewportHeight) scrollTo(pane,pane.scroll+r.bottom-pane.viewportHeight);
+    GetWindowRect(button, &r);
+    MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&r), 2);
+    Popup& pane = parent == root.hwnd ? root : side;
+    if (pane.viewportHeight >= px(parent, height(pane))) return;
+    if (r.top < 0) scrollTo(pane, pane.scroll + r.top);
+    else if (r.bottom > pane.viewportHeight) scrollTo(pane, pane.scroll + r.bottom - pane.viewportHeight);
 }
 
-void stopLeaveTimer() { if (root.hwnd) KillTimer(root.hwnd,closeAfterLeave); }
+void stopLeaveTimer() { if (root.hwnd) KillTimer(root.hwnd, closeAfterLeave); }
 void stopHoverTimer() {
-    if (pendingHover && root.hwnd) KillTimer(root.hwnd,switchAfterHover);
+    if (pendingHover && root.hwnd) KillTimer(root.hwnd, switchAfterHover);
     pendingHover = false;
 }
 void armLeaveTimer() {
-    if (root.hwnd && side.hwnd && !keyboard) SetTimer(root.hwnd,closeAfterLeave,200,nullptr);
+    if (root.hwnd && side.hwnd && !keyboard) SetTimer(root.hwnd, closeAfterLeave, 200, nullptr);
 }
 
 void closeSide(bool returnFocus = false) {
     stopHoverTimer();
     stopLeaveTimer();
     if (!side.hwnd) return;
-    if (helpRow && GetParent(helpRow)==side.hwnd) cancelHelp();
+    if (helpRow && GetParent(helpRow) == side.hwnd) cancelHelp();
     DestroyWindow(side.hwnd);
     if (returnFocus && root.hwnd) {
         SetForegroundWindow(root.hwnd);
-        SetFocus(GetDlgItem(root.hwnd,starRow));
+        SetFocus(GetDlgItem(root.hwnd, starRow));
     }
 }
 
@@ -318,14 +421,13 @@ void openSide(bool focus) {
     stopHoverTimer();
     stopLeaveTimer();
     if (!side.hwnd) {
-        *feedback = 0;
         RECT parent = root.motion.destination(root.hwnd);
-        if (!createPane(side,{parent.left,parent.top})) return;
-        invalidate(GetDlgItem(root.hwnd,starRow));
+        if (!createPane(side, {parent.left, parent.top})) return;
+        invalidate(GetDlgItem(root.hwnd, starRow));
     }
     if (focus) {
         SetForegroundWindow(side.hwnd);
-        SetFocus(GetDlgItem(side.hwnd,static_cast<int>(visibleStarOptions.front())));
+        SetFocus(GetDlgItem(side.hwnd, static_cast<int>(visibleStarOptions.front())));
     }
 }
 
@@ -333,97 +435,138 @@ bool touchMessage() {
     return (static_cast<ULONG_PTR>(GetMessageExtraInfo()) & 0xffffff00U) == 0xff515700U;
 }
 
+bool inSplit(HWND w, int x) {
+    if (GetDlgCtrlID(w) != starRow) return false;
+    RECT rc{};
+    GetClientRect(w, &rc);
+    return x >= rc.right - px(w, splitWidth);
+}
+
 void navigate(HWND w, WPARAM key) {
     Popup& pane = GetParent(w) == root.hwnd ? root : side;
     const int n = count(pane);
     int i = 0;
-    while (i < n && idAt(pane,i) != GetDlgCtrlID(w)) ++i;
+    while (i < n && idAt(pane, i) != GetDlgCtrlID(w)) ++i;
     if (key == VK_HOME) i = 0;
     else if (key == VK_END) i = n - 1;
     else i = (i + (key == VK_UP ? -1 : 1) + n) % n;
-    SetFocus(GetDlgItem(pane.hwnd,idAt(pane,i)));
+    SetFocus(GetDlgItem(pane.hwnd, idAt(pane, i)));
 }
 
 LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     const int id = GetDlgCtrlID(w);
-    // Real BUTTONs supply input, focus and accessibility. The popup publishes
-    // their visuals together. In particular never let BUTTON erase a row with
-    // COLOR_BTNFACE between two animated frames.
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps{};
-        BeginPaint(w,&ps);
-        EndPaint(w,&ps);
+        BeginPaint(w, &ps);
+        EndPaint(w, &ps);
         return 0;
     }
     if (msg == WM_PRINT || msg == WM_PRINTCLIENT) return 0;
-    if (msg==BM_CLICK || msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN || msg==WM_MBUTTONDOWN ||
-        msg==WM_XBUTTONDOWN || msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN || msg==WM_MOUSEWHEEL) cancelHelp();
-    if (msg==BM_CLICK) {
-        SendMessageW(GetParent(w),WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(w));
+    if (msg == BM_CLICK || msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN ||
+        msg == WM_XBUTTONDOWN || msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_MOUSEWHEEL) cancelHelp();
+    if (msg == BM_CLICK) {
+        SendMessageW(GetParent(w), WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), reinterpret_cast<LPARAM>(w));
         return 0;
     } else if (msg == WM_MOUSEMOVE && !touchMessage()) {
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ClientToScreen(w, &pt);
+        helpCursor = pt;
+        const bool inSp = inSplit(w, GET_X_LPARAM(lp));
         const bool entered = keyboard || hot != w;
         keyboard = false;
-        if (hot != w) {
-            invalidate(hot);
-            hot = w;
+        if (hot != w || hotSplit != inSp) {
+            if (hot != w) {
+                invalidate(hot);
+                hot = w;
+                hotSince = GetTickCount64();
+                TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, w, 0};
+                TrackMouseEvent(&track);
+            }
+            hotSplit = inSp;
             invalidate(w);
-            TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};
-            TrackMouseEvent(&track);
+            syncRowAnimTimer();
         }
-        if (id==starRow && GET_X_LPARAM(lp)>=px(w,checkHitWidth)) {
+        if (inSp) {
             stopLeaveTimer();
-            if (!side.hwnd && root.motion.active()) {
-                if (!pendingHover) {
-                    pendingHover = true;
-                    if (!SetTimer(root.hwnd,switchAfterHover,90,nullptr)) openSide(false);
-                }
-            } else {
-                stopHoverTimer();
-                if (!side.hwnd) openSide(false);
+            if (!side.hwnd && !pendingHover) {
+                pendingHover = true;
+                if (!SetTimer(root.hwnd, switchAfterHover, 90, nullptr)) openSide(false);
             }
         } else {
             stopHoverTimer();
-            if (GetParent(w)==side.hwnd) stopLeaveTimer();
+            if (GetParent(w) == side.hwnd) stopLeaveTimer();
             else armLeaveTimer();
         }
-        if (entered) scheduleHelp(w);
+        if (help.window()) {
+            if (helpRow == w) {
+                help.moveTo(helpCursor);
+            } else if (rowHelp(id)) {
+                KillTimer(root.hwnd, hoverHelpDelay);
+                KillTimer(root.hwnd, hoverHelpExpiry);
+                helpRow = w;
+                showHelp(false);
+            } else {
+                cancelHelp(true);
+            }
+        } else if (entered) {
+            scheduleHelp(w);
+        }
     } else if (msg == WM_MOUSELEAVE || msg == WM_NCDESTROY) {
-        if (helpRow == w) cancelHelp();
-        if (hot == w) hot = nullptr;
-        if (msg == WM_MOUSELEAVE) { invalidate(w); armLeaveTimer(); }
-        if (msg == WM_NCDESTROY && pressedCheck == w) pressedCheck = nullptr;
+        if (helpRow == w) {
+            if (msg == WM_MOUSELEAVE && help.window()) {
+                helpHiddenAt = GetTickCount64();
+                cancelHelp(false);
+            } else {
+                cancelHelp(true);
+            }
+        }
+        if (hot == w) {
+            hot = nullptr;
+            hotSplit = false;
+            syncRowAnimTimer();
+        }
+        if (msg == WM_MOUSELEAVE) {
+            if (id == starRow) stopHoverTimer();
+            invalidate(w);
+            armLeaveTimer();
+        }
+        if (msg == WM_NCDESTROY && pressedRow == w) { pressedRow = nullptr; pressedSplit = false; }
     } else if (msg == WM_LBUTTONDOWN) {
-        pressedCheck = id==starRow && GET_X_LPARAM(lp)<px(w,checkHitWidth) ? w : nullptr;
+        pressedRow = w;
+        pressedSplit = inSplit(w, GET_X_LPARAM(lp));
     } else if (msg == WM_LBUTTONUP) {
-        quickClick = pressedCheck==w && GET_X_LPARAM(lp)<px(w,checkHitWidth);
-        pressedCheck = nullptr;
-        const auto result = CallWindowProcW(originalButton,w,msg,wp,lp);
-        quickClick = false;
+        splitClick = (pressedRow == w && pressedSplit && inSplit(w, GET_X_LPARAM(lp)));
+        pressedRow = nullptr;
+        pressedSplit = false;
+        const auto result = CallWindowProcW(originalButton, w, msg, wp, lp);
+        splitClick = false;
         return result;
     } else if (msg == WM_GETDLGCODE) {
         auto* key = reinterpret_cast<const MSG*>(lp);
-        if (key && key->message==WM_KEYDOWN && ((key->wParam>=VK_LEFT && key->wParam<=VK_DOWN) ||
-            key->wParam==VK_HOME || key->wParam==VK_END || key->wParam==VK_ESCAPE ||
-            key->wParam==VK_RETURN || key->wParam==VK_SPACE)) return DLGC_WANTMESSAGE;
+        if (key && key->message == WM_KEYDOWN && ((key->wParam >= VK_LEFT && key->wParam <= VK_DOWN) ||
+            key->wParam == VK_HOME || key->wParam == VK_END || key->wParam == VK_ESCAPE ||
+            key->wParam == VK_RETURN || key->wParam == VK_SPACE)) return DLGC_WANTMESSAGE;
     } else if (msg == WM_KEYDOWN) {
         keyboard = true;
         stopLeaveTimer();
-        if (wp==VK_UP || wp==VK_DOWN || wp==VK_HOME || wp==VK_END) { navigate(w,wp); return 0; }
-        if (wp==VK_RIGHT && id==starRow) { openSide(true); return 0; }
-        if (wp==VK_LEFT || wp==VK_ESCAPE) {
+        if (wp == VK_UP || wp == VK_DOWN || wp == VK_HOME || wp == VK_END) { navigate(w, wp); return 0; }
+        if (wp == VK_RIGHT && id == starRow) { openSide(true); return 0; }
+        if (wp == VK_LEFT || wp == VK_ESCAPE) {
             if (side.hwnd) closeSide(true);
-            else if (wp==VK_ESCAPE) hideTrayPanel();
+            else if (wp == VK_ESCAPE) hideTrayPanel();
             return 0;
         }
-        if (const auto* task = taskForRow(id); wp==VK_SPACE && task) {
-            if (!(lp & (1L<<30))) SendMessageW(host,kPanelToggle,task->id,0);
+        if (const auto* task = taskForRow(id); wp == VK_SPACE && task) {
+            if (!(lp & (1L << 30))) SendMessageW(host, kPanelToggle, task->id, 0);
             return 0;
         }
-        if (wp==VK_RETURN) { SendMessageW(w,BM_CLICK,0,0); return 0; }
+        if (wp == VK_RETURN) {
+            if (!(lp & (1L << 30))) SendMessageW(w, BM_CLICK, 0, 0);
+            return 0;
+        }
     } else if (msg == WM_SETCURSOR) {
-        SetCursor(LoadCursorW(nullptr,IDC_HAND));
+        SetCursor(LoadCursorW(nullptr, IDC_HAND));
         return TRUE;
     } else if (msg == WM_SETFOCUS) {
         revealRow(w);
@@ -433,121 +576,181 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     } else if (msg == BM_GETCHECK) {
         return checked(id) ? BST_CHECKED : BST_UNCHECKED;
     }
-    return CallWindowProcW(originalButton,w,msg,wp,lp);
+    return CallWindowProcW(originalButton, w, msg, wp, lp);
 }
 
 bool addRow(HWND parent, int id) {
-    auto b = CreateWindowExW(0,L"BUTTON",rowText(id),WS_VISIBLE|WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,0,0,0,0,
-                             parent,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
+    auto b = CreateWindowExW(0, L"BUTTON", rowText(id), WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0,
+                             parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
     if (!b) return false;
-    originalButton = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(b,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(buttonProc)));
+    originalButton = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(b, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(buttonProc)));
     return true;
 }
 
 void paintExtras(Popup& pane, HDC dc, bool printing) {
     RECT r{};
-    GetClientRect(pane.hwnd,&r);
+    GetClientRect(pane.hwnd, &r);
     const bool material = pane.material && !printing;
     const float opacity = printing ? 1.0f : pane.motion.opacity();
-    if (&pane==&root && extended) {
-        const int y = px(pane.hwnd,rowTop(pane,taskRows)-4) - pane.scroll;
-        RECT line{px(pane.hwnd,10),y,r.right-px(pane.hwnd,10),y+1};
-        menu::paintRule(dc,line,palette,material,opacity);
-    }
-    if (&pane == &root && pinned) {
-        const int y = px(pane.hwnd,6)-pane.scroll;
-        RECT grip{r.right/2-px(pane.hwnd,9),y,r.right/2+px(pane.hwnd,9),y+px(pane.hwnd,2)};
-        menu::paintRule(dc,grip,palette,material,opacity);
-    }
-    if (*note(pane)) {
-        r.left=px(pane.hwnd,inset); r.right-=r.left;
-        r.top=px(pane.hwnd,height(pane)-inset-22)-pane.scroll;
-        r.bottom=r.top+px(pane.hwnd,22);
+    if (&pane == &root) {
+        if (pinned) {
+            const int y = px(pane.hwnd, 6) - pane.scroll;
+            RECT grip{r.right / 2 - px(pane.hwnd, 9), y, r.right / 2 + px(pane.hwnd, 9), y + px(pane.hwnd, 2)};
+            menu::paintRule(dc, grip, palette, material, opacity);
+        }
+        if (*status) {
+            const int y = px(pane.hwnd, inset + (pinned ? 10 : 0)) - pane.scroll;
+            RECT sr{px(pane.hwnd, inset), y, r.right - px(pane.hwnd, inset), y + px(pane.hwnd, 22)};
+            menu::drawStatusRow(dc, sr, pane.hwnd, palette, material, status, statusTone, pane.font, opacity);
+        }
+        const int sepY = px(pane.hwnd, rowTop(pane, taskRows) - 4) - pane.scroll;
+        RECT line{px(pane.hwnd, 10), sepY, r.right - px(pane.hwnd, 10), sepY + 1};
+        menu::paintRule(dc, line, palette, material, opacity);
+    } else if (*note(pane)) {
+        r.left = px(pane.hwnd, inset);
+        r.right -= r.left;
+        r.top = px(pane.hwnd, height(pane) - inset - 22) - pane.scroll;
+        r.bottom = r.top + px(pane.hwnd, 22);
         DRAWITEMSTRUCT item{};
-        item.hwndItem=pane.hwnd;
-        item.hDC=dc;
-        item.rcItem=r;
-        item.itemState=ODS_DISABLED;
-        menu::drawMenuRow(item,palette,material,note(pane),false,false,false,false,pane.font,opacity);
+        item.hwndItem = pane.hwnd;
+        item.hDC = dc;
+        item.rcItem = r;
+        item.itemState = ODS_DISABLED;
+        menu::RowLook look;
+        look.label = note(pane);
+        look.disabled = true;
+        menu::drawMenuRow(item, palette, material, look, pane.smallFont ? pane.smallFont : pane.font, opacity);
     }
 }
 
 void paintFrame(Popup& pane, HDC target, bool printing) {
     RECT client{};
-    if (!GetClientRect(pane.hwnd,&client) || client.right <= 0 || client.bottom <= 0) return;
-    const HDC frame = pane.frame.begin(target,client.right,client.bottom);
+    if (!GetClientRect(pane.hwnd, &client) || client.right <= 0 || client.bottom <= 0) return;
+    const HDC frame = pane.frame.begin(target, client.right, client.bottom);
     const HDC dc = frame ? frame : target;
     const float opacity = printing ? 1.0f : pane.motion.opacity();
-    menu::paintSurface(pane.hwnd,dc,palette,pane.material,printing,opacity);
-    paintExtras(pane,dc,printing);
-    const int pad = px(pane.hwnd,inset), h = px(pane.hwnd,rowHeight());
+    menu::paintSurface(pane.hwnd, dc, palette, pane.material, printing, opacity);
+    paintExtras(pane, dc, printing);
+    const int pad = px(pane.hwnd, inset), h = px(pane.hwnd, rowHeight());
     HWND focused = GetFocus();
-    for (int i=0;i<count(pane);++i) {
-        const int y = px(pane.hwnd,rowTop(pane,i)) - pane.scroll;
-        if (y+h<=0 || y>=client.bottom) continue;
-        const int id = idAt(pane,i);
-        HWND row = GetDlgItem(pane.hwnd,id);
+    const auto now = GetTickCount64();
+    const bool anim = animationsAllowed();
+
+    for (int i = 0; i < count(pane); ++i) {
+        const int y = px(pane.hwnd, rowTop(pane, i)) - pane.scroll;
+        if (y + h <= 0 || y >= client.bottom) continue;
+        const int id = idAt(pane, i);
+        HWND row = GetDlgItem(pane.hwnd, id);
         if (!row) continue;
         DRAWITEMSTRUCT item{};
         item.CtlType = ODT_BUTTON;
         item.CtlID = static_cast<UINT>(id);
         item.hwndItem = row;
         item.hDC = dc;
-        item.rcItem = {pad,y,client.right-pad,y+h};
-        const bool selected = hot==row || (SendMessageW(row,BM_GETSTATE,0,0) & BST_PUSHED) ||
-                              (id==starRow && side.hwnd);
-        menu::drawMenuRow(item,palette,pane.material && !printing,rowText(id),checked(id),id==starRow,selected,
-                          keyboard && focused==row,pane.font,opacity);
+        item.rcItem = {pad, y, client.right - pad, y + h};
+
+        menu::RowLook look;
+        look.label = rowText(id);
+        look.selected = hot == row || (SendMessageW(row, BM_GETSTATE, 0, 0) & BST_PUSHED) ||
+                        (id == starRow && side.hwnd);
+        look.selectedAlpha = (hot == row && anim)
+            ? std::min(1.0f, static_cast<float>(now - hotSince) / 80.0f) : 1.0f;
+        look.keyboardFocus = keyboard && focused == row;
+
+        if (const auto* task = taskForRow(id)) {
+            const int idx = id - dialogRow;
+            look.mark = checked(id) ? menu::RowMark::boxOn : menu::RowMark::boxOff;
+            if (id == starRow) {
+                look.split = true;
+                look.splitHot = (hot == row && hotSplit) || side.hwnd != nullptr;
+            }
+            if (anim && pops[idx].active) {
+                const ULONGLONG elapsed = now - pops[idx].started;
+                if (elapsed < 160) {
+                    const float t = static_cast<float>(elapsed) / 160.0f;
+                    look.markScale = t < 0.6f
+                        ? (0.7f + 0.45f * (t / 0.6f))
+                        : (1.15f - 0.15f * ((t - 0.6f) / 0.4f));
+                    if (pops[idx].on) {
+                        look.markFill = std::min(1.0f, static_cast<float>(elapsed) / 120.0f);
+                    }
+                } else {
+                    pops[idx].active = false;
+                }
+            }
+        } else if (id == kPanelPauseId || id == kPanelOverlayId) {
+            const COLORREF amber = palette.light ? RGB(194, 124, 18) : RGB(242, 180, 90);
+            const bool pauseRow = id == kPanelPauseId;
+            look.mark = pauseRow
+                ? (commands.paused ? menu::RowMark::play : menu::RowMark::pause)
+                : menu::RowMark::overlay;
+            if (pauseRow && commands.paused && !palette.highContrast) look.markColor = amber;
+            const bool conflict = pauseRow ? !commands.pauseKeyAvailable : !commands.lockKeyAvailable;
+            if (conflict) {
+                look.trailing = L"占用";
+                look.trailingFont = pane.smallFont;
+                if (!palette.highContrast) look.trailingColor = amber;
+            }
+        } else if (id == pinRow) {
+            look.mark = pinned ? menu::RowMark::check : menu::RowMark::none;
+        } else if (id == exitRow) {
+            look.mark = menu::RowMark::none;
+        } else {
+            look.mark = checked(id) ? menu::RowMark::check : menu::RowMark::none;
+        }
+
+        menu::drawMenuRow(item, palette, pane.material && !printing, look, pane.font, opacity);
     }
-    if (frame) pane.frame.present(target,client.right,client.bottom);
+    if (frame) pane.frame.present(target, client.right, client.bottom);
 }
 
 void choose(HWND w, int id) {
     if (const auto* task = taskForRow(id)) {
-        if (id!=starRow || quickClick) {
-            if (id!=starRow) closeSide();
-            SendMessageW(host,kPanelToggle,task->id,0);
-        } else openSide(true);
-    } else if (id==pinRow) {
-        SendMessageW(host,kPanelPin,0,0);
-    } else if (id==exitRow) {
-        PostMessageW(host,kPanelExit,0,0);
+        if (id == starRow && splitClick) {
+            openSide(true);
+        } else {
+            if (id != starRow) closeSide();
+            SendMessageW(host, kPanelToggle, task->id, 0);
+        }
+    } else if (id == kPanelOverlayId || id == kPanelPauseId) {
+        closeSide();
+        SendMessageW(host, id == kPanelOverlayId ? kPanelOverlay : kPanelPause, 0, 0);
+    } else if (id == pinRow) {
+        SendMessageW(host, kPanelPin, 0, 0);
+    } else if (id == exitRow) {
+        PostMessageW(host, kPanelExit, 0, 0);
     } else if (w == side.hwnd) {
         for (auto option : visibleStarOptions) {
-            if (static_cast<int>(option)!=id) continue;
-            const bool accepted = SendMessageW(host,kPanelOption,id,!checked(id))!=0;
-            const bool hadNote = *note(side)!=0;
-            lstrcpynW(feedback,accepted ? L"" : L"设置保存失败",static_cast<int>(std::size(feedback)));
-            if (side.hwnd && hadNote!=(*note(side)!=0)) place(side);
-            else invalidate(side.hwnd);
+            if (static_cast<int>(option) != id) continue;
+            SendMessageW(host, kPanelOption, id, !checked(id));
             break;
         }
     }
 }
 
 LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg==WM_NCCREATE) {
+    if (msg == WM_NCCREATE) {
         auto* pane = static_cast<Popup*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
         pane->hwnd = w;
-        SetWindowLongPtrW(w,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(pane));
+        SetWindowLongPtrW(w, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(pane));
     }
-    auto* pane = reinterpret_cast<Popup*>(GetWindowLongPtrW(w,GWLP_USERDATA));
-    if (!pane) return DefWindowProcW(w,msg,wp,lp);
-    const bool primary = pane==&root;
+    auto* pane = reinterpret_cast<Popup*>(GetWindowLongPtrW(w, GWLP_USERDATA));
+    if (!pane) return DefWindowProcW(w, msg, wp, lp);
+    const bool primary = pane == &root;
     switch (msg) {
         case WM_CREATE:
-            for (int i=0;i<count(*pane);++i) if (!addRow(w,idAt(*pane,i))) return -1;
+            for (int i = 0; i < count(*pane); ++i) if (!addRow(w, idAt(*pane, i))) return -1;
             return 0;
         case WM_ERASEBKGND: return TRUE;
         case WM_PRINT:
         case WM_PRINTCLIENT:
-            paintFrame(*pane,reinterpret_cast<HDC>(wp),true);
+            paintFrame(*pane, reinterpret_cast<HDC>(wp), true);
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT ps{};
-            HDC dc = BeginPaint(w,&ps);
-            paintFrame(*pane,dc,false);
-            EndPaint(w,&ps);
+            HDC dc = BeginPaint(w, &ps);
+            paintFrame(*pane, dc, false);
+            EndPaint(w, &ps);
             return 0;
         }
         case WM_DRAWITEM:
@@ -555,60 +758,68 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         case WM_COMMAND: {
             const int id = LOWORD(wp);
-            if (id==IDCANCEL) { SendMessageW(w,WM_CLOSE,0,0); return 0; }
-            if (HIWORD(wp)==BN_CLICKED && lp && reinterpret_cast<HWND>(lp)==GetDlgItem(w,id)) choose(w,id);
+            if (id == IDCANCEL) { SendMessageW(w, WM_CLOSE, 0, 0); return 0; }
+            if (HIWORD(wp) == BN_CLICKED && lp && reinterpret_cast<HWND>(lp) == GetDlgItem(w, id)) choose(w, id);
             return 0;
         }
         case WM_MOUSEMOVE:
             if (primary) armLeaveTimer(); else stopLeaveTimer();
             break;
         case WM_TIMER:
-            if (primary && (wp==hoverHelpDelay || wp==hoverHelpExpiry)) { tickHelp(wp); return 0; }
-            if (wp==menu::kMotionTimer) { pane->motion.tick(w); return 0; }
-            if (primary && wp==settleFocus) {
-                KillTimer(w,settleFocus);
+            if (primary && (wp == hoverHelpDelay || wp == hoverHelpExpiry)) { tickHelp(wp); return 0; }
+            if (wp == menu::kMotionTimer) { pane->motion.tick(w); return 0; }
+            if (primary && wp == rowAnim) {
+                invalidate(root.hwnd);
+                if (side.hwnd && hot && GetParent(hot) == side.hwnd) invalidate(side.hwnd);
+                syncRowAnimTimer();
+                return 0;
+            }
+            if (primary && wp == settleFocus) {
+                KillTimer(w, settleFocus);
                 if (observing && !inMenu(GetForegroundWindow())) dismissUnpinned();
                 return 0;
             }
-            if (wp==switchAfterHover && primary) {
+            if (wp == switchAfterHover && primary) {
                 const bool wanted = pendingHover;
                 stopHoverTimer();
-                if (wanted && !keyboard && hot==GetDlgItem(w,starRow))
+                if (wanted && !keyboard && hot == GetDlgItem(w, starRow) && hotSplit)
                     openSide(false);
                 return 0;
             }
-            if (wp==closeAfterLeave && primary) {
+            if (wp == closeAfterLeave && primary) {
                 stopLeaveTimer();
                 POINT cursor{};
                 RECT owner{}, child{};
                 if (!side.hwnd || !GetCursorPos(&cursor)) return 0;
-                GetWindowRect(GetDlgItem(w,starRow),&owner);
-                GetWindowRect(side.hwnd,&child);
-                if (!PtInRect(&owner,cursor) && !PtInRect(&child,cursor)) closeSide();
+                GetWindowRect(GetDlgItem(w, starRow), &owner);
+                GetWindowRect(side.hwnd, &child);
+                if (child.left >= owner.left)
+                    owner.left = std::max(owner.left, owner.right - px(w, splitWidth));
+                if (!PtInRect(&owner, cursor) && !PtInRect(&child, cursor)) closeSide();
             }
             return 0;
         case WM_VSCROLL: {
-            SCROLLINFO si{}; si.cbSize=sizeof(si); si.fMask=SIF_ALL;
-            GetScrollInfo(w,SB_VERT,&si);
-            int y=pane->scroll;
+            SCROLLINFO si{}; si.cbSize = sizeof(si); si.fMask = SIF_ALL;
+            GetScrollInfo(w, SB_VERT, &si);
+            int y = pane->scroll;
             switch (LOWORD(wp)) {
-                case SB_LINEUP: y-=px(w,rowHeight()); break;
-                case SB_LINEDOWN: y+=px(w,rowHeight()); break;
-                case SB_PAGEUP: y-=static_cast<int>(si.nPage); break;
-                case SB_PAGEDOWN: y+=static_cast<int>(si.nPage); break;
-                case SB_THUMBPOSITION: case SB_THUMBTRACK: y=si.nTrackPos; break;
-                case SB_TOP: y=0; break;
-                case SB_BOTTOM: y=si.nMax; break;
+                case SB_LINEUP: y -= px(w, rowHeight()); break;
+                case SB_LINEDOWN: y += px(w, rowHeight()); break;
+                case SB_PAGEUP: y -= static_cast<int>(si.nPage); break;
+                case SB_PAGEDOWN: y += static_cast<int>(si.nPage); break;
+                case SB_THUMBPOSITION: case SB_THUMBTRACK: y = si.nTrackPos; break;
+                case SB_TOP: y = 0; break;
+                case SB_BOTTOM: y = si.nMax; break;
                 default: return 0;
             }
-            scrollTo(*pane,y);
+            scrollTo(*pane, y);
             return 0;
         }
         case WM_MOUSEWHEEL:
-            scrollTo(*pane,pane->scroll-MulDiv(GET_WHEEL_DELTA_WPARAM(wp),px(w,rowHeight()),WHEEL_DELTA));
+            scrollTo(*pane, pane->scroll - MulDiv(GET_WHEEL_DELTA_WPARAM(wp), px(w, rowHeight()), WHEEL_DELTA));
             return 0;
         case WM_ACTIVATE:
-            if (LOWORD(wp)==WA_INACTIVE && !inMenu(reinterpret_cast<HWND>(lp))) {
+            if (LOWORD(wp) == WA_INACTIVE && !inMenu(reinterpret_cast<HWND>(lp))) {
                 cancelHelp();
                 checkAfterFocusTransfer();
             }
@@ -617,7 +828,6 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (!wp && primary) checkAfterFocusTransfer();
             break;
         case WM_CANCELMODE:
-            // Cancel active menu tracking, e.g. an external modal operation.
             cancelHelp();
             checkAfterFocusTransfer();
             break;
@@ -625,12 +835,10 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (primary && observing && outside.current(lp)) dismissUnpinned();
             return 0;
         case closeInactive:
-            if (primary && observing && wp==watchSession) {
+            if (primary && observing && wp == watchSession) {
                 HWND foreground = GetForegroundWindow();
                 if (foreground && !inMenu(foreground)) dismissUnpinned();
-                // Across input queues WA_INACTIVE can precede the foreground change.
-                // Check once after the handoff instead of relying on this snapshot.
-                else SetTimer(w,settleFocus,75,nullptr);
+                else SetTimer(w, settleFocus, 75, nullptr);
             }
             return 0;
         case WM_CLOSE:
@@ -638,9 +846,9 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_NCHITTEST:
             if (pinned && primary) {
-                POINT point{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-                ScreenToClient(w,&point);
-                if (point.y<=px(w,12)) return HTCAPTION;
+                POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                ScreenToClient(w, &point);
+                if (point.y <= px(w, 12)) return HTCAPTION;
             }
             break;
         case WM_ENTERSIZEMOVE:
@@ -652,10 +860,10 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             cancelHelp();
             pane->motion.finish(w);
             if (primary) closeSide();
-            RECT rect=*reinterpret_cast<const RECT*>(lp);
-            SetWindowPos(w,nullptr,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,SWP_NOACTIVATE|SWP_NOZORDER);
+            RECT rect = *reinterpret_cast<const RECT*>(lp);
+            SetWindowPos(w, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE | SWP_NOZORDER);
             createFont(*pane);
-            place(*pane,true);
+            place(*pane, true);
             return 0;
         }
         case WM_SETTINGCHANGE: case WM_THEMECHANGED: case WM_DWMCOMPOSITIONCHANGED:
@@ -668,106 +876,186 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_NCDESTROY:
-            if (primary || (helpRow && GetParent(helpRow)==w)) cancelHelp();
+            if (primary || (helpRow && GetParent(helpRow) == w)) cancelHelp();
+            if (primary) {
+                KillTimer(w, rowAnim);
+                hot = nullptr;
+                hotSplit = false;
+                hotSince = 0;
+                std::fill(std::begin(pops), std::end(pops), PopAnim{});
+            }
             pane->motion.cancel(w);
             if (pane->font) DeleteObject(pane->font);
+            if (pane->smallFont) DeleteObject(pane->smallFont);
             *pane = {};
             syncMenuWatch();
-            if (!primary && root.hwnd) invalidate(GetDlgItem(root.hwnd,starRow));
+            if (!primary && root.hwnd) invalidate(GetDlgItem(root.hwnd, starRow));
             break;
     }
-    return DefWindowProcW(w,msg,wp,lp);
+    return DefWindowProcW(w, msg, wp, lp);
 }
 
 bool createPane(Popup& pane, POINT point) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = panelProc;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.hCursor = LoadCursorW(nullptr,IDC_ARROW);
-    wc.lpszClassName = &pane==&root ? rootClass : sideClass;
-    if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = &pane == &root ? rootClass : sideClass;
+    if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
     const DWORD extendedStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT;
-    const HWND owner = &pane==&root ? host : root.hwnd;
-    if (!CreateWindowExW(extendedStyle,wc.lpszClassName,&pane==&root ? L"ok-ap" : rowText(starRow),
-                         WS_POPUP,point.x,point.y,1,1,owner,nullptr,wc.hInstance,&pane)) return false;
-    // Showing an empty DWM window and filling each child afterwards exposes
-    // the bare backdrop. Keep this HWND cloaked through its first full frame.
-    const bool cloaked = menu::cloak(pane.hwnd,true);
+    const HWND owner = &pane == &root ? host : root.hwnd;
+    if (!CreateWindowExW(extendedStyle, wc.lpszClassName, &pane == &root ? L"ok-ap" : rowText(starRow),
+                         WS_POPUP, point.x, point.y, 1, 1, owner, nullptr, wc.hInstance, &pane)) return false;
+    const bool cloaked = menu::cloak(pane.hwnd, true);
     createFont(pane);
     setMaterial(pane);
     place(pane);
     RECT final = pane.motion.destination(pane.hwnd);
     const bool primary = &pane == &root;
     POINT origin{};
-    if (primary) origin.y = final.top + (final.bottom-final.top)/2 < rootAnchor.y ? 8 : -8;
+    if (primary) origin.y = final.top + (final.bottom - final.top) / 2 < rootAnchor.y ? 8 : -8;
     else origin.x = final.left >= root.motion.destination(root.hwnd).right ? -8 : 8;
-    pane.motion.prepare(pane.hwnd,origin,palette.highContrast);
-    SetWindowPos(pane.hwnd,nullptr,0,0,0,0,SWP_SHOWWINDOW|SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);
-    RedrawWindow(pane.hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE|RDW_NOCHILDREN);
+    pane.motion.prepare(pane.hwnd, origin, palette.highContrast);
+    SetWindowPos(pane.hwnd, nullptr, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+    RedrawWindow(pane.hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_NOCHILDREN);
     if (cloaked) {
         menu::flushComposition();
-        menu::cloak(pane.hwnd,false);
+        menu::cloak(pane.hwnd, false);
     }
     pane.motion.start(pane.hwnd);
     syncMenuWatch();
     return true;
 }
+
+void parseStatus(const wchar_t* title) {
+    const wchar_t* message = title ? std::wcsstr(title, L" · ") : nullptr;
+    message = message ? message + 3 : L"";
+    if (!*message || std::wcscmp(message, L"已连接") == 0) {
+        status[0] = 0;
+        statusTone = menu::StatusTone::muted;
+    } else if (std::wcscmp(message, L"等待游戏") == 0 || std::wcscmp(message, L"等待画面") == 0) {
+        lstrcpynW(status, message, static_cast<int>(std::size(status)));
+        statusTone = menu::StatusTone::muted;
+    } else if (std::wcscmp(message, L"全部任务已暂停") == 0) {
+        lstrcpynW(status, L"已暂停", static_cast<int>(std::size(status)));
+        statusTone = menu::StatusTone::warn;
+    } else if (std::wcscmp(message, L"正在编辑浮层") == 0) {
+        lstrcpynW(status, L"正在编辑浮层", static_cast<int>(std::size(status)));
+        statusTone = menu::StatusTone::accent;
+    } else if (std::wcsstr(message, L"16:9")) {
+        lstrcpynW(status, L"需 16:9 窗口", static_cast<int>(std::size(status)));
+        statusTone = menu::StatusTone::warn;
+    } else if (std::wcsstr(message, L"管理员")) {
+        lstrcpynW(status, L"需管理员权限", static_cast<int>(std::size(status)));
+        statusTone = menu::StatusTone::warn;
+    } else {
+        lstrcpynW(status, message, static_cast<int>(std::size(status)));
+        statusTone = menu::StatusTone::warn;
+    }
+}
+
 } // namespace
 
-HWND trayPanelWindow() { return side.hwnd && GetForegroundWindow()==side.hwnd ? side.hwnd : root.hwnd; }
+HWND trayPanelWindow() { return side.hwnd && GetForegroundWindow() == side.hwnd ? side.hwnd : root.hwnd; }
 bool trayPanelVisible() { return root.hwnd && IsWindowVisible(root.hwnd); }
+
 void trayForegroundChanged(HWND foreground, DWORD eventTime) {
     if (!observing || !foreground || inMenu(foreground)) return;
-    // An event queued for the previous popup must not dismiss the newly opened one.
     if (eventTime && static_cast<LONG>(eventTime - observeSince) <= 0) return;
     checkAfterFocusTransfer();
 }
+
 void hideTrayPanel() {
     cancelHelp();
     closeSide();
-    if (root.hwnd) DestroyWindow(root.hwnd);
+    if (root.hwnd) {
+        if (IsWindowVisible(root.hwnd) && animationsAllowed()) {
+            AnimateWindow(root.hwnd, 90, AW_HIDE | AW_BLEND);
+        }
+        DestroyWindow(root.hwnd);
+    }
 }
 
-void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed, const StarOptions& settings) {
-    const bool hadNote = *note(side)!=0, priorPinned = pinned, hadStatus = *status!=0;
-    switches=tasks; pinned=fixed; options=settings;
-    const wchar_t* message = title ? std::wcsstr(title,L" · ") : nullptr;
-    message = message ? message+3 : L"";
-    if (std::wcscmp(message,L"等待游戏")==0 || std::wcscmp(message,L"已连接")==0) message=L"";
-    lstrcpynW(status,message,static_cast<int>(std::size(status)));
+void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed, const StarOptions& settings,
+                     PanelCommands current) {
+    const bool hadNote = *note(side) != 0, priorPinned = pinned, hadStatus = *status != 0;
+    const bool overlayChanged = commands.overlayEnabled != current.overlayEnabled ||
+        commands.overlayEditing != current.overlayEditing || commands.lockKeyAvailable != current.lockKeyAvailable;
+    const bool pauseChanged = commands.paused != current.paused || commands.pauseKeyAvailable != current.pauseKeyAvailable;
+    const TaskSwitches priorSwitches = switches;
+    switches = tasks;
+    pinned = fixed;
+    options = settings;
+    commands = current;
+    parseStatus(title);
     if (!root.hwnd) return;
+
+    const auto now = GetTickCount64();
+    for (int i = 0; i < taskRows; ++i) {
+        const bool was = priorSwitches.*trayTasks[i].enabled;
+        const bool nowOn = switches.*trayTasks[i].enabled;
+        if (was != nowOn) {
+            pops[i] = {now, true, nowOn};
+        }
+    }
+    syncRowAnimTimer();
+
+    HWND changedHelp{};
+    const bool helpVisible = help.window() != nullptr;
+    for (int id : {kPanelOverlayId, kPanelPauseId}) {
+        if (!(id == kPanelOverlayId ? overlayChanged : pauseChanged)) continue;
+        HWND row = GetDlgItem(root.hwnd, id);
+        SetWindowTextW(row, rowText(id));
+        if (row == helpRow) changedHelp = row;
+    }
     if (priorPinned != pinned) {
         syncMenuWatch();
         if (!pinned && !inMenu(GetForegroundWindow())) checkAfterFocusTransfer();
     }
-    if (hadStatus!=(*status!=0) || priorPinned!=pinned) place(root,true);
+    const bool rootWidthChanged = [&] {
+        RECT r{};
+        return GetWindowRect(root.hwnd, &r) && (r.right - r.left) != measureWidth(root);
+    }();
+    const bool sideWidthChanged = [&] {
+        RECT r{};
+        return side.hwnd && GetWindowRect(side.hwnd, &r) && (r.right - r.left) != measureWidth(side);
+    }();
+    if (hadStatus != (*status != 0) || priorPinned != pinned || rootWidthChanged) {
+        place(root, true);
+        if (side.hwnd) place(side);
+    }
     invalidate(root.hwnd);
     if (side.hwnd) {
-        if (hadNote!=(*note(side)!=0) || priorPinned!=pinned) place(side);
+        if (hadNote != (*note(side) != 0) || priorPinned != pinned || sideWidthChanged) place(side);
         invalidate(side.hwnd);
+    }
+    if (changedHelp && hot == changedHelp && !keyboard) {
+        if (helpVisible) {
+            helpRow = changedHelp;
+            showHelp(false);
+        } else if (!helpRow) scheduleHelp(changedHelp);
     }
 }
 
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
-                   bool fixed, const StarOptions& settings, bool contextMenu, const RECT* iconBounds) {
+                   bool fixed, const StarOptions& settings, const RECT* iconBounds, PanelCommands current) {
     cancelHelp();
-    host=owner;
-    if (root.hwnd && extended!=contextMenu) hideTrayPanel();
-    extended=contextMenu;
-    rootAnchor=anchor;
+    host = owner;
+    rootAnchor = anchor;
     trayIcon = iconBounds ? *iconBounds : RECT{};
-    updateTrayPanel(tasks,title,fixed,settings);
+    updateTrayPanel(tasks, title, fixed, settings, current);
     if (!root.hwnd) {
-        palette=menu::palette();
-        touchRows=GetSystemMetrics(SM_MAXIMUMTOUCHES)>0;
-        keyboard=false;
-        if (!createPane(root,anchor)) return false;
+        palette = menu::palette();
+        touchRows = GetSystemMetrics(SM_MAXIMUMTOUCHES) > 0;
+        keyboard = false;
+        if (!createPane(root, anchor)) return false;
     }
     SetForegroundWindow(root.hwnd);
     syncMenuWatch();
-    SendMessageW(root.hwnd,WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
-    if (inMenu(GetForegroundWindow())) SetFocus(GetDlgItem(root.hwnd,dialogRow));
+    SendMessageW(root.hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
+    if (inMenu(GetForegroundWindow())) SetFocus(GetDlgItem(root.hwnd, dialogRow));
     else if (observing && !outside.installed()) checkAfterFocusTransfer();
     return true;
 }
+
 } // namespace lite

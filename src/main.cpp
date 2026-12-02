@@ -1,7 +1,7 @@
 #include "capture.h"
 #include "dialog.h"
-#include "debug_boxes.h"
 #include "game_keys.h"
+#include "game_overlay.h"
 #include "pickup.h"
 #include "settings_store.h"
 #include "star_link.h"
@@ -20,13 +20,24 @@ constexpr wchar_t kClass[] = L"OkApLiteOverlay";
 constexpr UINT kForegroundChanged = WM_APP + 1;
 constexpr UINT kTrayCallback = WM_APP + 2;
 constexpr UINT kShowPanel = WM_APP + 3;
+constexpr UINT kLayerLayout = WM_APP + 27;
 constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
+constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
 constexpr UINT kTrayId = 1;
+constexpr int kLockHotkey = 1, kPauseHotkey = 2;
+enum class LayerMode { off, locked, editing };
 
 struct Overlay {
     HWND window{}, game{};
+    HWND layerGame{};
+    DWORD layerPid{}, layerThread{};
+    HWINEVENTHOOK layoutHook{};
+    bool layoutQueued{}, layerFailed{}, paused{}, lockKeyReady{}, pauseKeyReady{}, overlayEnabledDirty{};
+    LayerMode layerMode = LayerMode::off;
+    OverlayPreferences overlayPrefs{};
+    GameOverlay layer;
     HICON icon{};
     UINT taskbarCreated{}, trayRetries{};
     bool trayV4{}, pinned{}, trayReady{};
@@ -34,23 +45,43 @@ struct Overlay {
     HWINEVENTHOOK hook{};
     ScreenReader screen;
     GameKeys keys;
-    DebugBoxes boxes;
     StarOptions options;
     StarLinkState star{};
     DialogState dialog{};
     TaskSwitches tasks;
-    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{};
+    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{};
     UINT interval{};
     std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{};
-    std::optional<Point> pendingStar;
     int waitAfterRelease{};
     const wchar_t* title = L"ok-ap";
+
+    PanelCommands commands() const {
+        return {layerMode != LayerMode::off, paused, layerMode == LayerMode::editing,
+                lockKeyReady, pauseKeyReady, settingsDirty};
+    }
+
+    bool suspended() const { return paused || layerMode == LayerMode::editing; }
+
+    const wchar_t* displayTitle() const {
+        if (settingsDirty) return L"ok-ap · 设置保存失败";
+        if (overlayEnabledDirty) return L"ok-ap · 浮层偏好保存失败";
+        if (layer.positionSaveFailed()) return L"ok-ap · 浮层位置保存失败";
+        return title;
+    }
+
+    void updateControls() {
+        const auto* shown = displayTitle();
+        SetWindowTextW(window, shown);
+        updateTrayPanel(tasks, shown, pinned, options, commands());
+        layer.setSettingsSaveFailed(settingsDirty);
+        layer.setStatus(shown);
+        layer.update(tasks, options, paused, lockKeyReady, pauseKeyReady);
+    }
 
     void caption(const wchar_t* value) {
         if (title && wcscmp(title, value) == 0) return;
         title = value;
-        SetWindowTextW(window, value);
-        updateTrayPanel(tasks, value, pinned, options);
+        updateControls();
     }
 
     void schedule(UINT ms) {
@@ -64,12 +95,10 @@ struct Overlay {
         schedule(0);
         keys.detach();
         game = nullptr;
-        boxes.clear();
         screen.release();
         star = {};
         dialog = {};
         nextDialog = nextStar = nextPickup = releaseAt = restoreAt = resumeAt = 0;
-        pendingStar.reset();
         waitAfterRelease = 0;
         inputDenied = false;
         sprintReady = true;
@@ -81,6 +110,13 @@ struct Overlay {
     }
 
     void refresh() {
+        if (suspended()) {
+            if (game || interval) detach();
+            if (paused) caption(L"ok-ap · 全部任务已暂停");
+            else if (layerFailed) caption(L"ok-ap · 浮层暂时无法显示");
+            else caption(layer.editorWindow() ? L"ok-ap · 正在编辑浮层" : L"ok-ap · 等待游戏");
+            return;
+        }
         HWND foreground = GetForegroundWindow();
         if (game && game == foreground && !IsIconic(game)) return;
         detach();
@@ -105,8 +141,6 @@ struct Overlay {
         if (result == ClickResult::posted) {
             inputDenied = false;
             connectedCaption();
-            if (pendingStar && options.clickLog && !logStarClick(*pendingStar, star.detectedColor, star.detectedArc))
-                caption(L"ok-ap · 点击日志写入失败");
             restoreAt = GetTickCount64() + 100;
             resumeAt = restoreAt + waitAfterRelease;
             schedule(100);
@@ -116,12 +150,11 @@ struct Overlay {
             if (inputDenied) caption(L"ok-ap · 请以管理员运行");
             schedule(50);
         }
-        pendingStar.reset();
         waitAfterRelease = 0;
     }
 
     void scan() {
-        if (!game || game != GetForegroundWindow() || IsIconic(game)) {
+        if (suspended() || !game || game != GetForegroundWindow() || IsIconic(game)) {
             refresh();
             return;
         }
@@ -149,7 +182,6 @@ struct Overlay {
         if (binding != BindResult::ready) {
             star = {};
             dialog = {};
-            boxes.clear();
             screen.release();
             inputDenied = false;
             caption(binding == BindResult::wrongAspectRatio ? L"ok-ap · 请设为 16:9 窗口" : L"ok-ap · 等待画面");
@@ -162,8 +194,6 @@ struct Overlay {
         if (tasks.star && now >= nextStar) {
             action = starLinkStep(screen, star, now, options);
             fromStar = action.has_value();
-            if (options.debugBoxes && star.inScene) boxes.update(screen, kStarRoi, star.targetBox);
-            else boxes.clear();
             nextStar = now + (star.inScene ? 65 : 250);
         }
         if (!action && tasks.dialogs && now >= nextDialog) {
@@ -184,7 +214,6 @@ struct Overlay {
                 inputDenied = true;
                 caption(L"ok-ap · 请以管理员运行");
             } else if (result == ClickResult::posted) {
-                pendingStar = fromStar ? action : std::nullopt;
                 waitAfterRelease = fromStar ? options.afterMs : 0;
                 const auto hold = fromStar ? options.holdMs : 10;
                 if (!hold) finishPress();
@@ -206,6 +235,7 @@ struct Overlay {
     }
 
     void keyTimer() {
+        if (suspended()) return;
         const bool wasGap = keys.inSprintGap();
         keys.onTimer();
         if (pickupWaitingForGap && !wasGap && keys.inSprintGap()) {
@@ -250,7 +280,21 @@ void setTip(NOTIFYICONDATAW& data) {
         first = false;
     }
     if (first) tip += L"待机";
+    if (app.paused) tip += L"（已暂停）";
+    else if (app.layerMode == LayerMode::editing) tip += L"（编辑浮层）";
+    if (!app.lockKeyReady || !app.pauseKeyReady) tip += L" · 快捷键不可用";
     lstrcpynW(data.szTip, tip.c_str(), ARRAYSIZE(data.szTip));
+}
+
+void publishIcon();
+
+void refreshIconTip() {
+    if (!app.trayReady) return;
+    Shell shell;
+    auto data = iconData();
+    data.uFlags = NIF_TIP | NIF_SHOWTIP;
+    setTip(data);
+    if (!shell.notify || !shell.notify(NIM_MODIFY, &data)) publishIcon();
 }
 
 void publishIcon() {
@@ -284,14 +328,14 @@ bool trayBounds(RECT& r) {
     return shell.bounds && SUCCEEDED(shell.bounds(&id, &r));
 }
 
-void openPanel(bool contextMenu = false, std::optional<POINT> position = {}) {
+void openPanel(bool rightClick = false, std::optional<POINT> position = {}) {
     RECT r{};
     bool haveIcon = trayBounds(r) && !IsRectEmpty(&r);
     POINT pt{};
     if (position) pt = *position;
     else if (haveIcon) pt = {(r.left + r.right)/2, (r.top + r.bottom)/2};
     else GetCursorPos(&pt);
-    if (!haveIcon && (position || contextMenu)) {
+    if (!haveIcon && (position || rightClick)) {
         // Explorer's overflow window can supply a click anchor before
         // Shell_NotifyIconGetRect has usable bounds for its icon.
         const int dx = GetSystemMetrics(SM_CXSMICON);
@@ -299,8 +343,8 @@ void openPanel(bool contextMenu = false, std::optional<POINT> position = {}) {
         r = {pt.x-dx,pt.y-dy,pt.x+dx+1,pt.y+dy+1};
         haveIcon = true;
     }
-    showTrayPanel(app.window, pt, app.tasks, app.title, app.pinned, app.options,
-                  contextMenu, haveIcon ? &r : nullptr);
+    showTrayPanel(app.window, pt, app.tasks, app.displayTitle(), app.pinned, app.options,
+                  haveIcon ? &r : nullptr, app.commands());
 }
 
 void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG, DWORD, DWORD eventTime) {
@@ -308,7 +352,7 @@ void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG,
 }
 
 void syncForegroundHook() {
-    if (!app.tasks.any() && (app.pinned || !trayPanelVisible())) {
+    if ((app.paused || !app.tasks.any()) && app.layerMode == LayerMode::off && (app.pinned || !trayPanelVisible())) {
         KillTimer(app.window, kRetryHook);
         if (app.hook) UnhookWinEvent(app.hook);
         app.hook = nullptr;
@@ -320,44 +364,149 @@ void syncForegroundHook() {
     else SetTimer(app.window, kRetryHook, 1500, nullptr);
 }
 
+bool sameLayerGame(HWND game) {
+    DWORD pid{};
+    return game && game == app.layerGame && GetWindowThreadProcessId(game,&pid) == app.layerThread &&
+           pid == app.layerPid && IsWindowVisible(game) && !IsIconic(game);
+}
+
+void CALLBACK gameGeometryEvent(HWINEVENTHOOK, DWORD event, HWND game, LONG object, LONG child, DWORD, DWORD) {
+    if (game != app.layerGame || object != OBJID_WINDOW || child != CHILDID_SELF || app.layoutQueued) return;
+    if (event == EVENT_OBJECT_LOCATIONCHANGE || event == EVENT_OBJECT_HIDE ||
+        event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_DESTROY) {
+        app.layoutQueued = PostMessageW(app.window,kLayerLayout,reinterpret_cast<WPARAM>(game),0) != FALSE;
+    }
+}
+
+void trackLayerGame(HWND game) {
+    if (game == app.layerGame && (!game || (app.layoutHook && sameLayerGame(game)))) return;
+    if (app.layoutHook) UnhookWinEvent(app.layoutHook);
+    KillTimer(app.window,kRetryLayerHook);
+    app.layoutHook = nullptr;
+    app.layoutQueued = false;
+    app.layerGame = game;
+    app.layerPid = app.layerThread = 0;
+    if (!game) return;
+    app.layerThread = GetWindowThreadProcessId(game,&app.layerPid);
+    if (app.layerThread && app.layerPid) {
+        app.layoutHook = SetWinEventHook(EVENT_OBJECT_DESTROY,EVENT_OBJECT_LOCATIONCHANGE,nullptr,
+            gameGeometryEvent,app.layerPid,app.layerThread,WINEVENT_OUTOFCONTEXT);
+    }
+    if (!app.layoutHook) SetTimer(app.window,kRetryLayerHook,1000,nullptr);
+}
+
+void refreshLayer(bool settled = false) {
+    if (app.layerMode == LayerMode::off) return;
+    HWND fg = GetForegroundWindow();
+    if (!fg && !settled && sameLayerGame(app.layerGame)) {
+        SetTimer(app.window,kSettleForeground,75,nullptr);
+        return;
+    }
+    HWND game = nullptr;
+    if (sameLayerGame(fg) || isGameWindow(fg)) game = fg;
+    else if (fg && app.layer.owns(fg) && sameLayerGame(app.layerGame)) game = app.layerGame;
+    if (!game) {
+        app.layerFailed = false;
+        app.layer.hide();
+        trackLayerGame(nullptr);
+        return;
+    }
+    trackLayerGame(game);
+    app.layerFailed = !app.layer.show(app.window,game,app.layerMode==LayerMode::editing,app.tasks,app.options,
+                                     app.paused,app.lockKeyReady,app.pauseKeyReady);
+    if (app.layerFailed) {
+        // A closing or resizing game can temporarily have no usable client.
+        app.layer.hide();
+        SetTimer(app.window,kRetryLayerHook,1000,nullptr);
+    } else if (app.layoutHook) KillTimer(app.window,kRetryLayerHook);
+}
+
+BOOL CALLBACK findGame(HWND window, LPARAM data) {
+    if (!isGameWindow(window)) return TRUE;
+    *reinterpret_cast<HWND*>(data) = window;
+    return FALSE;
+}
+
+void changeLayer(LayerMode next, bool fromTray = false) {
+    const HWND fg = GetForegroundWindow();
+    HWND game = isGameWindow(fg) ? fg : sameLayerGame(app.layerGame) ? app.layerGame : nullptr;
+    const bool returnToGame = app.layerMode == LayerMode::editing && fg && app.layer.owns(fg);
+    const bool fromEditing = app.layerMode == LayerMode::editing;
+    app.layerMode = next;
+    const bool enabled = next != LayerMode::off;
+    if (enabled != app.overlayPrefs.enabled || app.overlayEnabledDirty) {
+        app.overlayPrefs.enabled = enabled;
+        const bool saved = saveOverlayPreferences(app.overlayPrefs);
+        app.overlayEnabledDirty = !saved;
+        if (saved) app.layer.setPositionSaveFailed(false);
+    }
+    if (next == LayerMode::editing || fromEditing) app.detach();
+    hideTrayPanel();
+    if (returnToGame && game && next != LayerMode::editing) SetForegroundWindow(game);
+    if (next == LayerMode::off) {
+        app.layerFailed = false;
+        trackLayerGame(nullptr);
+        app.layer.hide();
+    } else if (next == LayerMode::editing && fromTray && !isGameWindow(GetForegroundWindow())) {
+        // Only an explicit tray request may bring an existing game forward.
+        if (!game) EnumWindows(findGame,reinterpret_cast<LPARAM>(&game));
+        if (game) SetForegroundWindow(game);
+    }
+    syncForegroundHook();
+    refreshLayer();
+    app.refresh();
+    app.updateControls();
+    refreshIconTip();
+}
+
+void togglePause() {
+    app.paused = !app.paused;
+    if (app.paused) app.detach();
+    syncForegroundHook();
+    app.refresh();
+    app.updateControls();
+    refreshIconTip();
+}
+
+bool persistSettings(const StarOptions& next) {
+    app.settingsDirty = !saveAppSettings({next, app.tasks, app.pinned});
+    if (app.settingsDirty) return false;
+    for (const auto id : {OptionId::Green, OptionId::Yellow, OptionId::Red,
+                          OptionId::RequireArc, OptionId::MinArea, OptionId::HitFrames}) {
+        if (app.options.get(id) != next.get(id)) {
+            app.star.streak = 0;
+            app.star.targetBox.reset();
+            break;
+        }
+    }
+    app.options = next;
+    return true;
+}
+
 void toggleTask(UINT id) {
     const auto task = std::find_if(std::begin(trayTasks),std::end(trayTasks),
                                    [id](const auto& item) { return static_cast<UINT>(item.id)==id; });
     if (task==std::end(trayTasks)) return;
     bool& enabled = app.tasks.*task->enabled;
     enabled = !enabled;
+    // Hidden options can be edited in the INI while the process is running.
+    // Refresh that section without losing any pending task or pin changes.
+    persistSettings(loadStarOptions());
     app.detach();
     syncForegroundHook();
     app.refresh();
-    updateTrayPanel(app.tasks, app.title, app.pinned, app.options);
-    if (app.trayReady) {
-        Shell shell;
-        auto data = iconData();
-        data.uFlags = NIF_TIP | NIF_SHOWTIP;
-        setTip(data);
-        if (!shell.notify || !shell.notify(NIM_MODIFY, &data)) publishIcon();
-    }
+    app.updateControls();
+    refreshIconTip();
 }
 
 bool changeOption(OptionId id, int value) {
     const auto* spec = optionSpec(id);
     if (!spec || !spec->visibleInMenu()) return false;
-    StarOptions next = app.options;
+    StarOptions next = loadStarOptions();
     if (!next.set(id, value)) return false;
-    if (app.options.get(id) == value) return true;
-    if (!saveStarOptions(next)) {
-        app.caption(L"ok-ap · 设置保存失败");
-        return false;
-    }
-    app.options = next;
-    if (id == OptionId::Green || id == OptionId::Yellow || id == OptionId::Red ||
-        id == OptionId::RequireArc || id == OptionId::MinArea || id == OptionId::HitFrames) {
-        app.star.streak = 0;
-        app.star.targetBox.reset();
-    }
-    if (!next.debugBoxes) app.boxes.clear();
-    updateTrayPanel(app.tasks, app.title, app.pinned, app.options);
-    return true;
+    const bool saved = persistSettings(next);
+    app.updateControls();
+    return saved;
 }
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
@@ -369,7 +518,16 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
         case WM_CREATE: {
             app.window = hwnd;
-            app.options = loadStarOptions();
+            constexpr UINT modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+            app.lockKeyReady = RegisterHotKey(hwnd,kLockHotkey,modifiers,VK_F10) != FALSE;
+            app.pauseKeyReady = RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
+            const auto loaded = loadAppSettings();
+            app.options = loaded.star;
+            app.tasks = loaded.tasks;
+            app.pinned = loaded.pinned;
+            app.overlayPrefs = loadOverlayPreferences();
+            app.layerMode = app.overlayPrefs.enabled ? LayerMode::locked : LayerMode::off;
+            app.layer.setPosition(app.overlayPrefs.position);
             app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
             // The UI may be elevated to match the game, while Explorer is not.
             if (app.taskbarCreated) ChangeWindowMessageFilterEx(hwnd, app.taskbarCreated, MSGFLT_ALLOW, nullptr);
@@ -382,6 +540,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), 0));
             if (!app.icon) return -1;
             publishIcon();
+            syncForegroundHook();
+            if (app.layerMode != LayerMode::off || app.tasks.any())
+                PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
             return 0;
         }
         case kShowPanel:
@@ -395,10 +556,40 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case kPanelOption:
             return changeOption(static_cast<OptionId>(w), static_cast<int>(l));
-        case kPanelPin:
+        case kPanelPin: {
             app.pinned = !app.pinned;
-            updateTrayPanel(app.tasks, app.title, app.pinned, app.options);
+            persistSettings(loadStarOptions());
+            app.updateControls();
             return 0;
+        }
+        case WM_HOTKEY:
+            if (w == kLockHotkey && app.lockKeyReady)
+                changeLayer(app.layerMode==LayerMode::editing ? LayerMode::locked : LayerMode::editing);
+            else if (w == kPauseHotkey && app.pauseKeyReady) togglePause();
+            return 0;
+        case kPanelOverlay:
+            changeLayer(app.layerMode==LayerMode::editing ? LayerMode::off : LayerMode::editing,true);
+            return 0;
+        case kOverlayLock:
+            if (app.layerMode==LayerMode::editing) changeLayer(LayerMode::locked);
+            return 0;
+        case kOverlayClose:
+            changeLayer(LayerMode::off);
+            return 0;
+        case kOverlayPause: case kPanelPause:
+            togglePause();
+            return 0;
+        case kOverlayMoved: {
+            if (app.layerMode != LayerMode::editing || w > 10000 || l < 0 || l > 10000) return 0;
+            OverlayPosition position{static_cast<int>(w),static_cast<int>(l)};
+            app.overlayPrefs.position = position;
+            app.layer.setPosition(position);
+            const bool saved = saveOverlayPreferences(app.overlayPrefs);
+            if (saved) app.overlayEnabledDirty = false;
+            app.layer.setPositionSaveFailed(!saved);
+            app.updateControls();
+            return saved;
+        }
         case kPanelExit:
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
             return 0;
@@ -424,12 +615,16 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 else openPanel();
             } else if (event == (app.trayV4 ? WM_CONTEXTMENU : WM_RBUTTONUP)) {
                 app.dismissedOnPress = 0;
-                openPanel(true);
+                if (!trayPanelVisible()) openPanel(true);
             }
             return 0;
         }
         case kForegroundChanged:
             trayForegroundChanged(reinterpret_cast<HWND>(w), static_cast<DWORD>(l));
+            refreshLayer();
+            if (app.layerMode != LayerMode::off && reinterpret_cast<HWND>(w) != GetForegroundWindow())
+                SetTimer(hwnd,kSettleForeground,75,nullptr);
+            if (app.suspended()) { app.refresh(); return 0; }
             if (!app.tasks.any()) return 0;
             // A rapid switch away and back still ends the previous attachment.
             if (app.game && app.game != reinterpret_cast<HWND>(w)) {
@@ -438,17 +633,34 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             app.refresh();
             return 0;
+        case kLayerLayout:
+            if (reinterpret_cast<HWND>(w) == app.layerGame && app.layerGame) {
+                app.layoutQueued = false;
+                refreshLayer();
+                if (app.suspended()) app.refresh();
+            }
+            return 0;
         case WM_TIMER:
             if (w == kScanTimer && app.interval) app.scan();
             else if (w == kSprintTimer) app.keyTimer();
             else if (w == kRetryTray && !app.trayReady) publishIcon();
-            else if (w == kRetryHook) {
+            else if (w == kSettleForeground || w == kRetryLayerHook) {
+                if (w == kSettleForeground) KillTimer(hwnd,kSettleForeground);
+                if (app.layerMode != LayerMode::off) { refreshLayer(true); app.refresh(); }
+            } else if (w == kRetryHook) {
                 if (!app.hook) trayForegroundChanged(GetForegroundWindow(),GetTickCount());
                 syncForegroundHook();
-                if (app.tasks.any()) app.refresh();
+                refreshLayer();
+                if (app.tasks.any() || app.layerMode != LayerMode::off) app.refresh();
             }
             return 0;
         case WM_DESTROY: {
+            if (app.lockKeyReady) UnregisterHotKey(hwnd,kLockHotkey);
+            if (app.pauseKeyReady) UnregisterHotKey(hwnd,kPauseHotkey);
+            app.layerMode = LayerMode::off;
+            trackLayerGame(nullptr);
+            app.layer.hide();
+            KillTimer(hwnd,kSettleForeground);
             hideTrayPanel();
             KillTimer(hwnd, kRetryHook);
             KillTimer(hwnd, kRetryTray);
@@ -507,6 +719,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     MSG msg{};
     BOOL result;
     while ((result = GetMessageW(&msg, nullptr, 0, 0)) > 0) {
+        if (HWND editor = app.layer.editorWindow(); editor && (msg.hwnd==editor || IsChild(editor,msg.hwnd)) &&
+            IsDialogMessageW(editor,&msg)) continue;
         if (HWND panel = trayPanelWindow(); panel && IsDialogMessageW(panel, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);

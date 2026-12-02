@@ -7,7 +7,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <cstdint>
 #include <memory>
+
+namespace lite::ui { class Dib; }
 
 namespace lite::menu {
 
@@ -25,12 +28,33 @@ public:
     FrameBuffer(FrameBuffer&&) noexcept;
     FrameBuffer& operator=(FrameBuffer&&) noexcept;
     HDC begin(HDC target, int reserveWidth, int reserveHeight);
+    HDC dc() const;
+    std::uint32_t* pixels() const;
+    int width() const;
+    int height() const;
     void present(HDC target, int width, int height) const;
     void reset();
 private:
-    struct Storage;
-    std::unique_ptr<Storage> tile_;
+    std::unique_ptr<ui::Dib> tile_;
 };
+
+enum class RowMark { none, check, boxOff, boxOn, pause, play, overlay };
+
+struct RowLook {
+    const wchar_t* label{};
+    RowMark mark{RowMark::none};
+    COLORREF markColor{CLR_INVALID};
+    const wchar_t* trailing{};
+    bool split{}, splitHot{};
+    bool selected{};
+    float selectedAlpha{1.0f};
+    bool keyboardFocus{}, disabled{};
+    float markScale{1.0f}, markFill{1.0f};
+    HFONT trailingFont{};
+    COLORREF trailingColor{CLR_INVALID};
+};
+
+enum class StatusTone { muted, warn, accent };
 
 Palette palette();
 bool applyMaterial(HWND window, const Palette& colors);
@@ -41,7 +65,8 @@ void paintSurface(HWND window, HDC dc, const Palette& colors, bool material, boo
 void paintRule(HDC dc, const RECT& bounds, const Palette& colors, bool material,
                float opacity = 1.0f);
 void drawMenuRow(const DRAWITEMSTRUCT& item, const Palette& colors, bool material,
-                 const wchar_t* label, bool checked, bool hasChildren, bool selected,
-                 bool drawKeyboardFocus, HFONT font, float opacity = 1.0f);
+                 const RowLook& look, HFONT font, float opacity = 1.0f);
+void drawStatusRow(HDC dc, const RECT& bounds, HWND window, const Palette& colors, bool material,
+                   const wchar_t* text, StatusTone tone, HFONT font, float opacity = 1.0f);
 
 } // namespace lite::menu
