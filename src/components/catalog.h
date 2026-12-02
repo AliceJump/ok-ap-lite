@@ -17,6 +17,8 @@ struct Package {
 };
 const std::vector<Package>& catalog();
 const Package* package(PackId id);
+// Both editions look here for offline archives. The full ZIP also includes an installed store.
+const std::filesystem::path& adjacentComponents();
 // An installed directory only becomes visible after verification and atomic
 // publication of the entire package. No lookup initiates a network request.
 std::filesystem::path installedRoot(PackId id);

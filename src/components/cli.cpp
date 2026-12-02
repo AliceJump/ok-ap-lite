@@ -21,11 +21,7 @@ int command(const StartOptions& options) {
     const auto* selected=byName(options.installComponent);
     if(!all && !selected) {writeCommandResult(std::wstring(i18n::tr(L"本构建没有此组件。"))+L"\r\n",true,options.headless);return 2;}
     std::filesystem::path folder=options.packageDirectory;
-    if(folder.empty()) {
-        std::vector<wchar_t> module(32768);
-        const auto n=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
-        if(n && n<module.size())folder=std::filesystem::path(module.data()).parent_path()/L"components";
-    }
+    if(folder.empty())folder=adjacentComponents();
     for(const auto& p:catalog()) {
         if(!all && p.id!=selected->id)continue;
         std::error_code ec;std::wstring error;

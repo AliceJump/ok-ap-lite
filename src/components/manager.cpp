@@ -23,12 +23,6 @@ UINT sequence{};
 std::optional<PackId> lastId;
 std::wstring lastMessage;
 
-fs::path executableFolder() {
-    std::vector<wchar_t> path(32768);
-    const auto n=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));
-    if(!n || n>=path.size())return {};
-    return fs::path(std::wstring(path.data(),n)).parent_path();
-}
 Result run(Flight& f,const fs::path& file) {
     std::wstring error;bool ok=false;
     if(f.waitForSelf) {
@@ -115,8 +109,8 @@ bool beginComponentAction(HWND owner,PackId id,PanelComponentAction action,std::
             message=L"这个组件包不属于所选组件或当前主程序版本。";remember(id,message);return false;
         }
     } else if(action!=PanelComponentAction::remove){
-        const auto folder=executableFolder();
-        if(!folder.empty())pkg=folder/L"components"/package(id)->asset;
+        const auto& folder=adjacentComponents();
+        if(!folder.empty())pkg=folder/package(id)->asset;
     }
     try {
         auto* state=next.get();

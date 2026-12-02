@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 #include "tray_panel.h"
+#include "job_numbers.h"
 
 namespace {
 namespace fs=std::filesystem;
@@ -166,8 +167,10 @@ void ordinaryLaunch(const Context& c,const wchar_t* args){
     drainEvents();
     check(!visible && !watching.shows,"secondary process displayed a separate menu");
 }
-void silentLaunch(const Context& c,bool debugAtStart) {
-    const auto profile=c.data.parent_path()/(debugAtStart?L"cold-debug":L"silent-launch");
+enum class Boot { ordinary, debug, legacyDebug };
+void silentLaunch(const Context& c,Boot mode) {
+    const bool debugAtStart=mode==Boot::debug;
+    const auto profile=c.data.parent_path()/(debugAtStart?L"cold-debug":mode==Boot::legacyDebug?L"legacy-debug":L"silent-launch");
     fs::create_directories(profile);
     check(SetEnvironmentVariableW(L"LOCALAPPDATA",profile.c_str())!=FALSE,"private launch profile");
     Child app(c.exe,debugAtStart?L"--debug":L"",c.name,true);
@@ -182,7 +185,10 @@ void silentLaunch(const Context& c,bool debugAtStart) {
     },6000),"initial tray owner missing");
     check(!flashed,"cold startup briefly displayed a menu");
     watch.quiet(0,debugAtStart?"cold debug startup displayed a menu":"cold startup displayed a menu");
-    if(!debugAtStart){
+    if(mode==Boot::legacyDebug){
+        send(owner,WM_APP+3,1);
+        watch.quiet(0,"historical debug notice opened or flashed a menu");
+    }else if(mode==Boot::ordinary){
         ordinaryLaunch(c,L"");
         watch.quiet(0,"a second ordinary launch opened or flashed the existing menu");
         check(app.window(L"OkApLiteOverlay")==owner,"second launch replaced original tray owner");
@@ -194,8 +200,9 @@ void silentLaunch(const Context& c,bool debugAtStart) {
     auto root=app.window(L"OkApTaskFlyout"),category=GetDlgItem(root,firstPageId);
     check(IsWindowVisible(root) && until([&]{return watch.shows!=0;},1000),"explicit tray click or SHOW observer failed");
     send(category,BM_CLICK);
-    check(bool(GetDlgItem(root,firstDailyId+5))==debugAtStart,"incorrect initial debug task visibility");
-    if(!debugAtStart){
+    constexpr int debugRow=firstDailyId+jobs::screenshot-1;
+    check(bool(GetDlgItem(root,debugRow))==(mode!=Boot::ordinary),"incorrect initial or historical-notice debug visibility");
+    if(mode==Boot::ordinary){
         send(category,BM_CLICK);send(category,BM_CLICK); // back to the trigger page
         send(GetDlgItem(root,202),WM_KEYDOWN,VK_RIGHT);
         auto side=app.window(L"OkApTaskOptions"),green=GetDlgItem(side,static_cast<int>(OptionId::Green)),
@@ -227,10 +234,7 @@ void silentLaunch(const Context& c,bool debugAtStart) {
         watch.quiet(previouslyShown,"secondary debug launch displayed a menu");
         clickTray(owner);root=app.window(L"OkApTaskFlyout");
         for(int i=0;i<3&&!GetDlgItem(root,firstDailyId);++i)send(GetDlgItem(root,firstPageId),BM_CLICK);
-        check(GetDlgItem(root,firstDailyId+5)!=nullptr,"secondary --debug did not enable diagnostic tasks");
-        send(root,WM_CLOSE);until([]{return false;},80);
-        const auto beforeLegacyDebug=watch.shows;
-        send(owner,WM_APP+3,1);watch.quiet(beforeLegacyDebug,"old debug launcher notification displayed a menu");
+        check(GetDlgItem(root,debugRow)!=nullptr,"secondary --debug did not enable diagnostic tasks");
     }
     send(owner,WM_CLOSE);check(app.finish()==0,"silent tray fixture did not exit");
     check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.data.c_str())!=FALSE,"restore private default profile");
@@ -241,8 +245,10 @@ DWORD WINAPI work(void* argument) {
         check(SetThreadDesktop(c.desktop)!=FALSE,"could not attach private desktop");
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         check(!FindWindowW(L"UnityWndClass",nullptr),"the private desktop must have no game");
-        silentLaunch(c,false);
-        silentLaunch(c,true);
+        silentLaunch(c,Boot::ordinary);
+        silentLaunch(c,Boot::debug);
+        silentLaunch(c,Boot::legacyDebug);
+        std::puts("Cold, repeated and historical debug launches stayed hidden; explicit tray input and the open menu's keyboard focus were preserved.");
         { Child invalid(c.exe,L"-h -t 99",c.name); check(invalid.finish()==2,"invalid CLI succeeded"); }
         { Child help(c.exe,L"-h --help",c.name); check(help.finish()==0,"noninteractive help failed"); }
         for (const auto* selector:{L"HomeOrderTask",L"TestTeleportTask"}) {

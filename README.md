@@ -1,8 +1,13 @@
 # ok-ap-lite
 
-《蓝色星原：旅谣》的 Windows x64 原生托盘助手。下载小主程序 `ok-ap-tray.exe`，双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。首次运行时任务默认关闭。高级任务、复杂视觉和文字识别按需安装。缺少组件的任务和选项显示为灰色。
+《蓝色星原：旅谣》的 Windows x64 原生托盘助手。首次运行时任务默认关闭。
 
-**已发布的 v0.1.0** 提供跳剧情、辅助星结、自动拾取、连续冲刺和游戏状态条。**下文介绍当前源码版**，包括新增的战斗、小游戏、日常任务和管理工具。[下载 v0.1.0 Windows x64](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.1.0/ok-ap-tray.exe) · [发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
+| v0.2.0 下载 | 使用方式 |
+| --- | --- |
+| [最简版 · 单个 EXE](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.2.0/ok-ap-tray.exe) | 双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。需要更多功能时，在「管理 → 功能组件」中安装。 |
+| [完整版 · 离线 ZIP](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.2.0/ok-ap-lite-v0.2.0-full-windows-x64.zip) | 完整解压到可写目录，双击里面的 `ok-ap-tray.exe`。八个组件均已就绪，包括高级任务、视觉和地图定位、各语种 OCR、名称匹配和界面语言。 |
+
+两个版本使用同一个托盘程序，按任务实际需要加载组件。每个桌面运行一个助手，切换版本时先从托盘退出当前实例。缺少组件的任务和选项显示为灰色。[发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
 
 ## 开始使用
 
@@ -114,7 +119,7 @@ Windows PowerShell 示例。
 | `configs\account_scoped_overrides.json` | 账号顺序、稳定标识和独立设置。 |
 | `reports\ok-ap-lite\一键日常` | 本地日常汇总，可配置执行后自动打开。 |
 | `screenshots`、`logs` | 手动或异常截图、检测框信息、点击日志和调试记录。 |
-| `components` | 已安装的组件、模型及随附许可。主程序按组件和内容哈希区分版本。 |
+| `components` | 最简版按需安装的组件、模型及许可。完整版从解压目录内带有 `.ok-ap-portable` 标记的 `components` 子目录加载和管理组件。 |
 
 ## 从源码构建
 
@@ -128,7 +133,7 @@ py -3.12 -m venv .venv
 
 地图点位和参考图可以从导出的表格及纹理重新生成。[地图素材制作](docs/map-assets.md)
 
-输出包括基础程序 `build\ok-ap-tray.exe`、独立组件包 `build\components\*.okpkg` 及第三方许可附件。指定 Zig 可使用 `.\build.ps1 -Zig zig -Test`。首次制作发行包会下载固定版本的 OpenCV 源码及 OCR 资源并核验 SHA-256。已有缓存可通过 `OKAP_OPENCV_SOURCE` 指向对应的 OpenCV 源码目录，或用 `-OcrCache <目录>` 复用 OCR 下载包。仅有主程序时可以运行基础功能。发行构建用 `-ReleaseTag vX.Y.Z` 指定在线组件所在的版本。版本标签使用 Zig 0.14.1 构建小主程序和对应组件。普通分支的 Windows CI 用 MSVC 验证。
+输出包括基础程序 `build\ok-ap-tray.exe`、离线完整版 ZIP、独立组件包 `build\components\*.okpkg` 及第三方许可附件。指定 Zig 可使用 `.\build.ps1 -Zig zig -Test`。首次制作发行包会下载固定版本的 OpenCV 源码及 OCR 资源并核验 SHA-256。已有缓存可通过 `OKAP_OPENCV_SOURCE` 指向对应的 OpenCV 源码目录，或用 `-OcrCache <目录>` 复用 OCR 下载包。发行构建用 `-ReleaseTag vX.Y.Z` 指定在线组件所在的版本。版本标签使用 Zig 0.14.1 构建小主程序和对应组件。普通分支的 Windows CI 用 MSVC 验证。
 
 `-Test` 包含图像样本回放、角色和按键时序、日常流程、多账号覆盖、私有桌面菜单与浮层等原生回归。定时计划和交互测试使用隔离的测试后端。[构建脚本](build.ps1) · [测试目录](tests)
 

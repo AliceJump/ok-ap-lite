@@ -134,10 +134,34 @@ bool plainDirectory(const std::filesystem::path& dir) {
     const DWORD a=GetFileAttributesW(dir.c_str());
     return a!=INVALID_FILE_ATTRIBUTES && (a&FILE_ATTRIBUTE_DIRECTORY) && !(a&FILE_ATTRIBUTE_REPARSE_POINT);
 }
+const std::filesystem::path& adjacentComponents() {
+    static const auto folder=[]() -> fs::path {
+        std::wstring path(MAX_PATH,L'\0');
+        for(;;) {
+            const DWORD size=static_cast<DWORD>(path.size());
+            const auto used=GetModuleFileNameW(nullptr,path.data(),size);
+            if(!used)return {};
+            if(used<size) {
+                path.resize(used);
+                return fs::path(path).parent_path()/L"components";
+            }
+            if(size>=32768)return {};
+            path.resize(std::min<DWORD>(size*2,32768));
+        }
+    }();
+    return folder;
+}
 std::filesystem::path storePath() {
     wchar_t custom[32768]{};
     const DWORD used=GetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",custom,static_cast<DWORD>(std::size(custom)));
     if(used) { if(used>=std::size(custom) || !fs::path(custom).is_absolute())return {}; return fs::path(custom); }
+    static const bool portable=[] {
+        const auto& adjacent=adjacentComponents();
+        if(adjacent.empty() || !plainDirectory(adjacent))return false;
+        const auto flags=GetFileAttributesW((adjacent/L".ok-ap-portable").c_str());
+        return flags!=INVALID_FILE_ATTRIBUTES && !(flags&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+    }();
+    if(portable)return adjacentComponents();
     const auto base=files::dataRoot();
     return base.empty() ? fs::path{} : base/L"components";
 }
