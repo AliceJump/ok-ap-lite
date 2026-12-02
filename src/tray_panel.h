@@ -67,6 +67,15 @@ inline constexpr TaskEntry trayTasks[]{
 
 enum class MenuDensity { compact, touch };
 
+inline LOGFONTW trayMenuFont(int dpi) {
+    LOGFONTW font{};
+    font.lfHeight = -MulDiv(12, dpi, 96);
+    font.lfQuality = CLEARTYPE_QUALITY;
+    font.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(font.lfFaceName, L"Microsoft YaHei UI", LF_FACESIZE);
+    return font;
+}
+
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
                    bool pinned, const TaskOptions& options, const RECT* iconBounds,
                    PanelCommands commands = {}, MenuDensity density = MenuDensity::compact);

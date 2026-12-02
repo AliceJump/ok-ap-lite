@@ -2,6 +2,7 @@
 #include "../i18n/text.h"
 #include "../i18n/layout.h"
 #include "../capture.h"
+#include <commctrl.h>
 #include <algorithm>
 #include <cwchar>
 #include <map>
@@ -143,7 +144,18 @@ struct Manager {
         auto place = [&](int id, int x, int y, int w, int h) {
             MoveWindow(child(id), px(x), px(y), std::max(1, px(w)), std::max(1, px(h)), TRUE);
         };
-        const int captureWidth=std::min(W/2,i18n::captionWidth(child(captureId),108,22));
+        int captureWidth = std::min(W / 2, 108);
+        if (i18n::lookup) {
+            const auto capture = child(captureId);
+            int desired = i18n::captionWidth(capture, 108, 22);
+            // A themed button can add margins or select a linked font for these glyphs.
+            SIZE ideal{};
+            if (SendMessageW(capture, BCM_GETIDEALSIZE, 0, reinterpret_cast<LPARAM>(&ideal)) && ideal.cx > 0)
+                desired = std::max(desired, MulDiv(ideal.cx, 96, dpi));
+            const int available = std::max(1, W - 2 * pad - gap);
+            const int headingWidth = std::min(available / 2, i18n::captionWidth(child(heading), 0, 0));
+            captureWidth = std::min(desired, available - headingWidth);
+        }
         place(heading, pad, 8, W-2*pad-captureWidth-gap, 26);
         place(captureId, x2 - captureWidth, 8, captureWidth, 26);
         for (int i = 0; i < 3; ++i) {

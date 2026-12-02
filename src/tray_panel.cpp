@@ -364,11 +364,7 @@ void dismissUnpinned() {
 
 void createFont(Popup& pane) {
     const int dpi = GetDpiForWindow(pane.hwnd);
-    LOGFONTW info{};
-    info.lfHeight = -MulDiv(12, dpi, 96);
-    info.lfQuality = CLEARTYPE_QUALITY;
-    info.lfCharSet = DEFAULT_CHARSET;
-    lstrcpynW(info.lfFaceName, L"Microsoft YaHei UI", LF_FACESIZE);
+    auto info = trayMenuFont(dpi);
     HFONT font = CreateFontIndirectW(&info);
     info.lfHeight = -MulDiv(21, dpi, 192);
     HFONT smallFont = CreateFontIndirectW(&info);

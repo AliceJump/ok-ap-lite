@@ -80,15 +80,30 @@ std::wstring caption(HWND w) {
     post(w,WM_GETTEXT,std::size(text),reinterpret_cast<LPARAM>(text));
     return text;
 }
-void fits(HWND w,int allowance) {
+enum class FitFont { tray, systemMessage };
+void fits(HWND w,int allowance,FitFont kind) {
     const auto text=caption(w);
     RECT rc{}; GetClientRect(w,&rc);
     HDC dc=GetDC(w);
     check(dc && !text.empty(),"translated control missing");
-    auto font=reinterpret_cast<HFONT>(SendMessageW(w,WM_GETFONT,0,0));
-    auto old=SelectObject(dc,font?font:GetStockObject(DEFAULT_GUI_FONT));
-    SIZE size{};const bool ok=GetTextExtentPoint32W(dc,text.c_str(),static_cast<int>(text.size()),&size)!=FALSE;
-    SelectObject(dc,old);ReleaseDC(w,dc);
+    // GDI font handles belong to their creating process. Recreate the displayed
+    // font using the same descriptor or Windows message-font settings at this DPI.
+    const auto dpi = GetDpiForWindow(w);
+    NONCLIENTMETRICSW metrics{};
+    metrics.cbSize = sizeof(metrics);
+    HFONT localFont{};
+    if (kind == FitFont::tray) {
+        const auto description = lite::trayMenuFont(dpi);
+        localFont = CreateFontIndirectW(&description);
+    } else if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi))
+        localFont = CreateFontIndirectW(&metrics.lfMessageFont);
+    const auto old = localFont ? SelectObject(dc, localFont) : nullptr;
+    SIZE size{};
+    const bool ok = old && old != HGDI_ERROR &&
+                    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
+    if (old && old != HGDI_ERROR) SelectObject(dc, old);
+    if (localFont) DeleteObject(localFont);
+    ReleaseDC(w, dc);
     if(!ok || size.cx+MulDiv(allowance,GetDpiForWindow(w),96)>rc.right) {
         std::fprintf(stderr,"control %d: glyph %ld px, width %ld px, allowance %d DIP\n",
                      GetDlgCtrlID(w),size.cx,rc.right,allowance);
@@ -107,7 +122,7 @@ void languages(Scenario& c,const Child& tray,HWND owner,HWND menu) {
     check(caption(GetDlgItem(menu,lite::firstDailyId))==L"Daily Run","English daily menu");
     post(GetDlgItem(menu,lite::firstPageId),BM_CLICK);
     check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"Character Management","English management menu");
-    fits(GetDlgItem(menu,lite::kCharactersRow),24);
+    fits(GetDlgItem(menu,lite::kCharactersRow),24,FitFont::tray);
     HWND chars=tray.find(L"OkApCharacterLibrary");
     check(caption(chars)==L"Character Management · ok-ap" && caption(GetDlgItem(chars,802))==L"Capture party portraits",
           "already open character window did not switch to English");
@@ -119,11 +134,11 @@ void languages(Scenario& c,const Child& tray,HWND owner,HWND menu) {
     check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"キャラクター管理" &&
           caption(GetDlgItem(chars,802))==L"パーティーの顔アイコンを撮影","live Japanese labels");
     check(caption(GetDlgItem(accounts,902))==L"Capture party portraits","user-entered value was translated");
-    fits(GetDlgItem(chars,802),10);
+    fits(GetDlgItem(chars,802),10,FitFont::systemMessage);
     select(6);
     check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"Gestión de personajes","Spanish management label");
-    fits(GetDlgItem(menu,lite::kCharactersRow),24);
-    fits(GetDlgItem(chars,802),10);
+    fits(GetDlgItem(menu,lite::kCharactersRow),24,FitFont::tray);
+    fits(GetDlgItem(chars,802),10,FitFont::systemMessage);
     select(0);
     check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"角色管理","did not return to default interface");
 }
