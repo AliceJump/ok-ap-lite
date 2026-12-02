@@ -131,7 +131,11 @@ DWORD WINAPI work(void* argument) {
             Sleep(200);
             check(!GetPropW(owner,L"OkAp.HasTray") && !FindWindowW(L"OkApTaskFlyout",nullptr),"headless job created UI");
             check(send(owner,WM_APP+91,1)==0 && send(owner,WM_APP+90,3)==0,"headless job was not exclusive");
-            send(owner,WM_TIMER,7); // Deliver the same timeout message as the 60-second system timer.
+            send(owner,kPanelPause);
+            send(owner,WM_TIMER,7);
+            check(send(owner,WM_APP+91,1)==0,"a paused initial game wait expired");
+            send(owner,kPanelPause);
+            send(owner,WM_TIMER,7); // Deliver the re-armed initial game timeout.
             check(job.finish()==1,"failed headless task did not return failure and exit");
         }
         for(const auto* args:{L"--headless --task HomeDailyTask --exit",L"--headless --task HomeDailyTask"}) {

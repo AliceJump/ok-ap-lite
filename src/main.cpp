@@ -137,6 +137,8 @@ struct Overlay {
     bool exitAfterJob{}, headless{}, debug{};
     int requestedJob{}, exitCode{};
     unsigned requestedHours{};
+    UINT initialWaitLeft{};
+    std::uint64_t initialWaitDeadline{};
     int onlyTrigger{};
     HANDLE triggerClient{},triggerWait{};
     struct TriggerLease { HWND window{}; UINT serial{}; } lease;
@@ -334,6 +336,29 @@ struct Overlay {
         caption(sprintReady ? L"ok-ap · 已连接" : L"ok-ap · 冲刺监听不可用");
     }
 
+    void clearInitialWait() {
+        if(initialWaitLeft)KillTimer(window,kWaitGame);
+        initialWaitLeft=0;
+        initialWaitDeadline=0;
+    }
+
+    bool syncInitialWait() {
+        if(!initialWaitLeft)return true;
+        const auto now=GetTickCount64();
+        if(paused) {
+            if(initialWaitDeadline) {
+                initialWaitLeft=static_cast<UINT>(initialWaitDeadline>now ? initialWaitDeadline-now : 1);
+                KillTimer(window,kWaitGame);
+                initialWaitDeadline=0;
+            }
+            return true;
+        }
+        if(initialWaitDeadline)return true;
+        if(!SetTimer(window,kWaitGame,initialWaitLeft,nullptr))return false;
+        initialWaitDeadline=now+initialWaitLeft;
+        return true;
+    }
+
     void refresh() {
         if (suspended()) {
             if (game || interval) detach();
@@ -350,7 +375,7 @@ struct Overlay {
         } else if (target(foreground)) {
             game = foreground;
             screen.setCaptureMode(options.captureMode);
-            if (dailyRun.job()) KillTimer(window,kWaitGame);
+            if (dailyRun.job()) clearInitialWait();
             language=gameLanguage(game,options.language);
             syncEffective();
             if (dailyRun.job() || effective.pickup || effective.sprint || effective.combat || effective.minigame) {
@@ -750,15 +775,9 @@ void refreshLayer(bool settled = false) {
     } else if (app.layoutHook) KillTimer(app.window,kRetryLayerHook);
 }
 
-BOOL CALLBACK findGame(HWND window, LPARAM data) {
-    if (!isGameWindow(window)) return TRUE;
-    *reinterpret_cast<HWND*>(data) = window;
-    return FALSE;
-}
-
 void changeLayer(LayerMode next, bool fromTray = false) {
     const HWND fg = GetForegroundWindow();
-    HWND game = isGameWindow(fg) ? fg : sameLayerGame(app.layerGame) ? app.layerGame : nullptr;
+    HWND game = app.target(fg) ? fg : sameLayerGame(app.layerGame) ? app.layerGame : nullptr;
     const bool returnToGame = app.layerMode == LayerMode::editing && fg && app.layer.owns(fg);
     const bool fromEditing = app.layerMode == LayerMode::editing;
     app.layerMode = next;
@@ -776,10 +795,9 @@ void changeLayer(LayerMode next, bool fromTray = false) {
         app.layerFailed = false;
         trackLayerGame(nullptr);
         app.layer.hide();
-    } else if (next == LayerMode::editing && fromTray && !isGameWindow(GetForegroundWindow())) {
-        // Only an explicit tray request may bring an existing game forward.
-        if (!game) EnumWindows(findGame,reinterpret_cast<LPARAM>(&game));
-        if (game) SetForegroundWindow(game);
+    } else if (next == LayerMode::editing && fromTray && !app.target(GetForegroundWindow())) {
+        const auto selected=device::findGameWindow(game,app.options.gameExecutable);
+        if(selected)device::requestGameForeground(selected);
     }
     syncForegroundHook();
     refreshLayer();
@@ -788,8 +806,10 @@ void changeLayer(LayerMode next, bool fromTray = false) {
     refreshIconTip();
 }
 
+void stopJob(const wchar_t* reason,int code);
 void togglePause() {
     app.paused = !app.paused;
+    if(!app.syncInitialWait())stopJob(L"无法等待游戏窗口",1);
     if (app.paused) app.detach();
     syncForegroundHook();
     app.refresh();
@@ -936,7 +956,7 @@ void stopJob(const wchar_t* reason,int code) {
     app.lastSerial=app.jobSerial; app.lastJobExit=code;
     app.dailyRun.stop(app.keys,app.screen,app.gameplay,app.ocr);
     if(app.launcher.pending()) { app.launcher.cancel(); clearLaunch(); }
-    KillTimer(app.window,kWaitGame); KillTimer(app.window,kJobLimit);
+    app.clearInitialWait(); KillTimer(app.window,kJobLimit);
     app.detach(); app.refresh(); syncForegroundHook();
     if(reason && *reason) app.notify(reason); else app.updateControls();
     if(app.exitAfterJob) { app.exitCode=code; PostMessageW(app.window,WM_CLOSE,0,0); }
@@ -953,7 +973,7 @@ bool beginLaunch(device::GameWindow running) {
     app.launchFocus=nullptr;
     if(running) { app.launchFocus=running.hwnd; device::requestGameForeground(running); }
     SetTimer(app.window,kLaunchTimer,100,nullptr);
-    KillTimer(app.window,kWaitGame); app.updateControls(); return true;
+    app.clearInitialWait(); app.updateControls(); return true;
 }
 
 void launchTick() {
@@ -1035,7 +1055,10 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
     auto game=device::findGameWindow(GetForegroundWindow(),app.options.gameExecutable);
     if(game || !app.options.gameExecutable.empty()) {
         if(!beginLaunch(game)) { stopJob(L"游戏启动失败",1); return app.jobSerial; }
-    } else SetTimer(app.window,kWaitGame,60000,nullptr);
+    } else {
+        app.initialWaitLeft=60000;
+        if(!app.syncInitialWait()) { stopJob(L"无法等待游戏窗口",1); return app.jobSerial; }
+    }
     syncForegroundHook(); app.refresh(); app.updateControls();
     return app.jobSerial;
 #else
@@ -1480,11 +1503,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     app.notify(result.ok ? L"诊断日志已导出" : std::wstring(L"导出失败：")+result.error);
                 } catch(const std::exception&) { app.notify(L"诊断日志导出失败"); }
             }
-            else if(w==kWaitGame) {
-                KillTimer(hwnd,kWaitGame);
-                if(app.dailyRun.job() && !app.game && !app.paused) {
-                    stopJob(L"等待游戏超时",1);
-                }
+            else if(w==kWaitGame && app.initialWaitLeft && !app.paused) {
+                app.clearInitialWait();
+                if(app.dailyRun.job() && !app.game)stopJob(L"等待游戏超时",1);
             }
             else if (w == kSprintTimer) { app.keyTimer(); app.updateOptionAccess(); }
             else if (w == kRetryTray && !app.trayReady) publishIcon();
@@ -1511,7 +1532,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             KillTimer(hwnd,kJobLimit); KillTimer(hwnd,kNoticeTimer); KillTimer(hwnd,kExportTimer);
             app.launcher.cancel(); clearLaunch();
             if(app.debug) { UnregisterHotKey(hwnd,kScreenshotHotkey); UnregisterHotKey(hwnd,kDumpHotkey); }
-            KillTimer(hwnd,kUidTimer); KillTimer(hwnd,kWaitGame);
+            KillTimer(hwnd,kUidTimer); app.clearInitialWait();
             app.uid.reset();
             app.dailyRun.stop(app.keys,app.screen,app.gameplay,app.ocr);
             RemovePropW(hwnd,L"OkAp.NativeJobs");
