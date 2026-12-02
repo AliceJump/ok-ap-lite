@@ -16,6 +16,21 @@ namespace lite::combat {
 namespace {
 namespace fs = std::filesystem;
 std::mutex libraryMutex;
+struct PartyBindings {
+    fs::path directory;
+    std::array<std::string,3> ids;
+    std::array<double,3> confidence{};
+};
+PartyBindings lastParty;
+// The game capture and the flyout open separate handles to the same library.
+// Retain the three identities across focus changes, without retaining their pixels.
+void rememberParty(const fs::path& directory,const RecentTeam& team) {
+    lastParty.directory=directory;
+    for(std::size_t i=0;i<team.size();++i) {
+        lastParty.ids[i]=team[i].id;
+        lastParty.confidence[i]=team[i].similarity;
+    }
+}
 bool validId(const std::string& id) {
     if (id.size() != 36)
         return false;
@@ -115,7 +130,7 @@ struct IndexReader {
         }
         return false;
     }
-    bool parse(std::vector<Template>& values) {
+    template<class Entry> bool parse(std::vector<Entry>& values) {
         if (!take('{'))
             return false;
         if (!take('}'))
@@ -131,9 +146,12 @@ struct IndexReader {
                 if (name.empty() || name == "unknown" || name == "BaseChara")
                     name = "BaseChar";
                 auto existing = std::find_if(values.begin(), values.end(), [&](auto& t) { return t.id == id; });
-                if (existing == values.end())
-                    values.push_back({id, name, {}});
-                else
+                if (existing == values.end()) {
+                    Entry entry{};
+                    entry.id=std::move(id);
+                    entry.binding=std::move(name);
+                    values.push_back(std::move(entry));
+                } else
                     existing->binding = name;
                 if (take('}'))
                     break;
@@ -175,30 +193,84 @@ std::filesystem::path defaultCharacterDirectory() {
     return base.empty() ? fs::path{} : base / L"char";
 }
 CharacterLibrary::CharacterLibrary(std::filesystem::path folder) : directory_(std::move(folder)) {}
+bool CharacterLibrary::recentBindings(std::array<std::string,3>& ids,std::array<double,3>& confidence) const {
+    std::lock_guard<std::mutex> lock(libraryMutex);
+    if(directory_.empty() || directory_!=lastParty.directory)return false;
+    ids=lastParty.ids;
+    confidence=lastParty.confidence;
+    return true;
+}
 void CharacterLibrary::unload() {
     std::vector<Template>().swap(entries_);
     recent_.reset();
     loaded_ = false;
 }
-bool CharacterLibrary::reload() {
-    if (directory_.empty())
-        return false;
-    const auto file = directory_ / L"bindings.json";
-    std::error_code ec;
-    if (!fs::exists(file, ec)) {
-        if (ec)
-            return false;
-        entries_.clear();
-        loaded_ = true;
-        return true;
+namespace {
+template<class Entry> bool readIndex(const fs::path& directory,std::vector<Entry>& out) {
+    if(directory.empty())return false;
+    const auto file=directory/L"bindings.json";
+    std::error_code error;
+    if(!fs::exists(file,error)){
+        if(error)return false;
+        out.clear();return true;
     }
-    std::ifstream f(file, std::ios::binary);
-    if (!f)
-        return false;
-    const std::string json{std::istreambuf_iterator<char>(f), {}};
+    std::ifstream stream(file,std::ios::binary);
+    if(!stream)return false;
+    const std::string json{std::istreambuf_iterator<char>(stream),std::istreambuf_iterator<char>()};
+    std::vector<Entry> parsed;
+    if(!IndexReader{json}.parse(parsed))return false;
+    out=std::move(parsed);return true;
+}
+template<class Entry> bool writeIndex(const fs::path& directory,const std::vector<Entry>& items) {
+    std::string json="{\n";
+    for(std::size_t i=0;i<items.size();++i)
+        json+="  "+quote(items[i].id)+": "+quote(items[i].binding)+(i+1==items.size()?"\n":",\n");
+    json+="}\n";
+    return files::write(directory/L"bindings.json",json);
+}
+template<class Entry> bool storeBinding(const fs::path& dir,std::vector<Entry>& entries,const std::string& id,Character c) {
+    const auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& e){return e.id==id;});
+    if(found==entries.end())return false;
+    auto old=found->binding;
+    found->binding=characters[static_cast<std::size_t>(c)].name;
+    if(writeIndex(dir,entries))return true;
+    found->binding=std::move(old);return false;
+}
+enum class DeleteResult {done, failed, reload};
+template<class Entry> DeleteResult eraseBinding(const fs::path& dir,std::vector<Entry>& entries,const std::string& key) {
+    const auto pos=std::find_if(entries.begin(),entries.end(),[&](const auto& e){return e.id==key;});
+    if(pos==entries.end())return DeleteResult::failed;
+    const auto path=dir/(key+".png");
+    std::error_code ec;
+    const bool exists=fs::exists(path,ec);
+    if(ec)return DeleteResult::failed;
+    auto next=entries;
+    next.erase(next.begin()+(pos-entries.begin()));
+    if(!writeIndex(dir,next))return DeleteResult::failed;
+    // Keep protected PNGs intact on both the MSVC and MinGW builds.
+    if(exists && !DeleteFileW(path.c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND)
+        return writeIndex(dir,entries)?DeleteResult::failed:DeleteResult::reload;
+    entries=std::move(next);
+    return DeleteResult::done;
+}
+}
+bool CharacterLibrary::listBindings(std::vector<BindingInfo>& out) const {
+    std::lock_guard<std::mutex> lock(libraryMutex);
+    if(!readIndex(directory_,out))return false;
+    for(auto& binding:out) {
+        const auto attr=GetFileAttributesW((directory_/(binding.id+".png")).c_str());
+        binding.hasPng=attr!=INVALID_FILE_ATTRIBUTES && !(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+    }
+    return true;
+}
+bool CharacterLibrary::readStoredPortrait(const std::string& id,Portrait& portrait) const {
+    if(directory_.empty() || !validId(id))return false;
+    NativePng png;
+    return png.read(directory_/(id+".png"),portrait.pixels.data(),56,56);
+}
+bool CharacterLibrary::reload() {
     std::vector<Template> items;
-    if (!IndexReader{json}.parse(items))
-        return false;
+    if(!readIndex(directory_,items))return false;
     if (!items.empty()) {
         NativePng png;
         for (auto& t : items) {
@@ -212,13 +284,7 @@ bool CharacterLibrary::reload() {
     return true;
 }
 bool CharacterLibrary::saveIndex(const std::vector<Template>& items) {
-    std::string json = "{\n";
-    for (size_t i = 0; i < items.size(); ++i) {
-        const auto& t = items[i];
-        json += "  " + quote(t.id) + ": " + quote(t.binding) + (i + 1 == items.size() ? "\n" : ",\n");
-    }
-    json += "}\n";
-    return files::write(directory_ / L"bindings.json", json);
+    return writeIndex(directory_,items);
 }
 Team CharacterLibrary::observe(Reader& reader) {
     Team team{};
@@ -236,6 +302,10 @@ Team CharacterLibrary::observe(Reader& reader) {
                 (*recent)[i].similarity = team[i].similarity;
             }
         }
+    {
+        std::lock_guard<std::mutex> lock(libraryMutex);
+        rememberParty(directory_,*recent);
+    }
     recent_ = std::move(recent);
     return team;
 }
@@ -300,59 +370,44 @@ bool CharacterLibrary::capture(Reader& reader, Team& team) {
             (*recent)[i].id = entries_[observed[i].index].id;
             (*recent)[i].similarity = observed[i].similarity;
         }
+    rememberParty(directory_,*recent);
     recent_ = std::move(recent);
     team = observed;
     return true;
 }
-bool CharacterLibrary::bind(const std::string& id, Character c) {
-    const auto key = id;
+bool CharacterLibrary::bind(const std::string& id,Character c,bool keepDecoded) {
+    const auto key=id; // id may refer to an element replaced by reload().
+    if(static_cast<std::size_t>(c)>=characters.size())return false;
     std::lock_guard<std::mutex> lock(libraryMutex);
-    if (static_cast<size_t>(c) >= characters.size() || !reload())
-        return false;
-    for (auto& e : entries_)
-        if (e.id == key) {
-            const auto prev = e.binding;
-            e.binding = characters[static_cast<size_t>(c)].name;
-            if (saveIndex(entries_))
-                return true;
-            e.binding = prev;
-            return false;
-        }
-    return false;
+    if(keepDecoded)return reload() && storeBinding(directory_,entries_,key,c);
+    std::vector<BindingInfo> rows;
+    if(!readIndex(directory_,rows) || !storeBinding(directory_,rows,key,c))return false;
+    std::vector<Template>().swap(entries_);
+    loaded_=false;
+    return true;
 }
-bool CharacterLibrary::erase(const std::string& id) {
-    const auto key = id;
+bool CharacterLibrary::erase(const std::string& id,bool keepDecoded) {
+    const auto key=id;
     std::lock_guard<std::mutex> lock(libraryMutex);
-    if (!reload())
-        return false;
-    auto pos = std::find_if(entries_.begin(), entries_.end(), [&](const auto& t) { return t.id == key; });
-    if (pos == entries_.end())
-        return false;
-    const auto path = directory_ / (key + ".png");
-    std::error_code ec;
-    const bool exists = fs::exists(path, ec);
-    if (ec)
-        return false;
-    auto items = entries_;
-    items.erase(items.begin() + (pos - entries_.begin()));
-    if (!saveIndex(items))
-        return false;
-    // The MSVC filesystem library can clear a read-only attribute during
-    // remove(). Use the same Windows deletion semantics for every toolchain.
-    if (exists && !DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) {
-        // Restore the index if the original PNG could not be removed. An
-        // interruption can leave an unreferenced image, never a missing live binding.
-        if (!saveIndex(entries_))
-            reload();
-        return false;
+    DeleteResult result=DeleteResult::failed;
+    if(keepDecoded) {
+        if(!reload())return false;
+        result=eraseBinding(directory_,entries_,key);
+        if(result==DeleteResult::reload)reload();
+    } else {
+        std::vector<BindingInfo> rows;
+        if(!readIndex(directory_,rows))return false;
+        result=eraseBinding(directory_,rows,key);
+        if(result!=DeleteResult::failed) {
+            std::vector<Template>().swap(entries_);
+            loaded_=false;
+        }
     }
-    entries_ = std::move(items);
-    if (recent_)
-        for (auto& s : *recent_)
-            if (s.id == key) {
-                s.id.clear();
-                s.similarity = 0;
-            }
+    if(result!=DeleteResult::done)return false;
+    if(lastParty.directory==directory_)for(std::size_t i=0;i<lastParty.ids.size();++i) {
+        if(lastParty.ids[i]==key){lastParty.ids[i].clear();lastParty.confidence[i]=0;}
+    }
+    if(recent_)for(auto& slot:*recent_)if(slot.id==key){slot.id.clear();slot.similarity=0;}
     return true;
 }
 } // namespace lite::combat

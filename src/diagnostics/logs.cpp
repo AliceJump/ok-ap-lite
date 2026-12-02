@@ -402,30 +402,6 @@ struct Archive {
     }
 };
 } // namespace
-std::filesystem::path defaultLogArchive() {
-    constexpr GUID downloads = {0x374de290, 0x123f, 0x4565, {0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b}};
-    HMODULE shell = LoadLibraryExW(L"shell32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    HMODULE ole = LoadLibraryExW(L"ole32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    auto known = api<HRESULT(WINAPI*)(REFGUID, DWORD, HANDLE, PWSTR*)>(shell, "SHGetKnownFolderPath");
-    auto release = api<void(WINAPI*)(LPVOID)>(ole, "CoTaskMemFree");
-    PWSTR value = nullptr;
-    std::filesystem::path folder;
-    if (known && release && SUCCEEDED(known(downloads, 0, nullptr, &value)) && value)
-        folder = value;
-    if (value && release)
-        release(value);
-    if (ole)
-        FreeLibrary(ole);
-    if (shell)
-        FreeLibrary(shell);
-    if (folder.empty()) {
-        folder = files::dataRoot();
-        if (folder.empty())
-            return {};
-        folder /= L"exports";
-    }
-    return folder / L"ok-ap-lite-log.zip";
-}
 ExportResult exportLogs(const fs::path& dataRoot, const fs::path& destination) {
     ExportResult result;
     fs::path temp;

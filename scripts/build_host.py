@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src"
 VISION_SOURCES = {"daily/vision_plugin.cpp", "daily/uid_plugin.cpp"}
 STARTER_EXCLUDES = {"gameplay.cpp", "diagnostics/tools.cpp", "diagnostics/band_overlay.cpp",
-                    "diagnostics/manual_analysis.cpp", "diagnostics/template_editor.cpp", "diagnostics/interaction.cpp",
+                    "diagnostics/manual_analysis.cpp", "management/provider.cpp", "diagnostics/template_editor.cpp", "diagnostics/interaction.cpp",
                     "collection/ocr.cpp", "collection/ocr_model.cpp", "collection/ocr_boxes.cpp",
-                    "jenga/jenga.cpp", "jenga/hud.cpp"}
+                    "jenga/jenga.cpp", "jenga/hud.cpp", "uid_overlay.cpp", "uid_patch.cpp"}
 
 
 def sources(starter, build_dir):

@@ -27,6 +27,8 @@ bool installLocal(PackId id,const std::filesystem::path& source,std::wstring* er
                   const std::atomic<bool>* cancel=nullptr);
 bool installOnline(PackId id,std::wstring* error=nullptr,const std::atomic<bool>* cancel=nullptr);
 bool onlineAvailable();
+// Readers in this native module only. Other processes are protected by the file lease.
+bool holdsLease(PackId id);
 std::wstring_view idName(PackId id);
 const Package* byName(std::wstring_view id);
 
@@ -44,5 +46,6 @@ public:
     void reset();
 private:
     void* handle_{};
+    PackId id_{};
 };
 } // namespace lite::components

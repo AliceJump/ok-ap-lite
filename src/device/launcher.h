@@ -22,7 +22,6 @@ struct GameWindow {
 
 bool supportedExecutable(const std::wstring& path);
 std::wstring processPath(HWND window);
-std::optional<std::wstring> chooseGameExecutable(HWND owner, const std::wstring& current = {});
 GameWindow findGameWindow(HWND preferred = nullptr, const std::wstring& executablePath = {});
 bool requestGameForeground(GameWindow target);
 using Execute = bool (*)(const std::wstring& executable, const wchar_t* arguments);

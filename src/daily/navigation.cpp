@@ -118,7 +118,14 @@ Tick Navigation::advance(Frame& frame,Page dest,std::uint64_t now,unsigned timeo
     const auto next=routes(dest);
     for (std::size_t i=1; i<size; ++i) {
         const auto* edge=next[i];
-        if (!edge || !visible(frame,static_cast<Page>(i))) continue;
+        if (!edge)continue;
+        try {
+            if(!visible(frame,static_cast<Page>(i)))continue;
+        } catch(const OcrUnavailable&) {
+            // A candidate commission page can have a text fallback. Continue
+            // looking for other routes recognized from their visual markers.
+            continue;
+        }
         unknownSince_.reset();
         Action action=edge->action;
         if (edge->from==Page::menu && edge->to==Page::home) {

@@ -61,7 +61,7 @@ public:
     void line(float x1, float y1, float x2, float y2, float weight, COLORREF color, unsigned alpha = 255);
     void text(RECT r, const wchar_t* str, HFONT font, COLORREF color,
               UINT dtFlags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-              unsigned alpha = 255);
+              unsigned alpha = 255, bool literal = false);
 
 private:
     HDC dc_{};
@@ -72,6 +72,6 @@ private:
     std::unique_ptr<Dib> scratch_;
 };
 
-int textWidth(HFONT font, const wchar_t* str);
+int textWidth(HFONT font, const wchar_t* str, bool literal=false);
 
 } // namespace lite::ui

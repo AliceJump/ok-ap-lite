@@ -32,8 +32,8 @@ inline std::wstring format(const wchar_t* source,std::initializer_list<std::wstr
 }
 class Label {
 public:
-    explicit Label(const wchar_t* source) : direct_(tr(source)) {
-        if(source && direct_==source && compose &&
+    explicit Label(const wchar_t* source,bool literal=false) : direct_(literal?source:tr(source)) {
+        if(!literal && source && direct_==source && compose &&
            (std::wcschr(source,L'\n') || std::wcschr(source,L'：') || std::wcsstr(source,L" · ")))
             combined_=compose(source);
     }
@@ -45,4 +45,5 @@ private:
 // 0 Simplified Chinese, 1 Windows UI language, 2 Traditional Chinese, 3 English,
 // 4 Japanese, 5 Korean, 6 Spanish. Select on the UI thread before creating the controls.
 bool selectLanguage(int preference);
+void reloadLanguage(int preference);
 } // namespace lite::i18n

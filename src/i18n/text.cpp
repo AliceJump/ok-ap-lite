@@ -157,6 +157,11 @@ bool selectLanguage(int preference) {
     select(loaded[lang].get());
     return true;
 }
+void reloadLanguage(int preference) {
+    selectLanguage(0);
+    for(auto& table:loaded)table.reset();
+    selectLanguage(preference);
+}
 static std::wstring composedText(std::wstring_view source) {
     if(!active || source.empty())return std::wstring(source);
     if(const auto it=active->find(source);it!=active->end())return it->second;

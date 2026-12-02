@@ -299,7 +299,7 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
     int trailingW = 0;
     if (look.trailing && *look.trailing) {
         HFONT trFont = look.trailingFont ? look.trailingFont : font;
-        const int tw = ui::textWidth(trFont, look.trailing);
+        const int tw = ui::textWidth(trFont, look.trailing,look.literal);
         const int rightPad = static_cast<int>(std::lround(8.0f * scale));
         const int trRight = w - splitW - rightPad;
         const int trLeft = std::max(static_cast<int>(std::lround(21.0f * scale)), trRight - tw - 2);
@@ -308,17 +308,17 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
             : (p.light && !p.highContrast && !material ? p.ink
                : (look.trailingColor != CLR_INVALID ? look.trailingColor : p.muted));
         canvas.text({trLeft, 0, trRight, h}, look.trailing, trFont, trInk,
-                    DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+                    DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX,255,look.literal);
         trailingW = (w - splitW - trLeft) + static_cast<int>(std::lround(4.0f * scale));
     }
 
     const int textLeft = disabled && look.mark == RowMark::none
         ? static_cast<int>(std::lround(8.0f * scale))
         : static_cast<int>(std::lround(21.0f * scale));
-    const int textRight = std::max(textLeft, w - (look.split || trailingW ? 0 : static_cast<int>(std::lround(8.0f * scale))) - trailingW - splitW);
+    const int textRight = std::max(textLeft, w - (look.split || trailingW || look.editInset ? 0 : static_cast<int>(std::lround(8.0f * scale))) - std::max(trailingW,look.editInset) - splitW);
     if (look.label && *look.label) {
         canvas.text({textLeft, 0, textRight, h}, look.label, font, ink,
-                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,255,look.literal);
     }
 
     if (look.split) {

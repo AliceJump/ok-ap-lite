@@ -1,4 +1,5 @@
 #include "characters_window.h"
+#include "party_snapshot.h"
 #include "../i18n/text.h"
 #include "../i18n/layout.h"
 #include "../capture.h"
@@ -41,24 +42,6 @@ std::wstring display(const Template& entry) {
         return utf8(entry.binding);
     return i18n::tr(characters[static_cast<size_t>(c)].display);
 }
-struct Snapshot final : Reader {
-    static constexpr Rect area{1768, 215, 111, 206};
-    std::vector<unsigned> pixels;
-    Image read(Rect r) override {
-        if (r.x < area.x || r.y < area.y || r.x + r.w > area.x + area.w || r.y + r.h > area.y + area.h)
-            return {};
-        return {pixels.data() + (r.y - area.y) * area.w + r.x - area.x, area.w, r};
-    }
-    bool take(ScreenReader& source) {
-        const auto img = source.read(area);
-        if (!img || !source.stillCurrent())
-            return false;
-        pixels.resize(area.w * area.h);
-        for (int y = 0; y < area.h; ++y)
-            std::copy_n(img.pixels + y * img.stride, area.w, pixels.data() + y * area.w);
-        return source.stillCurrent();
-    }
-};
 struct Manager {
     CharacterLibrary& lib;
     HWND owner{}, gameHint{}, hwnd{}, target{};
@@ -401,19 +384,11 @@ struct Manager {
         if (now - firstForeground < 120)
             return;
         ScreenReader screen;
-        Snapshot snapshot;
-        const auto bind = screen.bind(target);
-        if (bind == BindResult::ready) {
-            const auto bounds = screen.screenRect(Snapshot::area);
-            for (int row = 0; row < 3; ++row)
-                for (int col = 0; col < 3; ++col) {
-                    const POINT p{bounds.left + (bounds.right - bounds.left - 1) * col / 2,
-                                  bounds.top + (bounds.bottom - bounds.top - 1) * row / 2};
-                    if (GetAncestor(WindowFromPoint(p), GA_ROOT) != target) {
-                        finish(L"队伍头像被其他窗口遮挡，请移开后重试。");
-                        return;
-                    }
-                }
+        PartySnapshot snapshot;
+        const auto bind=screen.bind(target);
+        if(bind==BindResult::ready && !PartySnapshot::uncovered(target,screen)) {
+            finish(L"队伍头像被其他窗口遮挡，请移开后重试。");
+            return;
         }
         if (bind != BindResult::ready || !snapshot.take(screen)) {
             finish(bind == BindResult::wrongAspectRatio ? L"请将游戏设置为 16:9 后重试。"

@@ -178,7 +178,15 @@ bool canPickUp(Reader& reader, const CollectionOptions& options, CollectionRecog
     if (!keyMatch(reader.read(keyColumn), false))
         return false;
     const bool needsNames=collection::nameProtectionRequested(options);
-    auto target = selected(reader, options, needsNames);
+    if (!needsNames)
+        return selected(reader, options, false).has_value();
+#if defined(OKAP_STARTER)
+    // The host hands name-protected collection to the verified runtime. A
+    // pending handoff or unavailable component must leave the selected item alone.
+    if (issue) *issue = CollectionIssue::unavailableOcr;
+    return false;
+#else
+    auto target = selected(reader, options, true);
     if (!target)
         return false;
     const auto& custom = target->category == Category::pickup   ? options.pickupBlacklist
@@ -199,6 +207,7 @@ bool canPickUp(Reader& reader, const CollectionOptions& options, CollectionRecog
     if(result.status==OcrStatus::unavailable && issue)*issue=CollectionIssue::unavailableOcr;
     return result.status == OcrStatus::ready && result.lines.size() == 1 && result.lines[0].confidence >= .80 &&
            collection::acceptsName(result.lines[0].text, custom, lang, ordinary);
+#endif
 }
 
 } // namespace lite

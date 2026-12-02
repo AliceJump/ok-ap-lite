@@ -1,5 +1,4 @@
 #include "launcher.h"
-#include <commdlg.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -100,29 +99,6 @@ bool requestGameForeground(GameWindow target) {
     if (!valid(target)) return false;
     if (IsIconic(target.hwnd)) ShowWindowAsync(target.hwnd, SW_RESTORE);
     return (GetForegroundWindow() == target.hwnd || SetForegroundWindow(target.hwnd)) && valid(target);
-}
-
-std::optional<std::wstring> chooseGameExecutable(HWND owner, const std::wstring& current) {
-    HMODULE library = LoadLibraryExW(L"comdlg32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    auto choose = proc<decltype(&GetOpenFileNameW)>(library, "GetOpenFileNameW");
-    if (!choose) {
-        if (library) FreeLibrary(library);
-        return {};
-    }
-    std::vector<wchar_t> value(32768);
-    if (current.size() < value.size()) std::copy(current.begin(), current.end(), value.begin());
-    OPENFILENAMEW dialog{};
-    dialog.lStructSize = sizeof(dialog);
-    dialog.hwndOwner = owner;
-    dialog.lpstrTitle = L"选择游戏程序";
-    dialog.lpstrFilter = L"蓝色星原游戏程序\0AzurPromilia.exe;AzurPromiliaJP.exe\0\0";
-    dialog.lpstrFile = value.data();
-    dialog.nMaxFile = static_cast<DWORD>(value.size());
-    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_EXPLORER;
-    const bool selected = choose(&dialog) != FALSE;
-    FreeLibrary(library);
-    if (!selected || !supportedExecutable(value.data())) return {};
-    return std::wstring(value.data());
 }
 
 bool executeGame(const std::wstring& path, const wchar_t* args) {

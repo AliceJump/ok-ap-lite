@@ -9,6 +9,7 @@ namespace lite::components {
 namespace {
 namespace fs=std::filesystem;
 constexpr const wchar_t* ids[]{L"runtime",L"vision",L"ocr-core",L"ocr-main",L"ocr-ko",L"ocr-regex",L"ui-locales",L"maps"};
+std::array<std::atomic_uint,std::size(ids)> heldLeases{};
 struct Index { std::wstring tag; std::vector<Description> packages; };
 struct Invalid {};
 class Bytes {
@@ -161,12 +162,21 @@ std::filesystem::path installedFile(PackId id,const fs::path& relative) {
 }
 bool installed(PackId id) {return !installedRoot(id).empty();}
 bool onlineAvailable() {return !index().tag.empty();}
-Lease::~Lease(){reset();}
-Lease::Lease(Lease&& other) noexcept : handle_(other.handle_){other.handle_=nullptr;}
-Lease& Lease::operator=(Lease&& other) noexcept {
-    if(this!=&other){reset();handle_=other.handle_;other.handle_=nullptr;}return *this;
+bool holdsLease(PackId id) {
+    const auto index=static_cast<std::size_t>(id);
+    return index<heldLeases.size() && heldLeases[index].load(std::memory_order_relaxed)!=0;
 }
-void Lease::reset(){if(handle_)CloseHandle(handle_);handle_=nullptr;}
+Lease::~Lease(){reset();}
+Lease::Lease(Lease&& other) noexcept : handle_(other.handle_),id_(other.id_) {other.handle_=nullptr;}
+Lease& Lease::operator=(Lease&& other) noexcept {
+    if(this!=&other){reset();handle_=other.handle_;id_=other.id_;other.handle_=nullptr;}
+    return *this;
+}
+void Lease::reset() {
+    if(!handle_)return;
+    CloseHandle(handle_);handle_=nullptr;
+    heldLeases[static_cast<std::size_t>(id_)].fetch_sub(1,std::memory_order_relaxed);
+}
 bool Lease::acquire(PackId id) {
     reset();
     const auto* p=package(id);
@@ -177,7 +187,8 @@ bool Lease::acquire(PackId id) {
     HANDLE h=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if(h==INVALID_HANDLE_VALUE)return false;
     if(installedRoot(id).empty()){CloseHandle(h);return false;}
-    handle_=h;
+    id_=id;handle_=h;
+    heldLeases[static_cast<std::size_t>(id_)].fetch_add(1,std::memory_order_relaxed);
     return true;
 }
 std::wstring releaseTag() {return index().tag;}

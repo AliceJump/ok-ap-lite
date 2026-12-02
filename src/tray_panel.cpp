@@ -1,4 +1,7 @@
 #include "tray_panel.h"
+#include "tray_details.h"
+#include "tray_inline.h"
+#include "components/features.h"
 #include "i18n/text.h"
 #include "panel_catalog.h"
 #include "option_editor.h"
@@ -21,6 +24,7 @@ namespace lite {
 namespace {
 
 constexpr wchar_t rootClass[] = L"OkApTaskFlyout", sideClass[] = L"OkApTaskOptions";
+constexpr wchar_t choiceClass[]=L"OkApTaskChoices", branchClass[]=L"OkApTaskChoiceGroup";
 constexpr int dialogRow = 201, pinRow = 104, exitRow = 105;
 constexpr int taskRows = static_cast<int>(std::size(trayTasks));
 constexpr int commandRows[]{kPanelPauseId, kPanelOverlayId, pinRow, exitRow};
@@ -29,6 +33,7 @@ constexpr int sideBackId=1450, choiceFirst=1500, groupFirst=1600;
 constexpr int categoryCount=static_cast<int>(std::size(categoryNames));
 constexpr UINT closeInactive = WM_APP + 80, closeAfterLeave = 1, switchAfterHover = 2;
 constexpr UINT_PTR settleFocus = 3;
+constexpr UINT refreshDetailRows=WM_APP+0x284;
 constexpr UINT_PTR hoverHelpDelay = 4, hoverHelpExpiry = 5, rowAnim = 6;
 constexpr UINT helpDelayMs = 450, helpDurationMs = 30000;
 constexpr int inset = 4, minMenuWidth = 96, maxMenuWidth = 180, splitWidth = 22;
@@ -40,6 +45,9 @@ struct Popup {
     int scroll{}, viewportHeight{};
     menu::Motion motion;
     menu::FrameBuffer frame;
+    int ownerRow{};
+    std::vector<int> rows;
+    std::vector<TrayDetailRow> details;
 };
 
 struct PopAnim {
@@ -48,17 +56,30 @@ struct PopAnim {
     bool on{};
 };
 
-Popup root, side;
+Popup root, side, choices, branch;
+struct HudAnchor {
+    HWND editor{},row{};
+    RECT area{},lastRow{};
+    int taskId{};
+    menu::Palette colors{};
+    const TaskOptions* published{};
+};
+HudAnchor hud;
+HWND timerWindow(){return hud.editor?side.hwnd:root.hwnd;}
+HWND parentSurface(Popup& p){return &p==&root && hud.editor?hud.editor:p.hwnd;}
+HWND parentRow(Popup& p,int id){return &p==&root && hud.editor?hud.row:GetDlgItem(p.hwnd,id);}
+int hudRowId(int id) {
+    for(std::size_t i=0;i<std::size(trayTasks);++i)if(trayTasks[i].id==id)return dialogRow+static_cast<int>(i);
+    return id;
+}
 PanelPage page=PanelPage::triggers;
-enum class SideMode { options, groups, values };
-SideMode sideMode=SideMode::options;
 OptionId choiceId{};
-std::wstring choiceGroup;
-std::vector<int> choiceRows;
+TrayMenuProvider extension;
+menu::InlineEdit inlineField;
+std::wstring fieldError;
 int sideOwnerRow{};
 OptionList sideItems;
 bool showReset{};
-bool editingNumber{};
 menu::OutsideClicks outside;
 menu::HoverTip help;
 HWND helpRow{};
@@ -72,9 +93,11 @@ bool observing{};
 HWND host{}, hot{}, pressedRow{};
 WNDPROC originalButton{};
 menu::Palette palette{};
+const menu::Palette& paneColors(const Popup& p){return hud.editor && &p!=&root && !palette.highContrast?hud.colors:palette;}
 TaskOptions options{};
 POINT rootAnchor{};
 bool pendingHover{}, hotSplit{}, pressedSplit{}, splitClick{};
+HWND hoverAnchor{};
 ULONGLONG hotSince{};
 PopAnim pops[taskRows]{};
 TaskSwitches switches{};
@@ -85,6 +108,18 @@ wchar_t status[80]{};
 menu::StatusTone statusTone{menu::StatusTone::muted};
 
 int px(HWND w, int dips) { return MulDiv(dips, GetDpiForWindow(w), 96); }
+
+Popup* level(HWND hwnd) {
+    for(auto* p:{&root,&side,&choices,&branch})if(hwnd && p->hwnd==hwnd)return p;
+    return nullptr;
+}
+Popup* parentOf(const Popup& p) { return &p==&branch?&choices:&p==&choices?&side:&p==&side?&root:nullptr; }
+Popup* childOf(const Popup& p) { return &p==&root?&side:&p==&side?&choices:&p==&choices?&branch:nullptr; }
+const TrayDetailRow* detail(int id) {
+    if(id<2500)return nullptr;
+    for(auto* p:{&side,&choices,&branch})for(const auto& d:p->details)if(d.id==id)return &d;
+    return nullptr;
+}
 
 const TaskEntry* taskForRow(int id) {
     const int index = id - dialogRow;
@@ -103,7 +138,9 @@ TaskGroup groupFor(int id) {
     return TaskGroup::none;
 }
 bool sideLocked() { return optionsLocked(groupFor(sideOwnerRow),switches,commands); }
-bool hasOptions(int id) { return groupFor(id)!=TaskGroup::none; }
+bool hasOptions(int id) {
+    return groupFor(id)!=TaskGroup::none || panel::compactManager(id);
+}
 int bodyCount() {
     if(page==PanelPage::daily) return static_cast<int>(panel::dailyItemCount(commands.debug));
     if(page==PanelPage::manage)
@@ -125,6 +162,32 @@ const OptionChoice* choice(int id) {
     return i>=0 && static_cast<std::size_t>(i)<choices.size() ? &choices[i] : nullptr;
 }
 
+components::Mask missing(int id) {
+    if(const auto* task=taskForRow(id))
+        return switches.*task->enabled?0:components::missingRow(task->id,options,commands);
+    if(const auto* item=extraItem(id)) {
+        if(isJob(id) && commands.runningOneTime==id-firstDailyId+1)return 0;
+        return components::missingRow(item->id,options,commands);
+    }
+    if(id>=choiceFirst && id<groupFirst) {
+        const auto* c=choice(id);
+        return c?components::missingField(choiceId,c->value,options,commands):0;
+    }
+    if(const auto* s=optionSpec(static_cast<OptionId>(id));s && s->editor!=EditorKind::choice)
+        return components::missingField(s->id,s->isToggle()?!options.get(s->id):s->editor==EditorKind::text?1:options.get(s->id),options,commands);
+    return 0;
+}
+bool disabled(int id) {
+    if(const auto* d=detail(id))return d->disabled;
+    return missing(id)!=0 || (isJob(id) && commands.runningOneTime && commands.runningOneTime!=id-firstDailyId+1);
+}
+bool expands(const Popup& p,int id) {
+    if(&p==&root)return hasOptions(id);
+    if(auto* d=detail(id))return d->kind==TrayRowKind::branch;
+    auto* spec=optionSpec(static_cast<OptionId>(id));
+    return (&p==&side && spec && spec->editor==EditorKind::choice) || (&p==&choices && id>=groupFirst);
+}
+
 int rowHeight() { return menuDensity == MenuDensity::touch ? 40 : 26; }
 
 bool animationsAllowed() {
@@ -133,6 +196,7 @@ bool animationsAllowed() {
 }
 
 bool checked(int id) {
+    if(const auto* d=detail(id))return d->checked;
     if(id>=choiceFirst && id<groupFirst) { const auto* c=choice(id); return c && options.get(choiceId)==c->value; }
     if (const auto* task = taskForRow(id)) return switches.*task->enabled;
     if (id == kPanelOverlayId) return commands.overlayEnabled;
@@ -144,7 +208,9 @@ bool checked(int id) {
 
 int count(const Popup& pane) {
     if (&pane == &root) return bodyCount() + static_cast<int>(std::size(commandRows));
-    return sideMode==SideMode::options ? static_cast<int>(sideItems.count) + (showReset ? 1 : 0) : static_cast<int>(choiceRows.size());
+    if(!pane.details.empty())return static_cast<int>(pane.details.size());
+    if(&pane!=&side)return static_cast<int>(pane.rows.size());
+    return static_cast<int>(sideItems.count) + (showReset ? 1 : 0);
 }
 
 int idAt(const Popup& pane, int index) {
@@ -152,11 +218,13 @@ int idAt(const Popup& pane, int index) {
         if (index < bodyCount()) return bodyId(index);
         return commandRows[index - bodyCount()];
     }
-    if(sideMode!=SideMode::options)return choiceRows[index];
+    if(!pane.details.empty())return pane.details[index].id;
+    if(&pane!=&side)return pane.rows[index];
     return static_cast<std::size_t>(index)==sideItems.count ? kResetOptionsRow : static_cast<int>(sideItems[index]);
 }
 
 const wchar_t* sourceRowText(int id) {
+    if(const auto* d=detail(id))return d->label.c_str();
     if(id==static_cast<int>(OptionId::LaunchGame) && commands.launchingGame) return L"取消启动";
     if(id==firstPageId) return categoryNames[static_cast<int>(page)];
     if(id==kResetOptionsRow) return L"恢复默认";
@@ -174,7 +242,7 @@ const wchar_t* sourceRowText(int id) {
     return optionSpec(static_cast<OptionId>(id))->label;
 }
 
-const wchar_t* rowText(int id) { return i18n::tr(sourceRowText(id)); }
+const wchar_t* rowText(int id) { return detail(id)?sourceRowText(id):i18n::tr(sourceRowText(id)); }
 
 const wchar_t* commandHelp(const wchar_t* description, bool shortcutAvailable, const wchar_t* shortcut) {
     static std::wstring helpText;
@@ -185,6 +253,11 @@ const wchar_t* commandHelp(const wchar_t* description, bool shortcutAvailable, c
 }
 
 const wchar_t* rowHelp(int id) {
+    if(auto required=missing(id)) {
+        static std::wstring why;
+        why=components::missingReason(required);return why.c_str();
+    }
+    if(const auto* d=detail(id))return d->help.empty()?nullptr:d->help.c_str();
     if(id==firstPageId) {
         static constexpr const wchar_t* next[]{L"当前为常驻任务，点击切换到日常。",L"当前为日常任务，点击切换到管理。",L"当前为管理，点击切换到常驻任务。"};
         return next[static_cast<int>(page)];
@@ -214,9 +287,9 @@ void cancelHelp(bool clearReshow = true) {
         helpHiddenAt = 0;
         helpFastReshow = false;
     }
-    if (helpRow && root.hwnd) {
-        KillTimer(root.hwnd, hoverHelpDelay);
-        KillTimer(root.hwnd, hoverHelpExpiry);
+    if (helpRow && timerWindow()) {
+        KillTimer(timerWindow(), hoverHelpDelay);
+        KillTimer(timerWindow(), hoverHelpExpiry);
     }
     helpRow = nullptr;
     helpDue = 0;
@@ -228,21 +301,22 @@ void scheduleHelp(HWND row) {
     const auto now = GetTickCount64();
     const bool reshow = helpHiddenAt && (now - helpHiddenAt <= 180);
     cancelHelp(true);
-    if (!root.hwnd || !rowHelp(GetDlgCtrlID(row))) return;
+    if (!timerWindow() || !rowHelp(GetDlgCtrlID(row))) return;
     helpRow = row;
     helpFastReshow = reshow;
     const UINT delay = reshow ? 60u : helpDelayMs;
     helpDue = now + delay;
-    if (!SetTimer(root.hwnd, hoverHelpDelay, delay, nullptr)) cancelHelp();
+    if (!SetTimer(timerWindow(), hoverHelpDelay, delay, nullptr)) cancelHelp();
 }
 
 void showHelp(bool fadeIn = true) {
-    if (!help.show(helpRow, helpCursor, rowHelp(GetDlgCtrlID(helpRow)), palette, fadeIn)) {
+    const auto* pane=level(GetParent(helpRow));
+    if (!help.show(helpRow, helpCursor, rowHelp(GetDlgCtrlID(helpRow)), pane?paneColors(*pane):palette, fadeIn)) {
         cancelHelp();
         return;
     }
     helpDue = GetTickCount64() + helpDurationMs;
-    if (!SetTimer(root.hwnd, hoverHelpExpiry, helpDurationMs, nullptr)) cancelHelp();
+    if (!SetTimer(timerWindow(), hoverHelpExpiry, helpDurationMs, nullptr)) cancelHelp();
 }
 
 void tickHelp(UINT_PTR which) {
@@ -253,10 +327,10 @@ void tickHelp(UINT_PTR which) {
     if ((which == hoverHelpExpiry) != bool(help.window())) return;
     const auto now = GetTickCount64();
     if (now < helpDue) {
-        if (!SetTimer(root.hwnd, which, static_cast<UINT>(helpDue - now), nullptr)) cancelHelp();
+        if (!SetTimer(timerWindow(), which, static_cast<UINT>(helpDue - now), nullptr)) cancelHelp();
         return;
     }
-    KillTimer(root.hwnd, which);
+    KillTimer(timerWindow(), which);
     if (which == hoverHelpExpiry) cancelHelp();
     else {
         const bool fade = !helpFastReshow;
@@ -266,7 +340,8 @@ void tickHelp(UINT_PTR which) {
 }
 
 const wchar_t* note(const Popup& pane) {
-    if (&pane == &root) return L"";
+    if(!fieldError.empty() && &pane==&side)return fieldError.c_str();
+    if (&pane != &side || !pane.details.empty()) return L"";
     if (commands.settingsSaveFailed) return L"设置保存失败";
     if (sideLocked()) return L"运行中，只读";
     const auto* owner = taskForRow(sideOwnerRow);
@@ -310,7 +385,7 @@ RECT taskViewport(const RECT& client) {
 
 void invalidate(HWND hwnd) {
     if (!hwnd) return;
-    HWND surface = (hwnd == root.hwnd || hwnd == side.hwnd) ? hwnd : GetParent(hwnd);
+    HWND surface = level(hwnd) ? hwnd : GetParent(hwnd);
     if (surface) RedrawWindow(surface, nullptr, nullptr, RDW_INVALIDATE | RDW_NOERASE | RDW_NOCHILDREN);
 }
 
@@ -325,38 +400,39 @@ bool rowAnimationsRunning() {
 }
 
 void syncRowAnimTimer() {
-    if (!root.hwnd) return;
-    if (rowAnimationsRunning()) SetTimer(root.hwnd, rowAnim, 16, nullptr);
-    else KillTimer(root.hwnd, rowAnim);
+    if (!timerWindow()) return;
+    if (rowAnimationsRunning()) SetTimer(timerWindow(), rowAnim, 16, nullptr);
+    else KillTimer(timerWindow(), rowAnim);
 }
 
 bool inMenu(HWND window) {
     if (!window) return false;
     const HWND top = GetAncestor(window, GA_ROOT);
-    return top && (top == root.hwnd || top == side.hwnd);
+    return level(top)!=nullptr || (hud.editor && top==hud.editor) || inlineField.ownsIme(window);
 }
 
 void syncMenuWatch() {
-    const bool needed = !editingNumber && !pinned && root.hwnd && IsWindowVisible(root.hwnd);
+    const bool needed = hud.editor?side.hwnd && IsWindowVisible(side.hwnd):!pinned && root.hwnd && IsWindowVisible(root.hwnd);
     const bool changed = needed != observing;
     if (changed) {
         observing = needed;
         ++watchSession;
         observeSince = GetTickCount();
     }
-    if (needed) outside.watch(root.hwnd, side.hwnd, &trayIcon);
+    if (needed) outside.watch(timerWindow(), side.hwnd, hud.editor?nullptr:&trayIcon,inMenu);
     else if (changed) {
         outside.stop();
-        if (root.hwnd) KillTimer(root.hwnd, settleFocus);
+        if (timerWindow()) KillTimer(timerWindow(), settleFocus);
     }
     if (changed) SendMessageW(host, kPanelTrackingChanged, 0, 0);
 }
 
 void checkAfterFocusTransfer() {
-    if (observing) PostMessageW(root.hwnd, closeInactive, watchSession, 0);
+    if (observing && timerWindow()) PostMessageW(timerWindow(), closeInactive, watchSession, 0);
 }
 
 void dismissUnpinned() {
+    if(hud.editor){closeHudOptions(hud.editor);return;}
     if (!observing || pinned) return;
     SendMessageW(host, kPanelDeactivating, outside.recentTrayPress(GetTickCount()), 0);
     hideTrayPanel();
@@ -408,6 +484,7 @@ void layout(Popup& pane) {
         SetWindowPos(GetDlgItem(pane.hwnd,idAt(pane,i)),nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
                      SWP_NOACTIVATE|SWP_NOZORDER|(visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     }
+    if(inlineField.window && GetParent(inlineField.window)==pane.hwnd)inlineField.position();
     if (!pane.material) {
         RECT outer{};
         GetWindowRect(pane.hwnd, &outer);
@@ -420,7 +497,7 @@ void layout(Popup& pane) {
 
 void setMaterial(Popup& pane) {
     const bool previous = pane.material;
-    pane.material = menu::applyMaterial(pane.hwnd, palette);
+    pane.material = menu::applyMaterial(pane.hwnd,paneColors(pane));
     if (pane.material && !previous) SetWindowRgn(pane.hwnd, nullptr, TRUE);
 }
 
@@ -444,18 +521,27 @@ int measureWidth(const Popup& pane) {
     const int n = count(pane);
     for (int i = 0; i < n; ++i) {
         const int id = idAt(pane, i);
-        const int labelW = ui::textWidth(pane.font, rowText(id));
+        const auto* data=detail(id);
+        const int labelW = ui::textWidth(pane.font,rowText(id),data!=nullptr);
+        if(data){
+            const bool singleText=data->kind==TrayRowKind::text && !data->multiline;
+            const int valueWidth=data->value.empty()?0:ui::textWidth(pane.smallFont,data->value.c_str(),true);
+            const int trailing=singleText?std::max(valueWidth,px(pane.hwnd,70)):valueWidth;
+            const int space=2*inset+21+8+(data->kind==TrayRowKind::branch?splitWidth:0)+(trailing?4:0);
+            maxRowW=std::max(maxRowW,labelW+trailing+px(pane.hwnd,space)+2);
+            continue;
+        }
         const bool conflict = (id == kPanelPauseId && !commands.pauseKeyAvailable) ||
                               (id == kPanelOverlayId && !commands.lockKeyAvailable);
         if (conflict) {
             maxRowW = std::max(maxRowW, labelW + ui::textWidth(pane.smallFont, L"占用") + px(pane.hwnd, 43));
         } else {
             const auto* spec = optionSpec(static_cast<OptionId>(id));
-            const int extra = hasOptions(id) ? (35 + splitWidth) : (spec && !spec->isToggle() ? 68 : 38);
+            const int extra = expands(pane,id) ? (35 + splitWidth) : (spec && !spec->isToggle() ? 68 : 38);
             maxRowW = std::max(maxRowW, labelW + px(pane.hwnd, extra));
-            if(i18n::lookup && spec && spec->editor==EditorKind::choice) {
+            if(spec && spec->editor==EditorKind::choice) {
                 const auto* name=options.choiceLabel(spec->id);
-                maxRowW=std::max(maxRowW,labelW+ui::textWidth(pane.smallFont,name)+px(pane.hwnd,43));
+                maxRowW=std::max(maxRowW,labelW+ui::textWidth(pane.smallFont,name)+px(pane.hwnd,59));
             }
         }
     }
@@ -464,7 +550,8 @@ int measureWidth(const Popup& pane) {
     } else if (&pane != &root && *note(pane)) {
         maxRowW = std::max(maxRowW, ui::textWidth(pane.smallFont ? pane.smallFont : pane.font, note(pane)) + px(pane.hwnd, 26));
     }
-    return std::clamp(maxRowW, px(pane.hwnd, minMenuWidth), px(pane.hwnd, i18n::lookup?320:maxMenuWidth));
+    const int maximum=i18n::lookup ? (hud.editor && &pane!=&root?360:320) : maxMenuWidth;
+    return std::clamp(maxRowW,px(pane.hwnd,minMenuWidth),px(pane.hwnd,maximum));
 }
 
 void place(Popup& pane, bool holdPosition = false) {
@@ -472,11 +559,15 @@ void place(Popup& pane, bool holdPosition = false) {
     pane.motion.finish(pane.hwnd);
     POINT anchor = rootAnchor;
     RECT parent{};
-    if (&pane == &side) {
-        parent = root.motion.destination(root.hwnd);
-        int i=0;
-        while(i<bodyCount() && bodyId(i)!=sideOwnerRow) ++i;
-        anchor = {parent.right - 1, parent.top + px(root.hwnd, rowTop(root, i)) - root.scroll};
+    if (auto* owner=parentOf(pane)) {
+        if(owner==&root && hud.editor){
+            RECT row{};if(!GetWindowRect(hud.row,&row) || !GetWindowRect(hud.editor,&parent))return;
+            anchor={parent.right-1,row.top};
+        }else{
+            parent=owner->motion.destination(owner->hwnd);
+            int i=0;while(i<count(*owner) && idAt(*owner,i)!=pane.ownerRow)++i;
+            anchor={parent.right-1,parent.top+px(owner->hwnd,rowTop(*owner,i))-owner->scroll};
+        }
     } else if (holdPosition) {
         GetWindowRect(pane.hwnd, &parent);
         anchor = {parent.left, parent.top};
@@ -484,12 +575,13 @@ void place(Popup& pane, bool holdPosition = false) {
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
     if (!GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &monitor)) return;
-    const RECT work = monitor.rcWork;
+    RECT work = monitor.rcWork;
+    if(&pane!=&root && hud.editor){RECT bounded{};if(IntersectRect(&bounded,&work,&hud.area))work=bounded;}
     const int width = std::min<int>(measureWidth(pane), work.right - work.left);
     const int h = std::min<int>(px(pane.hwnd, height(pane)), work.bottom - work.top);
     pane.viewportHeight = h;
     int x = anchor.x, y = anchor.y;
-    if (&pane == &side) {
+    if (&pane != &root) {
         x = parent.right;
         if (x + width > work.right) x = parent.left - width;
     } else if (!holdPosition) {
@@ -506,7 +598,7 @@ void scrollTo(Popup& pane, int y) {
     cancelHelp();
     pane.scroll = std::max(0, y);
     layout(pane);
-    if (&pane == &root && side.hwnd) place(side);
+    for(auto* child=childOf(pane);child && child->hwnd;child=childOf(*child))place(*child);
 }
 
 void revealRow(HWND button) {
@@ -514,7 +606,8 @@ void revealRow(HWND button) {
     RECT r{};
     GetWindowRect(button, &r);
     MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&r), 2);
-    Popup& pane = parent == root.hwnd ? root : side;
+    auto* own=level(parent);if(!own)return;
+    Popup& pane=*own;
     if (pane.viewportHeight >= px(parent, height(pane))) return;
     if (&pane==&root) {
         RECT client{};GetClientRect(parent,&client);
@@ -531,52 +624,155 @@ void revealRow(HWND button) {
     else if (r.bottom > pane.viewportHeight) scrollTo(pane, pane.scroll + r.bottom - pane.viewportHeight);
 }
 
-void stopLeaveTimer() { if (root.hwnd) KillTimer(root.hwnd, closeAfterLeave); }
+void stopLeaveTimer() { if (timerWindow()) KillTimer(timerWindow(), closeAfterLeave); }
 void stopHoverTimer() {
-    if (pendingHover && root.hwnd) KillTimer(root.hwnd, switchAfterHover);
+    if (pendingHover && timerWindow()) KillTimer(timerWindow(), switchAfterHover);
     pendingHover = false;
+    hoverAnchor=nullptr;
 }
 void armLeaveTimer() {
-    if (root.hwnd && side.hwnd && !keyboard) SetTimer(root.hwnd, closeAfterLeave, 200, nullptr);
+    if (timerWindow() && side.hwnd && !keyboard) SetTimer(timerWindow(), closeAfterLeave, 200, nullptr);
 }
 
-void closeSide(bool returnFocus = false) {
-    stopHoverTimer();
-    stopLeaveTimer();
-    if (!side.hwnd) return;
-    if (helpRow && GetParent(helpRow) == side.hwnd) cancelHelp();
-    DestroyWindow(side.hwnd);
-    if (returnFocus && root.hwnd) {
-        SetForegroundWindow(root.hwnd);
-        SetFocus(GetDlgItem(root.hwnd, sideOwnerRow));
+void closePane(Popup& pane,bool focus=false) {
+    if(!pane.hwnd)return;
+    auto* parent=parentOf(pane);
+    HWND source=parent?parentRow(*parent,pane.ownerRow):nullptr;
+    if(auto* child=childOf(pane);child && child->hwnd)closePane(*child);
+    if(inlineField.window && GetParent(inlineField.window)==pane.hwnd)inlineField.finish(true,true,false);
+    if(helpRow && GetParent(helpRow)==pane.hwnd)cancelHelp();
+    DestroyWindow(pane.hwnd);
+    if(&pane==&side && hud.editor){auto editor=hud.editor;hud={};syncMenuWatch();PostMessageW(editor,kHudOptionsChanged,0,0);}
+    if(source && IsWindow(source)){
+        invalidate(source);
+        if(focus){SetForegroundWindow(GetParent(source));SetFocus(source);}
     }
 }
-
+void closeSide(bool focus=false) {
+    stopHoverTimer();stopLeaveTimer();
+    closePane(side,focus);fieldError.clear();
+}
 bool createPane(Popup& pane, POINT anchor);
 void cyclePage(int delta);
-void choiceBack();
-void openSide(int row, bool focus) {
-    if (!root.hwnd || !hasOptions(row)) return;
-    stopHoverTimer();
-    stopLeaveTimer();
-    if (side.hwnd && sideOwnerRow != row) closeSide();
-    if (!side.hwnd) {
-        sideOwnerRow = row;
-        sideMode=SideMode::options;
-        choiceRows.clear(); choiceGroup.clear();
-        sideItems = optionsFor(groupFor(row), options);
-        showReset = groupModified(options,groupFor(row));
-        if (!sideItems.count) return;
-        RECT parent = root.motion.destination(root.hwnd);
-        if (!createPane(side, {parent.left, parent.top})) return;
-        invalidate(GetDlgItem(root.hwnd, row));
+constexpr int firstPack=kFirstComponentRow, firstPackAction=2700;
+bool componentDetails(int owner,std::vector<TrayDetailRow>& out) {
+    using namespace components;
+    if(owner==kComponentsRow){
+        for(const auto& pack:catalog()){
+            bool installed=(commands.installedComponents&bit(pack.id))!=0;
+            auto state=commands.busyComponent==static_cast<int>(pack.id)?L"处理中":installed?L"已安装":L"未安装";
+            const auto bytes=pack.downloadBytes;
+            auto size=bytes>=1048576?std::to_wstring((bytes+524288)/1048576)+L" MiB":std::to_wstring((bytes+512)/1024)+L" KiB";
+            if(commands.componentFeedback) {
+                const auto& note=commands.componentFeedback(static_cast<int>(pack.id));
+                if(!note.empty())size+=L" · "+i18n::display(note);
+            }
+            out.push_back({componentRowId(pack.id),TrayRowKind::branch,i18n::tr(pack.name.c_str()),i18n::tr(state),std::move(size)});
+        }
+        return true;
     }
-    if (focus) {
-        SetForegroundWindow(side.hwnd);
-        SetFocus(GetDlgItem(side.hwnd, static_cast<int>(sideItems[0])));
+    if(owner<firstPack || owner>=firstPack+32)return false;
+    auto id=static_cast<PackId>(owner-firstPack);
+    auto* pack=package(id);if(!pack)return false;
+    bool installed=(commands.installedComponents&bit(id))!=0, busy=commands.busyComponent>=0;
+    auto add=[&](PanelComponentAction act,const wchar_t* name,bool block){
+        out.push_back({firstPackAction+static_cast<int>(id)*8+static_cast<int>(act),TrayRowKind::action,
+                       i18n::tr(name),{},{},false,block});
+    };
+    if(commands.busyComponent==static_cast<int>(id))add(PanelComponentAction::cancel,L"取消",false);
+    else {
+        add(installed?PanelComponentAction::repair:PanelComponentAction::install,installed?L"修复":L"安装",busy);
+        add(PanelComponentAction::local,L"从本地安装",busy);
+        if(installed)add(PanelComponentAction::remove,L"卸载",busy);
+    }
+    return true;
+}
+bool detailList(int row,std::vector<TrayDetailRow>& out) {
+    if(componentDetails(row,out) || (extension.children && extension.children(extension.context,row,out)))return true;
+    if(!panel::compactManager(row))return false;
+    const auto missing=components::missingRow(row,options,commands);
+    const auto* item=extraItem(row);
+    out.push_back({2980,TrayRowKind::action,item?i18n::tr(item->name):L"",i18n::tr(L"不可用"),missing?components::missingReason(missing):std::wstring{},false,true});
+    return true;
+}
+bool addRow(HWND parent,int id);
+void openNext(Popup& parent,int id,bool focus) {
+    auto* next=childOf(parent);
+    if(!next || !parentSurface(parent) || !expands(parent,id))return;
+    stopHoverTimer();stopLeaveTimer();
+    if(!next->hwnd || next->ownerRow!=id){
+        if(inlineField.window && !inlineField.finish(true,false,false))return;
+        std::vector<TrayDetailRow> details;
+        std::vector<int> rows;
+        OptionList optionsList;
+        auto field=choiceId;
+        const bool dynamic=panel::compactManager(id) || detail(id);
+        if(dynamic){
+            if(!detailList(id,details) || details.empty()){closePane(*next);return;}
+        }else if(&parent==&root){
+            optionsList=optionsFor(groupFor(id),options);
+            if(!optionsList.count){closePane(*next);return;}
+        }else{
+            const wchar_t* group=nullptr;
+            if(&parent==&side)field=static_cast<OptionId>(id);
+            else{const auto* c=choice(id);if(!c)return;group=c->group;}
+            const auto list=optionChoices(field);
+            if(list.empty())return;
+            const bool grouped=(&parent==&side && list[0].group);
+            for(std::size_t i=0;i<list.size();++i){
+                const auto* g=list[i].group;
+                if(grouped){if(g && (!i || !list[i-1].group || std::wcscmp(g,list[i-1].group)!=0))rows.push_back(groupFirst+static_cast<int>(i));}
+                else if(!group || (g && std::wcscmp(group,g)==0))rows.push_back(choiceFirst+static_cast<int>(i));
+            }
+            if(rows.empty())return;
+        }
+        std::vector<int> previous;
+        const bool reuse=next->hwnd!=nullptr;
+        bool refocus=false;
+        if(reuse){
+            if(auto* nested=childOf(*next);nested && nested->hwnd)closePane(*nested);
+            for(int i=0;i<count(*next);++i)previous.push_back(idAt(*next,i));
+            refocus=GetFocus() && IsChild(next->hwnd,GetFocus());
+            invalidate(parentRow(parent,next->ownerRow));cancelHelp();
+        }
+        next->details=std::move(details);next->rows=std::move(rows);next->ownerRow=id;next->scroll=0;
+        choiceId=field;
+        if(&parent==&root){sideOwnerRow=id;sideItems=optionsList;showReset=!dynamic && groupModified(options,groupFor(id));fieldError.clear();}
+        if(reuse){
+            for(int i=0;i<count(*next);++i){
+                int current=idAt(*next,i);
+                if(auto row=GetDlgItem(next->hwnd,current))SetWindowTextW(row,rowText(current));
+                else if(!addRow(next->hwnd,current)){closePane(*next);return;}
+                previous.erase(std::remove(previous.begin(),previous.end(),current),previous.end());
+            }
+            for(int old:previous)DestroyWindow(GetDlgItem(next->hwnd,old));
+            SetWindowTextW(next->hwnd,rowText(id));
+            place(*next);
+            if(refocus && !IsChild(next->hwnd,GetFocus()))SetFocus(GetDlgItem(next->hwnd,idAt(*next,0)));
+        } else {
+            RECT origin{};GetWindowRect(parentSurface(parent),&origin);
+            if(!createPane(*next,{origin.right,origin.top})){next->rows.clear();next->details.clear();return;}
+        }
+        invalidate(parentRow(parent,id));
+    }
+    if(focus && count(*next)){
+        SetForegroundWindow(next->hwnd);SetFocus(GetDlgItem(next->hwnd,idAt(*next,0)));
     }
 }
-
+void openSide(int row,bool focus){openNext(root,row,focus);}
+void hoverNext(HWND row) {
+    auto* p=level(GetParent(row));if(!p || inlineField.window)return;
+    auto* child=childOf(*p);if(!child)return;
+    const int id=GetDlgCtrlID(row);
+    if(child->hwnd && child->ownerRow==id){stopHoverTimer();stopLeaveTimer();return;}
+    if(!child->hwnd && !expands(*p,id)){stopHoverTimer();return;}
+    if(!pendingHover || hoverAnchor!=row){
+        stopHoverTimer();pendingHover=true;hoverAnchor=row;
+        if(!SetTimer(timerWindow(),switchAfterHover,100,nullptr)){
+            stopHoverTimer();if(expands(*p,id))openNext(*p,id,false);else closePane(*child);
+        }
+    }
+}
 bool touchMessage() {
     return (static_cast<ULONG_PTR>(GetMessageExtraInfo()) & 0xffffff00U) == 0xff515700U;
 }
@@ -589,7 +785,7 @@ bool inSplit(HWND w, int x) {
 }
 
 void navigate(HWND w, WPARAM key) {
-    Popup& pane = GetParent(w) == root.hwnd ? root : side;
+    auto* p=level(GetParent(w));if(!p)return;Popup& pane=*p;
     const int n = count(pane);
     int i = 0;
     while (i < n && idAt(pane, i) != GetDlgCtrlID(w)) ++i;
@@ -603,6 +799,8 @@ void navigate(HWND w, WPARAM key) {
 }
 
 LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if(hud.editor && root.hwnd && GetParent(w)==root.hwnd &&
+       (msg==WM_MOUSEMOVE || msg==WM_KEYDOWN || msg==BM_CLICK || msg==WM_LBUTTONDOWN))closeHudOptions(hud.editor);
     const int id = GetDlgCtrlID(w);
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT) {
@@ -636,23 +834,15 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             invalidate(w);
             syncRowAnimTimer();
         }
-        if (inSp) {
-            stopLeaveTimer();
-            if ((!side.hwnd || id != sideOwnerRow) && !pendingHover) {
-                pendingHover = true;
-                if (!SetTimer(root.hwnd, switchAfterHover, 90, nullptr)) openSide(id, false);
-            }
-        } else {
-            stopHoverTimer();
-            if (GetParent(w) == side.hwnd) stopLeaveTimer();
-            else armLeaveTimer();
-        }
+        if(GetParent(w)!=root.hwnd || expands(root,id))stopLeaveTimer();
+        else armLeaveTimer();
+        hoverNext(w);
         if (help.window()) {
             if (helpRow == w) {
                 help.moveTo(helpCursor);
             } else if (rowHelp(id)) {
-                KillTimer(root.hwnd, hoverHelpDelay);
-                KillTimer(root.hwnd, hoverHelpExpiry);
+                KillTimer(timerWindow(), hoverHelpDelay);
+                KillTimer(timerWindow(), hoverHelpExpiry);
                 helpRow = w;
                 showHelp(false);
             } else {
@@ -676,7 +866,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             syncRowAnimTimer();
         }
         if (msg == WM_MOUSELEAVE) {
-            if (hasOptions(id)) stopHoverTimer();
+            if (hoverAnchor==w) stopHoverTimer();
             invalidate(w);
             armLeaveTimer();
         }
@@ -706,15 +896,18 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_UP || wp == VK_DOWN || wp == VK_HOME || wp == VK_END) { navigate(w, wp); return 0; }
-        if (wp == VK_RIGHT && hasOptions(id)) { openSide(id, true); return 0; }
+        if (wp == VK_RIGHT) {
+            if(auto* p=level(GetParent(w));p && expands(*p,id)){openNext(*p,id,true);return 0;}
+        }
         if (wp == VK_LEFT || wp == VK_ESCAPE) {
-            if (side.hwnd && GetParent(w)==side.hwnd && sideMode!=SideMode::options) choiceBack();
+            auto* p=level(GetParent(w));
+            if(p && p!=&root)closePane(*p,true);
             else if (side.hwnd) closeSide(true);
             else if (wp == VK_ESCAPE) hideTrayPanel();
             return 0;
         }
         if (const auto* task = taskForRow(id); wp == VK_SPACE && task) {
-            if (!(lp & (1L << 30))) SendMessageW(host, kPanelToggle, task->id, 0);
+            if (!(lp & (1L << 30)) && !disabled(id)) SendMessageW(host, kPanelToggle, task->id, 0);
             return 0;
         }
         if (wp == VK_RETURN) {
@@ -757,38 +950,8 @@ void cyclePage(int delta) {
     SendMessageW(host,kPanelPageChanged,static_cast<WPARAM>(page),0);
 }
 
-void changeChoiceView(SideMode mode,std::wstring group={},int focus=0) {
-    if(!side.hwnd) return;
-    cancelHelp();
-    SetFocus(side.hwnd);
-    for(int i=0;i<count(side);++i) DestroyWindow(GetDlgItem(side.hwnd,idAt(side,i)));
-    sideMode=mode; choiceGroup=std::move(group); choiceRows.clear();
-    if(mode==SideMode::options) {
-        sideItems=optionsFor(groupFor(sideOwnerRow),options);
-        showReset=groupModified(options,groupFor(sideOwnerRow));
-    }
-    else {
-        choiceRows.push_back(sideBackId);
-        const auto values=optionChoices(choiceId);
-        for(std::size_t i=0;i<values.size();++i) {
-            const auto* g=values[i].group;
-            if(mode==SideMode::values) {
-                if(choiceGroup.empty() || (g && choiceGroup==g)) choiceRows.push_back(choiceFirst+static_cast<int>(i));
-            } else if(g && (!i || !values[i-1].group || std::wcscmp(g,values[i-1].group)!=0))
-                choiceRows.push_back(groupFirst+static_cast<int>(i));
-        }
-    }
-    for(int i=0;i<count(side);++i) if(!addRow(side.hwnd,idAt(side,i))) { closeSide(true); return; }
-    side.scroll=0; place(side);
-    HWND target=GetDlgItem(side.hwnd,focus ? focus : idAt(side,0));
-    SetFocus(target);
-}
-void choiceBack() {
-    if(sideMode==SideMode::values && !choiceGroup.empty()) { changeChoiceView(SideMode::groups); return; }
-    changeChoiceView(SideMode::options,{},static_cast<int>(choiceId));
-}
-
 void paintExtras(Popup& pane, HDC dc, bool printing) {
+    const auto& palette=paneColors(pane);
     RECT r{};
     GetClientRect(pane.hwnd, &r);
     const bool material = pane.material && !printing;
@@ -828,6 +991,7 @@ void paintExtras(Popup& pane, HDC dc, bool printing) {
 }
 
 void paintFrame(Popup& pane, HDC target, bool printing) {
+    const auto& palette=paneColors(pane);
     RECT client{};
     if (!GetClientRect(pane.hwnd, &client) || client.right <= 0 || client.bottom <= 0) return;
     const HDC frame = pane.frame.begin(target, client.right, client.bottom);
@@ -856,17 +1020,22 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
 
         menu::RowLook look;
         look.label = rowText(id);
-        look.selected = hot == row || (SendMessageW(row, BM_GETSTATE, 0, 0) & BST_PUSHED) ||
-                        (id == sideOwnerRow && side.hwnd);
+        auto* nested=childOf(pane);const bool expanded=nested&&nested->hwnd&&nested->ownerRow==id;
+        look.selected = hot == row || (SendMessageW(row, BM_GETSTATE, 0, 0) & BST_PUSHED) || expanded;
         look.selectedAlpha = (hot == row && anim)
             ? std::min(1.0f, static_cast<float>(now - hotSince) / 80.0f) : 1.0f;
         look.keyboardFocus = keyboard && focused == row;
 
         std::wstring value;
-        if(hasOptions(id)) {
+        if(expands(pane,id)) {
             look.split=true; look.splitHot=(hot==row && hotSplit) || (id==sideOwnerRow && side.hwnd);
         }
-        if (taskForRow(id)) {
+        if(const auto* d=detail(id)) {
+            look.literal=true;
+            look.mark=(d->kind==TrayRowKind::toggle || d->kind==TrayRowKind::choice) && d->checked?menu::RowMark::check:menu::RowMark::none;
+            look.trailing=d->value.empty() ? (d->kind==TrayRowKind::text ? i18n::tr(L"输入") : nullptr) : d->value.c_str();
+            look.trailingFont=pane.smallFont;
+        } else if (taskForRow(id)) {
             const int idx = id - dialogRow;
             look.mark = checked(id) ? menu::RowMark::boxOn : menu::RowMark::boxOff;
             if (anim && pops[idx].active) {
@@ -920,90 +1089,168 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
             look.mark = checked(id) ? menu::RowMark::check : menu::RowMark::none;
         }
 
-        if(&pane==&side && sideLocked() && id!=sideBackId && id<groupFirst) {
+        if(&pane!=&root && !detail(id) && sideLocked() && id!=sideBackId && id<groupFirst) {
             const auto* spec=optionSpec(static_cast<OptionId>(id));
             look.disabled=!spec || (spec->editor!=EditorKind::text && spec->editor!=EditorKind::choice);
+        }
+        look.disabled|=disabled(id);
+        if(inlineField.row==row && inlineField.window) {
+            look.trailing=nullptr;
+            if(!inlineField.retainsLabel())look.label=nullptr;
+            else{
+                RECT input{};GetWindowRect(inlineField.window,&input);
+                MapWindowPoints(nullptr,pane.hwnd,reinterpret_cast<POINT*>(&input),2);
+                look.editInset=std::max<int>(0,bounds.right-input.left+px(pane.hwnd,2));
+            }
         }
         const int saved=body ? SaveDC(dc) : 0;
         if(saved) IntersectClipRect(dc,viewport.left,viewport.top,viewport.right,viewport.bottom);
         menu::drawMenuRow(item, palette, pane.material && !printing, look, pane.font, opacity);
+        if(const auto* info=detail(id);info && info->hasImage && extension.image) {
+            int iw{},ih{};
+            if(const auto* pixels=extension.image(extension.context,id,iw,ih);pixels && iw>0 && ih>0) {
+                const int size=px(pane.hwnd,15), left=bounds.left+px(pane.hwnd,3);
+                BITMAPINFO bitmap{};
+                bitmap.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+                bitmap.bmiHeader.biWidth=iw;bitmap.bmiHeader.biHeight=-ih;
+                bitmap.bmiHeader.biPlanes=1;bitmap.bmiHeader.biBitCount=32;
+                const auto previous=SetStretchBltMode(dc,HALFTONE);
+                StretchDIBits(dc,left,(bounds.top+bounds.bottom-size)/2,size,size,0,0,iw,ih,pixels,&bitmap,DIB_RGB_COLORS,SRCCOPY);
+                SetStretchBltMode(dc,previous);
+            }
+        }
         if(saved) RestoreDC(dc,saved);
     }
-    if (frame) pane.frame.present(target, client.right, client.bottom);
+    if (frame) {
+        const int saved=inlineField.window && GetParent(inlineField.window)==pane.hwnd && !printing?SaveDC(target):0;
+        if(saved){RECT r{};GetWindowRect(inlineField.window,&r);MapWindowPoints(nullptr,pane.hwnd,reinterpret_cast<POINT*>(&r),2);ExcludeClipRect(target,r.left,r.top,r.right,r.bottom);}
+        pane.frame.present(target, client.right, client.bottom);
+        if(saved)RestoreDC(target,saved);
+    }
 }
 
+void refreshDetails() {
+    for(auto* pane:{&side,&choices,&branch}){
+        if(!pane->hwnd || pane->details.empty())continue;
+        std::vector<TrayDetailRow> next;
+        if(!detailList(pane->ownerRow,next) || next.empty()){closePane(*pane);break;}
+        auto exists=[&](int id){return std::any_of(next.begin(),next.end(),[&](const auto& d){return d.id==id;});};
+        if(auto* sub=childOf(*pane);sub && sub->hwnd && !exists(sub->ownerRow))closePane(*sub);
+        for(const auto& old:pane->details)if(!exists(old.id)){
+            HWND row=GetDlgItem(pane->hwnd,old.id);
+            if(row==inlineField.row)inlineField.finish(false,true,false);
+            DestroyWindow(row);
+        }
+        pane->details=std::move(next);
+        for(const auto& d:pane->details) {
+            if(auto r=GetDlgItem(pane->hwnd,d.id))SetWindowTextW(r,d.label.c_str());
+            else if(!addRow(pane->hwnd,d.id)){closePane(*pane);return;}
+        }
+        place(*pane);invalidate(pane->hwnd);
+    }
+}
+void fieldFeedback(const std::wstring& text) {
+    if(fieldError==text)return;
+    fieldError=text;
+    if(side.hwnd){place(side);invalidate(side.hwnd);}
+}
+bool commitInline(int id,const std::wstring& text,std::wstring& error) {
+    if(const auto* d=detail(id)){
+        if(d->disabled || !extension.commit)return false;
+        const bool ok=extension.commit(extension.context,id,text,error);
+        if(ok && timerWindow())PostMessageW(timerWindow(),refreshDetailRows,0,0);
+        return ok;
+    }
+    const auto* s=optionSpec(static_cast<OptionId>(id));
+    if(!s || sideLocked() || disabled(id))return false;
+    if(s->editor==EditorKind::text) {
+        if(auto invalid=collectionRuleError(text)){error=*invalid;return false;}
+        if(sendTextOption(host,side.hwnd,s->id,text))return true;
+    }else{
+        auto n=parseOptionNumber(*s,text.c_str());
+        if(!n){error=i18n::tr(L"范围");error+=L" "+optionNumberText(*s,s->min)+L" – "+optionNumberText(*s,s->max);return false;}
+        if(SendMessageW(host,kPanelOption,id,*n))return true;
+    }
+    error=i18n::tr(L"设置保存失败");return false;
+}
+bool startField(Popup& p,int id,bool resume=false) {
+    auto row=GetDlgItem(p.hwnd,id);if(!row || disabled(id))return false;
+    const auto* spec=optionSpec(static_cast<OptionId>(id));
+    bool numeric=false,readOnly=false,multiline=true;std::wstring current;
+    if(auto* d=detail(id)){
+        if(d->kind!=TrayRowKind::text && d->kind!=TrayRowKind::number)return false;
+        numeric=d->kind==TrayRowKind::number;multiline=d->multiline;current=d->value;
+    }else if(spec){
+        readOnly=sideLocked();
+        if(spec->editor==EditorKind::text){
+            if(!resume && !readOnly && SendMessageW(host,kPrepareTextField,id,hud.editor?0:kEditFromTray))return false;
+            auto* s=options.text(spec->id);if(!s)return false;current=*s;
+        }
+        else if(spec->editor==EditorKind::value && !spec->isToggle() && !readOnly){numeric=true;current=optionNumberText(*spec,options.get(spec->id));}
+        else return false;
+    }else return false;
+    if(auto* child=childOf(p);child && child->hwnd)closePane(*child);
+    stopHoverTimer();stopLeaveTimer();cancelHelp();fieldFeedback({});
+    return inlineField.start(p.hwnd,row,id,spec,current,numeric,readOnly,p.font,commitInline,fieldFeedback,multiline);
+}
 void choose(HWND w, int id) {
-    if(id==firstPageId) { cyclePage(1); return; }
-    if(id==sideBackId) { choiceBack(); return; }
-    if(w==side.hwnd && id==kResetOptionsRow) {
+    auto* pane=level(w);if(!pane)return;
+    if(inlineField.window && inlineField.row!=GetDlgItem(w,id) && !inlineField.finish(true,false,false))return;
+    if(id==firstPageId){cyclePage(1);return;}
+    if(auto* d=detail(id)){
+        const auto kind=d->kind;
+        if(kind==TrayRowKind::branch){openNext(*pane,id,keyboard);return;}
+        if(d->disabled)return;
+        if(d->kind==TrayRowKind::text || d->kind==TrayRowKind::number){startField(*pane,id);return;}
+        if(id>=firstPackAction && id<firstPackAction+8*32){
+            const auto command=id-firstPackAction;
+            SendMessageW(host,kPanelComponentAction,command/8,command%8);
+            refreshDetails();
+        }else if(extension.activate && extension.activate(extension.context,id)){
+            if(kind==TrayRowKind::choice && pane!=&side)closePane(*pane,keyboard);
+            refreshDetails();
+        }
+        return;
+    }
+    if(pane==&choices || pane==&branch){
+        if(id>=groupFirst){openNext(*pane,id,keyboard);return;}
+        auto* c=choice(id);
+        if(c && !sideLocked() && !disabled(id) && SendMessageW(host,kPanelOption,static_cast<WPARAM>(choiceId),c->value))
+            closePane(choices,keyboard);
+        return;
+    }
+    if(pane==&side && id==kResetOptionsRow){
         if(showReset && !sideLocked())SendMessageW(host,kResetTaskOptions,static_cast<WPARAM>(groupFor(sideOwnerRow)),0);
         return;
     }
-    if(w==side.hwnd && id>=choiceFirst) {
-        if(sideLocked() && id<groupFirst)return;
-        const auto* c=choice(id);
-        if(!c) return;
-        if(id>=groupFirst) changeChoiceView(SideMode::values,c->group);
-        else if(SendMessageW(host,kPanelOption,static_cast<WPARAM>(choiceId),c->value))
-            changeChoiceView(SideMode::options,{},static_cast<int>(choiceId));
-        return;
-    }
-    if(const auto* entry=extraItem(id)) {
-        if(hasOptions(id) && (splitClick || id==kGeneralRow)) { openSide(id,true); return; }
-        if(isJob(id) && commands.runningOneTime && commands.runningOneTime!=id-firstDailyId+1) return;
-        const HWND owner=host;
-        hideTrayPanel();
-        if(isJob(id)) PostMessageW(owner,kRunOneTime,id-firstDailyId+1,0);
-        else PostMessageW(owner,id==kCharactersRow ? kOpenCharacters : kManageSettings,entry->id,0);
-    } else if (const auto* task = taskForRow(id)) {
-        if (hasOptions(id) && splitClick) {
-            openSide(id, true);
-        } else {
-            if (id != sideOwnerRow) closeSide();
-            SendMessageW(host, kPanelToggle, task->id, 0);
-        }
-    } else if (id == kPanelOverlayId || id == kPanelPauseId) {
-        closeSide();
-        SendMessageW(host, id == kPanelOverlayId ? kPanelOverlay : kPanelPause, 0, 0);
-    } else if (id == pinRow) {
-        SendMessageW(host, kPanelPin, 0, 0);
-    } else if (id == exitRow) {
-        PostMessageW(host, kPanelExit, 0, 0);
-    } else if (w == side.hwnd) {
-        const auto* spec = optionSpec(static_cast<OptionId>(id));
-        if (!spec || !spec->visibleInMenu()) return;
-        const bool locked=sideLocked();
-        if(locked && spec->editor!=EditorKind::text && spec->editor!=EditorKind::choice)return;
-        if (spec->editor==EditorKind::command) {
+    if(pane==&root && hasOptions(id) && (splitClick || (page==PanelPage::manage))){openSide(id,keyboard);return;}
+    if(disabled(id))return;
+    if(const auto* entry=extraItem(id)){
+        const HWND owner=host;hideTrayPanel();
+        if(isJob(id))PostMessageW(owner,kRunOneTime,id-firstDailyId+1,0);
+        else PostMessageW(owner,id==kCharactersRow?kOpenCharacters:kManageSettings,entry->id,0);
+    }else if(auto* task=taskForRow(id)){
+        if(id!=sideOwnerRow)closeSide();
+        SendMessageW(host,kPanelToggle,task->id,0);
+    }else if(id==kPanelOverlayId||id==kPanelPauseId){
+        closeSide();SendMessageW(host,id==kPanelOverlayId?kPanelOverlay:kPanelPause,0,0);
+    }else if(id==pinRow)SendMessageW(host,kPanelPin,0,0);
+    else if(id==exitRow)PostMessageW(host,kPanelExit,0,0);
+    else if(pane==&side){
+        const auto* spec=optionSpec(static_cast<OptionId>(id));if(!spec||!spec->visibleInMenu())return;
+        if(sideLocked() && spec->editor!=EditorKind::text && spec->editor!=EditorKind::choice)return;
+        if(spec->editor==EditorKind::choice){openNext(*pane,id,keyboard);return;}
+        if(spec->editor==EditorKind::command){
             const HWND owner=host;
-            hideTrayPanel();
-            PostMessageW(owner,spec->id==OptionId::CharacterLibrary ? kOpenCharacters : kManageSettings,id,0);
-        } else if(spec->editor==EditorKind::choice) {
-            choiceId=spec->id;
-            const auto values=optionChoices(choiceId);
-            if(!values.empty()) changeChoiceView(values[0].group ? SideMode::groups : SideMode::values);
-        } else if (spec->isToggle()) SendMessageW(host, kPanelOption, id, !checked(id));
-        else {
-            if(spec->editor==EditorKind::text && !locked && SendMessageW(host,kPrepareTextField,id,0)) return;
-            editingNumber = true;
-            stopLeaveTimer();
-            cancelHelp();
-            syncMenuWatch();
-            if(spec->editor==EditorKind::text) {
-                if(const auto* current=options.text(spec->id)) {
-                    const auto value=editOptionText(w,*spec,*current,collectionRuleError,locked);
-                    if(value && IsWindow(host)) sendTextOption(host,w,spec->id,*value);
-                }
-            } else {
-                const auto value=editOptionNumber(w,*spec,options.get(spec->id));
-                if(value && IsWindow(host)) SendMessageW(host,kPanelOption,id,*value);
+            if(hud.editor && (spec->id==OptionId::AccountList || spec->id==OptionId::AccountOverrides || spec->id==OptionId::CharacterLibrary)){
+                PostMessageW(hud.editor,kHudManageRow,spec->id==OptionId::CharacterLibrary?kCharactersRow:kAccountsRow,0);return;
             }
-            editingNumber = false;
-            syncMenuWatch();
-        }
+            if(!hud.editor)hideTrayPanel();
+            PostMessageW(owner,spec->id==OptionId::CharacterLibrary?kOpenCharacters:kManageSettings,id,0);
+        }else if(spec->isToggle())SendMessageW(host,kPanelOption,id,!checked(id));
+        else startField(*pane,id);
     }
 }
-
 LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCCREATE) {
         auto* pane = static_cast<Popup*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
@@ -1013,7 +1260,21 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     auto* pane = reinterpret_cast<Popup*>(GetWindowLongPtrW(w, GWLP_USERDATA));
     if (!pane) return DefWindowProcW(w, msg, wp, lp);
     const bool primary = pane == &root;
+    const bool timers = w==timerWindow();
     switch (msg) {
+        case refreshDetailRows:refreshDetails();return 0;
+        case menu::InlineEdit::lostFocus:
+            if(inlineField.window==reinterpret_cast<HWND>(wp) && GetFocus()!=inlineField.window &&
+               !inlineField.ownsIme(GetForegroundWindow()))inlineField.finish(true,true,false);
+            return 0;
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORSTATIC:
+            if(inlineField.window && reinterpret_cast<HWND>(lp)==inlineField.window){
+                const auto& palette=paneColors(*pane);
+                HDC dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,palette.ink);SetBkColor(dc,palette.surface);
+                SetDCBrushColor(dc,palette.surface);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+            }
+            break;
         case WM_CREATE:
             if(primary && !addRow(w,firstPageId)) return -1;
             for (int i = 0; i < count(*pane); ++i) if (!addRow(w, idAt(*pane, i))) return -1;
@@ -1048,36 +1309,38 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (primary) armLeaveTimer(); else stopLeaveTimer();
             break;
         case WM_TIMER:
-            if (primary && (wp == hoverHelpDelay || wp == hoverHelpExpiry)) { tickHelp(wp); return 0; }
+            if (timers && (wp == hoverHelpDelay || wp == hoverHelpExpiry)) { tickHelp(wp); return 0; }
             if (wp == menu::kMotionTimer) { pane->motion.tick(w); return 0; }
-            if (primary && wp == rowAnim) {
+            if (timers && wp == rowAnim) {
                 invalidate(root.hwnd);
-                if (side.hwnd && hot && GetParent(hot) == side.hwnd) invalidate(side.hwnd);
+                if(hot && GetParent(hot)!=root.hwnd)invalidate(hot);
                 syncRowAnimTimer();
                 return 0;
             }
-            if (primary && wp == settleFocus) {
+            if (timers && wp == settleFocus) {
                 KillTimer(w, settleFocus);
                 if (observing && !inMenu(GetForegroundWindow())) dismissUnpinned();
                 return 0;
             }
-            if (wp == switchAfterHover && primary) {
-                const bool wanted = pendingHover;
+            if (wp == switchAfterHover && timers) {
+                auto target=hoverAnchor;
                 stopHoverTimer();
-                if (wanted && !keyboard && hot && GetParent(hot) == w && hotSplit)
-                    openSide(GetDlgCtrlID(hot), false);
+                if(target && !keyboard && !inlineField.window && hot==target && IsWindow(target)) {
+                    auto* owner=level(GetParent(target));const int row=GetDlgCtrlID(target);
+                    if(owner && expands(*owner,row))openNext(*owner,row,false);
+                    else if(owner)if(auto* child=childOf(*owner))closePane(*child);
+                }
                 return 0;
             }
-            if (wp == closeAfterLeave && primary) {
+            if (wp == closeAfterLeave && timers) {
                 stopLeaveTimer();
                 POINT cursor{};
                 RECT owner{}, child{};
-                if (editingNumber || !side.hwnd || !GetCursorPos(&cursor)) return 0;
-                GetWindowRect(GetDlgItem(w, sideOwnerRow), &owner);
-                GetWindowRect(side.hwnd, &child);
-                if (child.left >= owner.left)
-                    owner.left = std::max(owner.left, owner.right - px(w, splitWidth));
-                if (!PtInRect(&owner, cursor) && !PtInRect(&child, cursor)) closeSide();
+                if (inlineField.window || !side.hwnd || !GetCursorPos(&cursor)) return 0;
+                GetWindowRect(parentRow(root,sideOwnerRow), &owner);
+                if(PtInRect(&owner,cursor))return 0;
+                for(auto* p:{&side,&choices,&branch})if(p->hwnd && GetWindowRect(p->hwnd,&child) && PtInRect(&child,cursor))return 0;
+                closeSide();
             }
             return 0;
         case WM_VSCROLL: {
@@ -1114,17 +1377,17 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             checkAfterFocusTransfer();
             break;
         case menu::kOutsidePress:
-            if (primary && observing && outside.current(lp)) dismissUnpinned();
+            if (timers && observing && outside.current(lp)) dismissUnpinned();
             return 0;
         case closeInactive:
-            if (primary && observing && wp == watchSession) {
+            if (timers && observing && wp == watchSession) {
                 HWND foreground = GetForegroundWindow();
                 if (foreground && !inMenu(foreground)) dismissUnpinned();
                 else SetTimer(w, settleFocus, 75, nullptr);
             }
             return 0;
         case WM_CLOSE:
-            if (primary) hideTrayPanel(); else closeSide(true);
+            if (primary) hideTrayPanel(); else closePane(*pane,true);
             return 0;
         case WM_NCHITTEST:
             if (pinned && primary) {
@@ -1152,13 +1415,12 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (primary) {
                 cancelHelp();
                 palette = menu::palette();
-                setMaterial(root);
-                layout(root);
-                if (side.hwnd) { setMaterial(side); layout(side); }
+                for(auto* p:{&root,&side,&choices,&branch})if(p->hwnd){setMaterial(*p);layout(*p);}
             }
             return 0;
         case WM_NCDESTROY:
             if (primary || (helpRow && GetParent(helpRow) == w)) cancelHelp();
+            if (primary && extension.closed) extension.closed(extension.context);
             if (primary) {
                 KillTimer(w, rowAnim);
                 hot = nullptr;
@@ -1171,7 +1433,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (pane->smallFont) DeleteObject(pane->smallFont);
             *pane = {};
             syncMenuWatch();
-            if (!primary && root.hwnd) invalidate(GetDlgItem(root.hwnd, sideOwnerRow));
+            if (!primary && root.hwnd)invalidate(root.hwnd);
             break;
     }
     return DefWindowProcW(w, msg, wp, lp);
@@ -1182,11 +1444,12 @@ bool createPane(Popup& pane, POINT point) {
     wc.lpfnWndProc = panelProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = &pane == &root ? rootClass : sideClass;
+    wc.lpszClassName = &pane==&root?rootClass:&pane==&side?sideClass:&pane==&choices?choiceClass:branchClass;
     if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
     const DWORD extendedStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT;
-    const HWND owner = &pane == &root ? host : root.hwnd;
-    if (!CreateWindowExW(extendedStyle, wc.lpszClassName, &pane == &root ? L"ok-ap" : rowText(sideOwnerRow),
+    auto* parent=parentOf(pane);
+    const HWND owner=parent?parentSurface(*parent):host;
+    if (!CreateWindowExW(extendedStyle, wc.lpszClassName, &pane == &root ? L"ok-ap" : rowText(pane.ownerRow),
                          WS_POPUP, point.x, point.y, 1, 1, owner, nullptr, wc.hInstance, &pane)) return false;
     const bool cloaked = menu::cloak(pane.hwnd, true);
     createFont(pane);
@@ -1196,7 +1459,7 @@ bool createPane(Popup& pane, POINT point) {
     const bool primary = &pane == &root;
     POINT origin{};
     if (primary) origin.y = final.top + (final.bottom - final.top) / 2 < rootAnchor.y ? 8 : -8;
-    else origin.x = final.left >= root.motion.destination(root.hwnd).right ? -8 : 8;
+    else { RECT anchor{};GetWindowRect(owner,&anchor);origin.x=final.left>=anchor.right?-8:8; }
     pane.motion.prepare(pane.hwnd, origin, palette.highContrast);
     SetWindowPos(pane.hwnd, nullptr, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
     RedrawWindow(pane.hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_NOCHILDREN);
@@ -1241,8 +1504,68 @@ void parseStatus(const wchar_t* title) {
 
 } // namespace
 
-HWND trayPanelWindow() { return side.hwnd && GetForegroundWindow() == side.hwnd ? side.hwnd : root.hwnd; }
+HWND trayPanelWindow() {
+    auto foreground=GetForegroundWindow();
+    return level(foreground)?foreground:root.hwnd;
+}
+void setTrayMenuProvider(TrayMenuProvider provider) {extension=provider;if(root.hwnd)refreshDetails();}
+bool showTrayManagementRow(int row) {
+    if(!root.hwnd || !hasOptions(row))return false;
+    while(page!=PanelPage::manage)cyclePage(1);
+    openSide(row,false);return side.hwnd && side.ownerRow==row;
+}
+bool showTrayComponentActions(int row) {
+    if(!showTrayManagementRow(kComponentsRow) || !GetDlgItem(side.hwnd,row))return false;
+    openNext(side,row,false);
+    return choices.hwnd && choices.ownerRow==row;
+}
+bool resumeTrayTextEdit(OptionId id) {
+    if(!root.hwnd)return false;
+    if(!side.hwnd || !GetDlgItem(side.hwnd,static_cast<int>(id))){
+        const auto g=optionGroup(id);
+        const auto task=std::find_if(std::begin(trayTasks),std::end(trayTasks),[&](const auto& t){return t.group==g;});
+        if(task==std::end(trayTasks))return false;
+        while(page!=PanelPage::triggers)cyclePage(1);
+        openSide(dialogRow+static_cast<int>(task-std::begin(trayTasks)),false);
+    }
+    return side.hwnd && startField(side,static_cast<int>(id),true);
+}
 bool trayPanelVisible() { return root.hwnd && IsWindowVisible(root.hwnd); }
+bool openHudOptions(HWND app,HWND editor,HWND row,int id,const RECT& area,const TaskSwitches& currentTasks,
+                    const TaskOptions& currentOptions,PanelCommands current,const menu::Palette& colors,bool focus) {
+    const int logical=hudRowId(id);
+    if(!editor || !row || !hasOptions(logical) || IsRectEmpty(&area))return false;
+    if(!hud.editor && root.hwnd && !pinned)hideTrayPanel();
+    if(hud.editor!=editor && side.hwnd)closeSide();
+    if(!hud.editor){
+        host=app;switches=currentTasks;options=currentOptions;commands=current;
+        palette=menu::palette();keyboard=false;
+    }
+    hud.editor=editor;hud.row=row;hud.taskId=id;hud.area=area;hud.colors=colors;
+    hud.colors.transparency=palette.transparency;GetWindowRect(row,&hud.lastRow);
+    keyboard=focus;openNext(root,logical,focus);
+    if(!side.hwnd)hud={};
+    else PostMessageW(editor,kHudOptionsChanged,0,0);
+    return side.hwnd && hud.editor==editor && side.ownerRow==logical;
+}
+void closeHudOptions(HWND editor,bool focus){
+    if(editor && hud.editor==editor){closeSide(focus);hud={};}
+}
+bool hudOptionsOpen(HWND editor,int id){return editor && hud.editor==editor && side.hwnd && (!id || id==hud.taskId);}
+bool hudOptionsEditing(HWND editor){return hudOptionsOpen(editor)&&inlineField.window;}
+bool hudOptionsOwns(HWND editor,HWND target){
+    if(!hudOptionsOpen(editor)||!target)return false;
+    auto top=GetAncestor(target,GA_ROOT);
+    return top && (top==side.hwnd || top==choices.hwnd || top==branch.hwnd || inlineField.ownsIme(target));
+}
+bool resumeHudTextEdit(HWND editor,OptionId id){return hudOptionsOpen(editor) && startField(side,static_cast<int>(id),true);}
+void placeHudOptions(HWND editor,const RECT& area){
+    if(!hudOptionsOpen(editor))return;
+    RECT row{};if(!GetWindowRect(hud.row,&row) || !IsWindowVisible(hud.row)){closeHudOptions(editor);return;}
+    if(EqualRect(&row,&hud.lastRow) && EqualRect(&area,&hud.area))return;
+    hud.lastRow=row;hud.area=area;
+    for(auto* p:{&side,&choices,&branch})if(p->hwnd)place(*p);
+}
 
 void trayForegroundChanged(HWND foreground, DWORD eventTime) {
     if (!observing || !foreground || inMenu(foreground)) return;
@@ -1252,7 +1575,7 @@ void trayForegroundChanged(HWND foreground, DWORD eventTime) {
 
 void hideTrayPanel() {
     cancelHelp();
-    closeSide();
+    if(!hud.editor)closeSide();
     if (root.hwnd) {
         if (IsWindowVisible(root.hwnd) && animationsAllowed()) {
             AnimateWindow(root.hwnd, 90, AW_HIDE | AW_BLEND);
@@ -1261,12 +1584,13 @@ void hideTrayPanel() {
     }
 }
 
-void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed, const TaskOptions& settings,
-                     PanelCommands current) {
+static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fixed,const TaskOptions& settings,
+                         PanelCommands current,bool updateTitle) {
     static unsigned generation{};
     const bool languageChanged=options.uiLanguage!=settings.uiLanguage || generation!=i18n::generation;
     generation=i18n::generation;
     const bool hadNote = *note(side) != 0, priorPinned = pinned, hadStatus = *status != 0;
+    const bool componentsChanged=commands.installedComponents!=current.installedComponents || commands.busyComponent!=current.busyComponent;
     const bool overlayChanged = commands.overlayEnabled != current.overlayEnabled ||
         commands.overlayEditing != current.overlayEditing || commands.lockKeyAvailable != current.lockKeyAvailable;
     const bool pauseChanged = commands.paused != current.paused || commands.pauseKeyAvailable != current.pauseKeyAvailable;
@@ -1275,21 +1599,21 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
     pinned = fixed;
     options = settings;
     commands = current;
-    parseStatus(title);
-    if (!root.hwnd) return;
+    if(updateTitle)parseStatus(title);
+    if (!root.hwnd && !hud.editor) return;
     if(languageChanged) {
         cancelHelp();
-        for(auto* pane:{&root,&side}) if(pane->hwnd) {
+        for(auto* pane:{&root,&side,&choices,&branch}) if(pane->hwnd) {
             for(int i=0;i<count(*pane);++i) {
                 const int id=idAt(*pane,i);
                 SetDlgItemTextW(pane->hwnd,id,rowText(id));
             }
         }
-        SetDlgItemTextW(root.hwnd,firstPageId,rowText(firstPageId));
+        if(root.hwnd)SetDlgItemTextW(root.hwnd,firstPageId,rowText(firstPageId));
     }
 
     bool sideRowsChanged = false;
-    if (side.hwnd && sideMode==SideMode::options) {
+    if (side.hwnd && side.details.empty()) {
         if(HWND button=GetDlgItem(side.hwnd,static_cast<int>(OptionId::LaunchGame)))
             SetWindowTextW(button,rowText(static_cast<int>(OptionId::LaunchGame)));
         const bool resetNeeded=groupModified(options,groupFor(sideOwnerRow));
@@ -1310,6 +1634,8 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
             for (auto id : sideItems) {
                 if (next.contains(id)) continue;
                 HWND control = GetDlgItem(side.hwnd, static_cast<int>(id));
+                if(inlineField.row==control)inlineField.finish(false,true,false);
+                if(choices.hwnd && choices.ownerRow==static_cast<int>(id))closePane(choices);
                 if (control == GetFocus()) SetFocus(GetDlgItem(side.hwnd, static_cast<int>(next[0])));
                 DestroyWindow(control);
             }
@@ -1348,20 +1674,25 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
     }
     const bool rootWidthChanged = [&] {
         RECT r{};
-        return GetWindowRect(root.hwnd, &r) && (r.right - r.left) != measureWidth(root);
+        return root.hwnd && GetWindowRect(root.hwnd, &r) && (r.right - r.left) != measureWidth(root);
     }();
     const bool sideWidthChanged = [&] {
         RECT r{};
         return side.hwnd && GetWindowRect(side.hwnd, &r) && (r.right - r.left) != measureWidth(side);
     }();
-    if (hadStatus != (*status != 0) || priorPinned != pinned || rootWidthChanged) {
+    if (root.hwnd && (hadStatus != (*status != 0) || priorPinned != pinned || rootWidthChanged)) {
         place(root, true);
         if (side.hwnd) place(side);
     }
     invalidate(root.hwnd);
+    if((componentsChanged || languageChanged) && side.hwnd)refreshDetails();
     if (side.hwnd) {
         if (sideRowsChanged || hadNote != (*note(side) != 0) || priorPinned != pinned || sideWidthChanged) place(side);
         invalidate(side.hwnd);
+    }
+    for(auto* p:{&choices,&branch})if(p->hwnd){
+        if(sideRowsChanged || languageChanged || priorPinned!=pinned || rootWidthChanged || sideWidthChanged)place(*p);
+        invalidate(p->hwnd);
     }
     if (changedHelp && hot == changedHelp && !keyboard) {
         if (helpVisible) {
@@ -1371,9 +1702,19 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
     }
 }
 
+void updateTrayPanel(const TaskSwitches& tasks,const wchar_t* title,bool fixed,const TaskOptions& settings,PanelCommands current){
+    updatePanels(tasks,title,fixed,settings,current,true);
+    hud.published=hud.editor?&settings:nullptr;
+}
+void updateHudOptions(HWND editor,const TaskSwitches& tasks,const TaskOptions& settings,PanelCommands current){
+    if(!hudOptionsOpen(editor))return;
+    if(hud.published!=&settings)updatePanels(tasks,nullptr,pinned,settings,current,false);
+    hud.published=nullptr;
+}
 bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wchar_t* title,
                    bool fixed, const TaskOptions& settings, const RECT* iconBounds, PanelCommands current,
                    MenuDensity density) {
+    if(hud.editor)closeHudOptions(hud.editor);
     cancelHelp();
     host = owner;
     rootAnchor = anchor;

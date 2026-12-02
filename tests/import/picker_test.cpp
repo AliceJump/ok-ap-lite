@@ -1,4 +1,5 @@
 #include "import/upstream.h"
+#include "native_picker.h"
 #include "local_files.h"
 #include "settings_store.h"
 #include <cstdio>
@@ -8,20 +9,21 @@
 namespace {
 using lite::upstream::ImportResult;
 namespace fs = std::filesystem;
-enum class Action { cancelPicker, cancelPreview, accept, unchanged };
+enum class Action { cancelPicker, cancelPreview, accept, unchanged, closeOwner };
 struct Driver {
     fs::path folder;
     Action action{};
     ULONGLONG start{};
     ULONGLONG nextClick{};
     bool chose{}, sawPreview{}, sawUnchanged{}, timedOut{};
+    HWND owner{};
 };
 Driver* active{};
 BOOL CALLBACK selectWindow(HWND window, LPARAM context) {
     auto& driver = *reinterpret_cast<Driver*>(context);
     DWORD pid{};
     GetWindowThreadProcessId(window, &pid);
-    if (pid != GetCurrentProcessId() || !IsWindowVisible(window))
+    if ((pid != GetCurrentProcessId() && pid != lite::picker::activeProcess()) || !IsWindowVisible(window))
         return TRUE;
     wchar_t cls[64]{}, title[96]{};
     GetClassNameW(window, cls, static_cast<int>(std::size(cls)));
@@ -32,16 +34,21 @@ BOOL CALLBACK selectWindow(HWND window, LPARAM context) {
         driver.timedOut = true;
         PostMessageW(window, WM_CLOSE, 0, 0);
     } else if (std::wstring_view(title) == L"选择原版 ok-ap 目录") {
-        if (driver.action == Action::cancelPicker)
+        if (pid != lite::picker::activeProcess() || pid == GetCurrentProcessId()) return TRUE;
+        if (driver.action == Action::closeOwner)
+            PostMessageW(driver.owner, WM_CLOSE, 0, 0);
+        else if (driver.action == Action::cancelPicker)
             PostMessageW(window, WM_COMMAND, IDCANCEL, 0);
         else if (!driver.chose) {
             // FileOpenDialog's file-name combobox has the documented common-dialog
-            // cmb13 ID. Address only descendants of this test process's own picker.
+            // cmb13 ID. Address only the native child we launched on this private desktop.
             const HWND combo = GetDlgItem(window, 1148);
             HWND edit = combo ? FindWindowExW(combo, nullptr, L"Edit", nullptr) : nullptr;
             if (!edit)
                 edit = GetDlgItem(window, 1152);
-            if (edit && SetWindowTextW(edit, driver.folder.c_str())) {
+            DWORD_PTR set{};
+            if (edit && SendMessageTimeoutW(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(driver.folder.c_str()),
+                                            SMTO_ABORTIFHUNG, 1000, &set) && set) {
                 driver.chose = true;
                 driver.nextClick = GetTickCount64() + 400;
             }
@@ -75,7 +82,7 @@ bool work() {
     const wchar_t* fixture = _wgetenv(L"OKAP_PRIVATE_IMPORT_FIXTURE");
     if (!fixture)
         return false;
-    const fs::path base(fixture), source = base / L"offline-upstream", dest = base / L"local" / L"ok-ap-lite";
+    const fs::path base(fixture), source = base / L"原版_日本語", dest = base / L"local" / L"ok-ap-lite";
     SetEnvironmentVariableW(L"LOCALAPPDATA", dest.parent_path().c_str());
     if (!lite::files::write(source / L"configs" / L"SkipDialogTask.json", R"({"_enabled":true})"))
         return false;
@@ -85,12 +92,15 @@ bool work() {
     if (!owner || !timer)
         return false;
     bool ok = true;
-    for (auto action : {Action::cancelPicker, Action::cancelPreview, Action::accept, Action::unchanged}) {
+    for (auto action : {Action::cancelPicker, Action::cancelPreview, Action::accept, Action::unchanged, Action::closeOwner}) {
         Driver driver{source, action, GetTickCount64()};
+        driver.owner = owner;
         active = &driver;
         const auto result = lite::upstream::importFromUpstream(owner);
         active = nullptr;
-        if (driver.timedOut ||
+        if (driver.timedOut || lite::picker::activeProcess() ||
+            (action != Action::closeOwner && !IsWindowEnabled(owner)) ||
+            (action == Action::closeOwner && (result != ImportResult::cancelled || IsWindow(owner))) ||
             (action == Action::cancelPicker && (result != ImportResult::cancelled || fs::exists(dest))) ||
             (action == Action::cancelPreview &&
              (result != ImportResult::cancelled || !driver.sawPreview || fs::exists(dest))) ||
@@ -113,7 +123,12 @@ bool work() {
     return ok;
 }
 } // namespace
-int main(int argc, char**) {
+int main(int argc, char** argv) {
+    if (argc == 4) {
+        const auto tail = lite::files::fromUtf8(std::string(argv[1]) + " " + argv[2] + " " + argv[3]);
+        int code{};
+        if (lite::picker::dispatch(tail.c_str(), code)) return code;
+    }
     if (argc > 1)
         return work() ? 0 : 1;
     const auto id = lite::files::uniqueId();

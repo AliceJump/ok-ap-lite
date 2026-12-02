@@ -15,7 +15,7 @@ bool contains(HWND window, POINT pt) {
 
 } // namespace
 
-void OutsideClicks::watch(HWND root, HWND side, const RECT* trayIcon) {
+void OutsideClicks::watch(HWND root, HWND side, const RECT* trayIcon,bool (*member)(HWND)) {
     if (!root) { stop(); return; }
     if (root != root_) {
         stop();
@@ -24,7 +24,7 @@ void OutsideClicks::watch(HWND root, HWND side, const RECT* trayIcon) {
         if (++nextGeneration == 0) ++nextGeneration;
         generation_ = static_cast<LPARAM>(nextGeneration);
     }
-    side_ = side;
+    side_ = side;member_=member;
     if (trayIcon) {
         tray_ = *trayIcon;
         shellPid_ = 0;
@@ -64,8 +64,9 @@ void OutsideClicks::buttonDown(WPARAM message, const MSLLHOOKSTRUCT& event) {
     hadTrayPress_ = false;
     HWND hit = WindowFromPoint(event.pt);
     if (hit) {
-        HWND top = GetAncestor(hit, GA_ROOT);
-        if (top == root_ || (side_ && top == side_)) return;
+        if(member_ && member_(hit))return;
+        for(HWND top=GetAncestor(hit,GA_ROOT);top;top=GetWindow(top,GW_OWNER))
+            if(top==root_ || (side_ && top==side_))return;
     } else if (contains(root_, event.pt) || contains(side_, event.pt)) {
         return;
     }

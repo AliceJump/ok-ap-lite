@@ -42,6 +42,7 @@ Character characterByName(const std::string& name);
 struct Portrait {
     std::array<std::uint32_t, 56 * 56> pixels{};
 };
+struct BindingInfo { std::string id, binding; bool hasPng{}; };
 struct Template {
     std::string id;                // canonical UUID used by upstream bindings.json
     std::string binding;           // may refer to a retired upstream character
@@ -67,12 +68,16 @@ class CharacterLibrary {
     // An empty path is unavailable. A directory without bindings is an empty library.
     bool reload();
     void unload(); // discard decoded images when the feature closes
-    bool bind(const std::string& id, Character choice);
-    bool erase(const std::string& id);
+    bool listBindings(std::vector<BindingInfo>& out) const;
+    bool readStoredPortrait(const std::string& id,Portrait& portrait) const;
+    bool bind(const std::string& id, Character choice, bool keepDecoded = true);
+    bool erase(const std::string& id, bool keepDecoded = true);
     // Capture is explicit; ordinary combat recognition never saves new portraits.
     bool capture(Reader& reader, Team& team);
     Team observe(Reader& reader);
     const RecentTeam* recent() const { return recent_.get(); }
+    // Read the last recognized party even after the game capture released its images.
+    bool recentBindings(std::array<std::string,3>& ids,std::array<double,3>& confidence) const;
     const std::vector<Template>& entries() const { return entries_; }
 
   private:

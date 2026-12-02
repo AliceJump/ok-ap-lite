@@ -52,6 +52,8 @@ struct RowLook {
     float markScale{1.0f}, markFill{1.0f};
     HFONT trailingFont{};
     COLORREF trailingColor{CLR_INVALID};
+    bool literal{}; // Data labels (such as account names) have already been resolved by their provider.
+    int editInset{}; // Available right-side pixels reserved for an active inline field.
 };
 
 enum class StatusTone { muted, warn, accent, connected };

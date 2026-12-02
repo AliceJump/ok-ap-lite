@@ -1,13 +1,17 @@
 #pragma once
 #include "catalog.h"
-#include <windows.h>
+#include "../tray_panel.h"
 
 namespace lite::components {
-struct AfterInstall { UINT message{}; WPARAM w{}; LPARAM l{}; };
-// A user request opens the manager with its missing components selected.
-// True means the capability is already installed and may run immediately.
-bool ensure(HWND owner,const std::vector<PackId>& required,const wchar_t* capability,AfterInstall after={});
-HWND showManager(HWND owner);
-HWND managerWindow();
+int busyComponent();
+const std::wstring& componentMessage(PackId id);
+constexpr bool componentMaintenanceAction(PanelComponentAction action) {
+    return action==PanelComponentAction::remove || action==PanelComponentAction::repair;
+}
+// Check on the UI thread before pausing tasks or handing maintenance to another host.
+bool canBeginComponentAction(PackId id,PanelComponentAction action);
+// Only actions explicitly chosen inside the component submenu may call this.
+bool beginComponentAction(HWND owner,PackId id,PanelComponentAction action,std::wstring& message,bool waitForSelf=false);
+bool completeComponentAction(HWND owner,UINT serial,bool& success,std::wstring& message);
 void closeManager();
-} // namespace lite::components
+}

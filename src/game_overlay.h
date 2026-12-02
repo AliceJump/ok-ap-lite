@@ -29,6 +29,7 @@ public:
                 bool pauseKeyAvailable, PanelCommands commands = {});
     bool owns(HWND window) const;
     HWND editorWindow() const;
+    bool resumeTextEdit(OptionId id);
 
 private:
     struct View;

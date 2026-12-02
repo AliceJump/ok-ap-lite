@@ -687,18 +687,22 @@ private:
         return {lines.size(), lines.size(), in};
     }
 };
-template <class Visit> void sections(Visit visit) {
-    visit(L"StarLink", starOptionSpecs);
-    visit(L"Sprint", sprintOptionSpecs);
-    visit(L"Minigame", minigameOptionSpecs);
-    visit(L"Collection", collectionOptionSpecs);
-    visit(L"General", generalOptionSpecs);
-    visit(L"Daily", dailyOptionSpecs);
-    visit(L"Commission", commissionOptionSpecs);
-    visit(L"Claim", claimOptionSpecs);
-    visit(L"HomeOrders", orderOptionSpecs);
-    visit(L"Diagnostics", diagnosticSpecs);
-}
+struct SettingsSection {
+    const wchar_t* name;
+    const OptionSpec* first;
+    const OptionSpec* last;
+    template <std::size_t N>
+    constexpr SettingsSection(const wchar_t* section, const OptionSpec (&options)[N])
+        : name(section), first(options), last(options + N) {}
+    const OptionSpec* begin() const { return first; }
+    const OptionSpec* end() const { return last; }
+};
+constexpr SettingsSection sections[]{
+    {L"StarLink", starOptionSpecs}, {L"Sprint", sprintOptionSpecs}, {L"Minigame", minigameOptionSpecs},
+    {L"Collection", collectionOptionSpecs}, {L"General", generalOptionSpecs}, {L"Daily", dailyOptionSpecs},
+    {L"Commission", commissionOptionSpecs}, {L"Claim", claimOptionSpecs}, {L"HomeOrders", orderOptionSpecs},
+    {L"Diagnostics", diagnosticSpecs}
+};
 struct SwitchField {
     const wchar_t* key;
     bool TaskSwitches::* flag;
@@ -761,7 +765,8 @@ bool writeSettingsIni(const TaskOptions& options, const TaskSwitches& tasks, boo
     if (pinned || doc.get(L"Tray", L"Pinned"))
         doc.set(L"Tray", L"Pinned", pinned ? L"1" : L"0");
     bool formatted = true;
-    sections([&](const wchar_t* section, const auto& specs) {
+    for (const auto& specs : sections) {
+        const auto* section = specs.name;
         for (const auto& spec : specs) {
             if (!*spec.key)
                 continue;
@@ -772,10 +777,10 @@ bool writeSettingsIni(const TaskOptions& options, const TaskSwitches& tasks, boo
                 if (stored && unit_interval::equal(*stored, options.minigames.treasureOptions.presenceThreshold)) continue;
             }
             const auto value = optionValue(options, spec);
-            if (!value) { formatted = false; return; }
+            if (!value) { formatted = false; break; }
             doc.set(section, spec.key, *value);
         }
-    });
+    }
     return formatted && saveIni(L"settings.ini", doc.serialize());
 }
 } // namespace
@@ -797,16 +802,17 @@ bool upstream::mergeSettings(const std::vector<unsigned char>& current, const Mi
         if (auto it = imported.tasks.find(field.key); it != imported.tasks.end())
             merge(L"Tasks", field.key, it->second ? L"1" : L"0");
     bool formatted = true;
-    sections([&](const wchar_t* name, const auto& specs) {
+    for (const auto& specs : sections) {
+        const auto* name = specs.name;
         for (const auto& spec : specs) {
             if (std::find(imported.options.begin(), imported.options.end(), spec.id) == imported.options.end()) continue;
             if (doc.get(name, spec.key)) { ++kept; continue; }
             const auto value = optionValue(imported.values, spec);
-            if (!value) { formatted = false; return; }
+            if (!value) { formatted = false; break; }
             doc.set(name, spec.key, *value);
             ++added;
         }
-    });
+    }
     if (!formatted) return false;
     if (added) {
         const auto text = doc.serialize();
@@ -827,7 +833,8 @@ AppSettings loadAppSettings() {
         result.tasks.*field.flag = savedFlag(doc, L"Tasks", field.key);
     result.pinned = savedFlag(doc, L"Tray", L"Pinned");
     auto& options = result.options;
-    sections([&](const wchar_t* section, const auto& specs) {
+    for (const auto& specs : sections) {
+        const auto* section = specs.name;
         for (const auto& spec : specs) {
             if (!*spec.key)
                 continue;
@@ -862,7 +869,7 @@ AppSettings loadAppSettings() {
             } else if (const auto v = numberValue(*raw))
                 options.set(spec.id, *v);
         }
-    });
+    }
     return result;
 }
 TaskOptions loadTaskOptions() {

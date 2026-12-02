@@ -1,0 +1,111 @@
+source	en	ja	ko	es	zh-TW
+继承	Use global setting	全体設定に従う	전체 설정 따름	Usar ajuste general	沿用全域設定
+任务正在运行，设置只读。	Settings are read-only while this task runs.	タスク実行中は設定を変更できません。	작업 실행 중에는 설정을 변경할 수 없습니다.	Los ajustes son de solo lectura mientras se ejecuta la tarea.	任務執行期間，設定為唯讀。
+上一页	Previous page	前のページ	이전 페이지	Página anterior	上一頁
+查看上一组账号。	Show the previous group of accounts.	前のグループのアカウントを表示します。	이전 계정 그룹을 표시합니다.	Muestra el grupo anterior de cuentas.	查看上一組帳號。
+未列入	Off list	リスト外	목록에 없음	Fuera de la lista	未列入
+选择要编辑的账号。	Choose the account to edit.	編集するアカウントを選びます。	편집할 계정을 선택하세요.	Elige la cuenta que quieres editar.	選擇要編輯的帳號。
+下一页	Next page	次のページ	다음 페이지	Página siguiente	下一頁
+查看下一组账号。	Show the next group of accounts.	次のグループのアカウントを表示します。	다음 계정 그룹을 표시합니다.	Muestra el siguiente grupo de cuentas.	查看下一組帳號。
+请选择	Select…	選択してください	선택하세요	Seleccionar…	請選擇
+按执行顺序选择账号，也可查看移出名单的账号。	Accounts appear in run order. Accounts removed from the list are also shown.	実行順に並んだアカウントから選びます。リストから外したアカウントも表示されます。	실행 순서대로 계정을 선택할 수 있습니다. 목록에서 제외한 계정도 표시됩니다.	Las cuentas aparecen en orden de ejecución. También se muestran las que se han quitado de la lista.	依執行順序選擇帳號，也可查看已移出清單的帳號。
+选择本账号要调整的任务。	Choose the task to configure for this account.	このアカウントで設定するタスクを選びます。	이 계정에서 설정할 작업을 선택하세요.	Elige la tarea que quieres configurar para esta cuenta.	選擇要為此帳號調整的任務。
+新增账号	Add account	アカウントを追加	계정 추가	Añadir cuenta	新增帳號
+输入一个用户名，保存后加入执行名单。	Enter a username. Saving adds it to the run list.	ユーザー名を入力して保存すると、実行リストに追加されます。	사용자 이름을 입력하고 저장하면 실행 목록에 추가됩니다.	Escribe un nombre de usuario. Al guardar, se añadirá a la lista de ejecución.	輸入使用者名稱，儲存後即會加入執行清單。
+更多操作	More actions	その他の操作	추가 작업	Más acciones	更多操作
+编辑账号、执行顺序和任务快照。	Edit accounts, run order and task snapshots.	アカウント、実行順、タスクの設定スナップショットを編集します。	계정, 실행 순서와 작업 설정 스냅샷을 편집합니다.	Edita las cuentas, el orden de ejecución y las instantáneas de las tareas.	編輯帳號、執行順序與任務快照。
+查看本任务的账号设置。	View this account’s settings for the task.	このタスクのアカウント別設定を表示します。	이 작업에 적용되는 계정 설정을 확인합니다.	Consulta los ajustes de esta cuenta para la tarea.	查看此帳號的任務設定。
+使用当前全局值，并跟随后续全局更改。	Use the current global setting and follow future changes.	現在の全体設定を使い、以後の変更も反映します。	현재 전체 설정을 사용하며 이후 변경 사항도 적용합니다.	Usa el ajuste general actual y aplica sus cambios futuros.	沿用目前的全域設定，日後也會隨之變更。
+仅为这个账号保存此值。	Save this value for this account only.	この値をこのアカウントだけに保存します。	이 값을 이 계정에만 저장합니다.	Guarda este valor solo para esta cuenta.	此值僅套用於這個帳號。
+随全局选择委托。	Use the commission selected in global settings.	全体設定で選んだ依頼を使います。	전체 설정에서 선택한 의뢰를 사용합니다.	Usa el encargo seleccionado en los ajustes generales.	沿用全域設定所選的委託。
+基础材料	Basic materials	基礎素材	기초 재료	Materiales básicos	基礎材料
+首领挑战	Boss challenges	ボス挑戦	보스 도전	Desafíos de jefes	首領挑戰
+武备获取	Equipment	装備入手	장비 획득	Obtención de equipo	武備獲取
+查看这一类委托关卡。	Show commission stages in this category.	このカテゴリの依頼ステージを表示します。	이 유형의 의뢰 스테이지를 표시합니다.	Muestra las fases de esta categoría de encargos.	查看此類委託的關卡。
+仅为这个账号选用此关卡。	Use this stage for this account only.	このアカウントだけにこのステージを指定します。	이 계정에만 이 스테이지를 지정합니다.	Usa esta fase solo para esta cuenta.	僅為這個帳號選用此關卡。
+编辑账号	Edit account	アカウントを編集	계정 편집	Editar cuenta	編輯帳號
+更改用户名并保留执行位置和账号覆盖。	Rename the account and keep its run order and overrides.	実行順とアカウント別設定を保ったまま、ユーザー名を変更します。	실행 순서와 개별 설정을 유지하면서 사용자 이름을 변경합니다.	Cambia el nombre de usuario y conserva su posición y sus ajustes específicos.	變更使用者名稱，並保留執行順序與帳號專屬設定。
+执行名单	Run list	実行リスト	실행 목록	Lista de ejecución	執行清單
+调整执行顺序，或将账号移出、加入名单。	Change the run order or add or remove accounts.	実行順の変更や、リストへのアカウントの追加・削除ができます。	실행 순서를 변경하거나 계정을 목록에 추가하거나 목록에서 제외합니다.	Cambia el orden de ejecución o añade o quita cuentas de la lista.	調整執行順序，或將帳號移出、加入清單。
+清空本账号所选任务的覆盖。	Clear this account’s overrides for the selected task.	このアカウントの選択中のタスクについて、個別設定を解除します。	이 계정에서 선택한 작업의 개별 설정을 지웁니다.	Restablece los ajustes generales de la tarea seleccionada para esta cuenta.	清除此帳號在所選任務的專屬設定。
+把本任务当前实际使用的值固定为账号覆盖。	Save the task’s current effective values as this account’s overrides.	このタスクで現在使われている値を、このアカウントの個別設定として保存します。	이 작업에 현재 적용된 값을 이 계정의 개별 설정으로 저장합니다.	Guarda los valores actuales de la tarea como ajustes específicos de esta cuenta.	將本任務目前生效的值儲存為此帳號的專屬設定。
+让此账号的全部任务恢复继承。	Use global settings again for every task on this account.	このアカウントのすべてのタスクを全体設定に戻します。	이 계정의 모든 작업이 다시 전체 설정을 따르도록 합니다.	Vuelve a usar los ajustes generales para todas las tareas de esta cuenta.	讓此帳號的所有任務重新沿用全域設定。
+移出名单	Remove from list	リストから外す	목록에서 제외	Quitar de la lista	移出清單
+加入名单	Add to list	リストに追加	목록에 추가	Añadir a la lista	加入清單
+停止为此账号执行日常，并保留其设置。	Stop running dailies for this account and keep its settings.	このアカウントの日課を停止し、設定は保持します。	이 계정의 일일 작업을 중지하고 설정은 유지합니다.	Deja de ejecutar las tareas diarias de esta cuenta y conserva sus ajustes.	停止為這個帳號執行日常，並保留其設定。
+将此账号加入执行名单末尾。	Add this account to the end of the run list.	このアカウントを実行リストの末尾に追加します。	이 계정을 실행 목록의 맨 끝에 추가합니다.	Añade esta cuenta al final de la lista de ejecución.	將此帳號加到執行清單末尾。
+上移	Move up	上へ移動	위로 이동	Subir	上移
+将此账号的首次执行位置上移一位。	Move this account’s first entry up one place.	このアカウントが最初に実行される位置を 1 つ上げます。	이 계정이 처음 실행되는 순서를 한 칸 위로 옮깁니다.	Sube una posición la primera aparición de esta cuenta en la lista.	將此帳號首次執行的位置上移一位。
+下移	Move down	下へ移動	아래로 이동	Bajar	下移
+将此账号的首次执行位置下移一位。	Move this account’s first entry down one place.	このアカウントが最初に実行される位置を 1 つ下げます。	이 계정이 처음 실행되는 순서를 한 칸 아래로 옮깁니다.	Baja una posición la primera aparición de esta cuenta en la lista.	將此帳號首次執行的位置下移一位。
+编辑执行名单	Edit run list	実行リストを編集	실행 목록 편집	Editar lista de ejecución	編輯執行清單
+每行一个用户名，按行顺序执行。	Enter one username per line, in run order.	実行順にユーザー名を 1 行に 1 つずつ入力します。	실행할 순서대로 한 줄에 사용자 이름을 하나씩 입력하세요.	Escribe un nombre de usuario por línea, en orden de ejecución.	每行輸入一個使用者名稱，依行序執行。
+名单已更新，请重新选择账号	The list has changed. Select the account again.	リストが更新されました。アカウントを選び直してください。	목록이 변경되었습니다. 계정을 다시 선택하세요.	La lista ha cambiado. Vuelve a seleccionar la cuenta.	清單已更新，請重新選擇帳號
+设置不可用	Settings unavailable	設定を利用できません	설정을 사용할 수 없음	Ajustes no disponibles	設定無法使用
+请选择账号	Select an account	アカウントを選んでください	계정을 선택하세요	Selecciona una cuenta	請選擇帳號
+头像库读取失败，请检查后重试。	Could not read the portrait library. Check it and try again.	顔アイコンのライブラリを読み込めません。保存先を確認して再試行してください。	초상화 라이브러리를 읽을 수 없습니다. 저장 위치를 확인한 후 다시 시도하세요.	No se pudo leer la biblioteca de retratos. Revisa su ubicación y vuelve a intentarlo.	無法讀取頭像庫，請檢查後再試。
+当前绑定	Current binding	現在の割り当て	현재 연결	Asignación actual	目前綁定
+为这个头像选择角色策略。	Choose a character strategy for this portrait.	この顔アイコンに割り当てる戦闘戦略を選びます。	이 초상화에 연결할 캐릭터 전투 전략을 선택하세요.	Elige la estrategia de personaje que se asignará a este retrato.	為這個頭像選擇角色策略。
+取消删除	Cancel deletion	削除をやめる	삭제 취소	Cancelar eliminación	取消刪除
+删除头像	Delete portrait	顔アイコンを削除	초상화 삭제	Eliminar retrato	刪除頭像
+确认删除此头像	Confirm portrait deletion	この顔アイコンの削除を確定	이 초상화 삭제 확인	Confirmar eliminación del retrato	確認刪除此頭像
+重新读取头像库	Reload portraits	顔アイコンを再読み込み	초상화 다시 불러오기	Recargar retratos	重新載入頭像庫
+取消截取	Cancel capture	撮影を取り消す	캡처 취소	Cancelar captura	取消擷取
+将选定游戏置前，并截取当前三个队伍头像。	Bring the selected game to the front and capture all three party portraits.	選択したゲームを前面に表示し、パーティーの顔アイコンを 3 つ撮影します。	선택한 게임을 맨 앞으로 가져와 현재 파티 초상화 3개를 캡처합니다.	Trae el juego seleccionado al frente y captura los tres retratos del equipo actual.	將選取的遊戲切到前景，並擷取目前隊伍的三個頭像。
+置信度	Confidence	信頼度	신뢰도	Confianza	信心度
+待截取	Not captured	未撮影	캡처 대기	Sin capturar	待擷取
+历史头像	Saved portraits	保存済みの顔アイコン	저장된 초상화	Retratos guardados	已儲存的頭像
+查看、重新绑定或删除已保存的头像。	View saved portraits, assign a different strategy or delete a portrait.	保存済みの顔アイコンの確認、戦略の再割り当て、削除ができます。	저장된 초상화를 확인하거나 다른 전략을 연결하거나 초상화를 삭제합니다.	Consulta los retratos guardados, reasigna su estrategia o elimina un retrato.	查看已儲存的頭像、重新綁定策略或刪除頭像。
+计划数量超出菜单范围	Too many schedules to show in this menu.	スケジュール数がメニューの表示上限を超えています。	일정 수가 메뉴 표시 한도를 초과했습니다.	Hay demasiadas programaciones para mostrarlas en este menú.	計畫數量超出選單可顯示的上限
+计划	Schedule	スケジュール	일정	Programación	計畫
+新计划	New schedule	新規スケジュール	새 일정	Nueva programación	新計畫
+重复	Repeat	繰り返し	반복	Repetición	重複
+执行时间	Run time	実行時刻	실행 시각	Hora de ejecución	執行時間
+任务时限（小时）	Time limit (hours)	制限時間（時間）	제한 시간(시간)	Límite (horas)	任務時限（小時）
+无界面运行	Run without a window	画面を表示せず実行	창 없이 실행	Ejecutar sin ventana	不顯示介面執行
+完成后退出	Exit when finished	完了後に終了	완료 후 종료	Salir al terminar	完成後結束
+创建计划	Create schedule	スケジュールを作成	일정 만들기	Crear programación	建立計畫
+启用计划	Enable schedule	スケジュールを有効化	일정 활성화	Habilitar programación	啟用計畫
+下次运行	Next run	次回の実行	다음 실행	Próxima ejecución	下次執行
+上次运行	Last run	前回の実行	지난 실행	Última ejecución	上次執行
+删除计划	Delete schedule	スケジュールを削除	일정 삭제	Eliminar programación	刪除計畫
+确认删除	Confirm deletion	削除を確定	삭제 확인	Confirmar eliminación	確認刪除
+请输入 00:00 到 23:59 的时间。	Enter a time from 00:00 to 23:59.	00:00 から 23:59 までの時刻を入力してください。	00:00부터 23:59까지의 시각을 입력하세요.	Introduce una hora entre las 00:00 y las 23:59.	請輸入 00:00 到 23:59 之間的時間。
+请从本地选择与主程序匹配的组件包。	Choose a local component package that matches this app version.	このバージョンに対応するローカルのコンポーネントパッケージを選んでください。	현재 앱 버전과 일치하는 로컬 구성 요소 패키지를 선택하세요.	Elige un paquete local compatible con esta versión de la aplicación.	請選擇與目前主程式版本相符的本機元件套件。
+组件已移除。	Component removed.	コンポーネントを削除しました。	구성 요소를 제거했습니다.	Componente eliminado.	已移除元件。
+组件已安装。	Component installed.	コンポーネントをインストールしました。	구성 요소를 설치했습니다.	Componente instalado.	已安裝元件。
+组件操作失败。	The component operation failed.	コンポーネントの操作に失敗しました。	구성 요소 작업에 실패했습니다.	No se pudo completar la operación del componente.	元件操作失敗。
+选择组件包	Choose component package	コンポーネントパッケージを選択	구성 요소 패키지 선택	Elegir paquete de componentes	選擇元件套件
+这个组件包不属于所选组件或当前主程序版本。	This package does not match the selected component or app version.	このパッケージは、選択したコンポーネントまたは現在のアプリのバージョンに対応していません。	이 패키지가 선택한 구성 요소 또는 현재 앱 버전과 일치하지 않습니다.	Este paquete no corresponde al componente seleccionado o a la versión actual de la aplicación.	此套件與所選元件或目前的主程式版本不符。
+无法开始组件操作。	Could not start the component operation.	コンポーネントの操作を開始できません。	구성 요소 작업을 시작할 수 없습니다.	No se pudo iniciar la operación del componente.	無法開始元件操作。
+正在移除组件…	Removing component…	コンポーネントを削除中…	구성 요소 제거 중…	Eliminando el componente…	正在移除元件…
+请先在功能组件中安装{0}。	First install {0} under Components.	先に「コンポーネント」で {0} をインストールしてください。	먼저 구성 요소 메뉴에서 {0} 항목을 설치하세요.	Instala primero {0} en Componentes.	請先在「功能元件」中安裝{0}。
+处理中	In progress	処理中	처리 중	En curso	處理中
+未安装	Not installed	未インストール	미설치	Sin instalar	未安裝
+修复	Repair	修復	복구	Reparar	修復
+安装	Install	インストール	설치	Instalar	安裝
+从本地安装	Install from file	ファイルからインストール	파일에서 설치	Instalar desde archivo	從檔案安裝
+卸载	Uninstall	アンインストール	제거	Desinstalar	解除安裝
+不可用	Unavailable	利用不可	사용 불가	No disponible	無法使用
+输入	Enter value	入力	입력	Introducir valor	輸入
+账号设置正在更新	Account settings are being updated.	アカウント設定を更新中です。	계정 설정을 업데이트하는 중입니다.	Los ajustes de cuenta se están actualizando.	正在更新帳號設定
+无法访问账号设置	Could not access account settings.	アカウント設定にアクセスできません。	계정 설정에 접근할 수 없습니다.	No se pudo acceder a los ajustes de cuenta.	無法存取帳號設定
+名单中有歧义的账号别名	An alias in the list matches multiple accounts.	リスト内の別名が複数のアカウントに一致します。	목록의 별칭이 여러 계정과 일치합니다.	Un alias de la lista corresponde a varias cuentas.	清單中的別名對應到多個帳號
+请只输入一个用户名	Enter a single username.	ユーザー名を 1 つだけ入力してください。	사용자 이름을 하나만 입력하세요.	Introduce un solo nombre de usuario.	請只輸入一個使用者名稱
+此用户名对应多个账号，请在账号菜单中选择	This username matches multiple accounts. Choose one from the account menu.	このユーザー名に一致するアカウントが複数あります。アカウントメニューから選んでください。	이 사용자 이름과 일치하는 계정이 여러 개입니다. 계정 메뉴에서 선택하세요.	Este nombre de usuario corresponde a varias cuentas. Elige una en el menú de cuentas.	此使用者名稱對應到多個帳號，請從帳號選單中選擇
+该用户名已属于其他账号	Another account already uses this username.	このユーザー名は別のアカウントで使われています。	다른 계정에서 이미 이 사용자 이름을 사용하고 있습니다.	Otra cuenta ya usa este nombre de usuario.	其他帳號已使用此使用者名稱
+原用户名对应多个账号，无法自动调整名单	The old username matches multiple accounts. The list could not be updated automatically.	変更前のユーザー名に複数のアカウントが一致するため、リストを自動更新できません。	기존 사용자 이름이 여러 계정과 일치해 목록을 자동으로 수정할 수 없습니다.	El nombre anterior corresponde a varias cuentas. No se pudo actualizar la lista automáticamente.	原使用者名稱對應到多個帳號，無法自動調整清單
+账号不在执行名单中	This account is not on the run list.	このアカウントは実行リストに含まれていません。	이 계정은 실행 목록에 없습니다.	Esta cuenta no está en la lista de ejecución.	此帳號不在執行清單中
+账号已在名单最前面	This account is already first on the list.	このアカウントはすでにリストの先頭にあります。	이 계정은 이미 목록의 맨 위에 있습니다.	Esta cuenta ya es la primera de la lista.	此帳號已位於清單最前面
+账号已在名单最后面	This account is already last on the list.	このアカウントはすでにリストの末尾にあります。	이 계정은 이미 목록의 맨 끝에 있습니다.	Esta cuenta ya es la última de la lista.	此帳號已位於清單最後面
+每行只填一个用户名	Enter only one username per line.	ユーザー名は 1 行に 1 つだけ入力してください。	한 줄에 사용자 이름을 하나씩만 입력하세요.	Introduce un solo nombre de usuario por línea.	每行只填一個使用者名稱
+无法暂存旧组件	Could not move the previous component aside	以前のコンポーネントを一時退避できません	이전 구성 요소를 임시 위치로 옮길 수 없습니다	No se pudo mover temporalmente el componente anterior	無法將舊元件暫時移開
+组件已修复。	Component repaired.	コンポーネントを修復しました。	구성 요소를 복구했습니다.	Componente reparado.	已修復元件。
+当前助手仍在使用此组件。	This instance of the helper is still using the component.	このアシスタントが引き続きコンポーネントを使用しています。	현재 실행 중인 도우미가 아직 이 구성 요소를 사용하고 있습니다.	Esta instancia del asistente sigue usando el componente.	目前執行的助手仍在使用此元件。
+组件文件被其他进程占用，请关闭使用它的程序后重试。	Another process is using the component. Close that program and try again.	別のプロセスがコンポーネントを使用しています。使用中のプログラムを閉じてから再試行してください。	다른 프로세스에서 구성 요소를 사용 중입니다. 해당 프로그램을 닫고 다시 시도하세요.	Otro proceso está usando el componente. Cierra ese programa y vuelve a intentarlo.	其他處理程序正在使用元件檔案，請關閉使用它的程式後再試。
+无法修改组件文件	Could not modify the component files	コンポーネントのファイルを変更できません	구성 요소 파일을 수정할 수 없습니다	No se pudieron modificar los archivos del componente	無法修改元件檔案
+组件已停用，部分文件未能删除。	Component disabled. Some files could not be deleted.	コンポーネントを無効にしました。一部のファイルを削除できませんでした。	구성 요소를 비활성화했습니다. 일부 파일을 삭제하지 못했습니다.	Componente deshabilitado. No se pudieron eliminar algunos archivos.	元件已停用，部分檔案無法刪除。
+无法重载助手，组件操作未开始。	Could not restart the helper. The component operation did not start.	アシスタントを再起動できず、コンポーネントの操作を開始できませんでした。	도우미를 다시 시작할 수 없어 구성 요소 작업을 시작하지 못했습니다.	No se pudo reiniciar el asistente. La operación del componente no se inició.	無法重新啟動助手，元件操作尚未開始。
+组件状态已刷新。	Component status refreshed.	コンポーネントの状態を更新しました。	구성 요소 상태를 새로 고쳤습니다.	Se ha actualizado el estado del componente.	元件狀態已重新整理。
+已取消组件操作	Component operation canceled.	コンポーネントの操作を取り消しました。	구성 요소 작업을 취소했습니다.	Operación del componente cancelada.	已取消元件操作
+正在取消组件操作…	Canceling component operation…	コンポーネントの操作を取り消し中…	구성 요소 작업 취소 중…	Cancelando la operación del componente…	正在取消元件操作…

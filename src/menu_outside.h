@@ -20,7 +20,7 @@ public:
     OutsideClicks(const OutsideClicks&) = delete;
     OutsideClicks& operator=(const OutsideClicks&) = delete;
 
-    void watch(HWND root, HWND side, const RECT* trayIcon = nullptr);
+    void watch(HWND root, HWND side, const RECT* trayIcon = nullptr,bool (*member)(HWND)=nullptr);
     void stop();
     bool installed() const { return hook_ != nullptr; }
     bool current(LPARAM token) const { return hook_ && token == generation_; }
@@ -32,6 +32,7 @@ private:
 
     HHOOK hook_{};
     HWND root_{}, side_{};
+    bool (*member_)(HWND){};
     RECT tray_{};
     DWORD shellPid_{}, trayPressTime_{};
     bool hadTrayPress_{};

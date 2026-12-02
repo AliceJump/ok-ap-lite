@@ -4,11 +4,13 @@
 #include <tlhelp32.h>
 #include "tray_panel.h"
 #include "device/runtime_settings.h"
+#include "job_numbers.h"
 #include <cstdio>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 namespace fs = std::filesystem;
@@ -49,10 +51,10 @@ struct Child {
         } while (GetTickCount64() < end);
         return nullptr;
     }
-    bool runtimeLoaded() const {
+    static bool moduleLoaded(DWORD pid,const wchar_t* name) {
         HANDLE snap=INVALID_HANDLE_VALUE;
         for(unsigned i=0;i<50;++i) {
-            snap=CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,pi.dwProcessId);
+            snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
             if(snap!=INVALID_HANDLE_VALUE || GetLastError()!=ERROR_BAD_LENGTH)break;
             Sleep(10);
         }
@@ -61,11 +63,13 @@ struct Child {
         module.dwSize = sizeof(module);
         bool found = false;
         if (Module32FirstW(snap, &module)) do {
-            found = !_wcsicmp(module.szModule, L"okap-runtime.dll");
+                found = !_wcsicmp(module.szModule, name);
         } while (!found && Module32NextW(snap, &module));
         CloseHandle(snap);
         return found;
     }
+    static bool runtimeLoaded(DWORD pid) { return moduleLoaded(pid,L"okap-runtime.dll"); }
+    bool runtimeLoaded() const { return runtimeLoaded(pi.dwProcessId); }
 };
 void post(HWND w, UINT msg, WPARAM arg = 0, LPARAM data = 0) {
     DWORD_PTR result{};
@@ -80,23 +84,15 @@ std::wstring caption(HWND w) {
     post(w,WM_GETTEXT,std::size(text),reinterpret_cast<LPARAM>(text));
     return text;
 }
-enum class FitFont { tray, systemMessage };
-void fits(HWND w,int allowance,FitFont kind) {
+void fits(HWND w, int allowance) {
     const auto text=caption(w);
     RECT rc{}; GetClientRect(w,&rc);
     HDC dc=GetDC(w);
     check(dc && !text.empty(),"translated control missing");
-    // GDI font handles belong to their creating process. Recreate the displayed
-    // font using the same descriptor or Windows message-font settings at this DPI.
-    const auto dpi = GetDpiForWindow(w);
-    NONCLIENTMETRICSW metrics{};
-    metrics.cbSize = sizeof(metrics);
-    HFONT localFont{};
-    if (kind == FitFont::tray) {
-        const auto description = lite::trayMenuFont(dpi);
-        localFont = CreateFontIndirectW(&description);
-    } else if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi))
-        localFont = CreateFontIndirectW(&metrics.lfMessageFont);
+    // GDI handles belong to their creating process. Measure the actual compact
+    // menu font at the private window's DPI.
+    const auto description = lite::trayMenuFont(GetDpiForWindow(w));
+    const HFONT localFont = CreateFontIndirectW(&description);
     const auto old = localFont ? SelectObject(dc, localFont) : nullptr;
     SIZE size{};
     const bool ok = old && old != HGDI_ERROR &&
@@ -110,37 +106,62 @@ void fits(HWND w,int allowance,FitFont kind) {
         check(false,"translated control clipped");
     }
 }
+constexpr int partyCaptureRow = 20000, newAccountRow = 4002, firstScheduleRow = 10000, embeddedEdit = 2198;
+HWND details(const Child& tray, HWND menu, int firstRow) {
+    const auto side = tray.find(L"OkApTaskOptions", false);
+    check(side && IsWindowVisible(side) && GetWindow(side, GW_OWNER) == menu && GetDlgItem(side, firstRow),
+          "management action did not reach the existing compact submenu");
+    return side;
+}
 void languages(Scenario& c,const Child& tray,HWND owner,HWND menu) {
-    Child install(c.exe,L"--headless --install-component ui-locales --package-dir \""+c.packs.wstring()+L"\"",c.name);
+    Child install(c.exe,
+                  L"--headless --install-component ui-locales --package-dir \"" + c.packs.wstring() + L"\"",
+                  c.name);
     check(install.finish()==0,"could not install the real interface catalogs");
     post(owner,lite::kComponentsChanged);
     auto select=[&](int lang){post(owner,lite::kPanelOption,static_cast<WPARAM>(lite::OptionId::UiLanguage),lang);};
     select(3);
-    // Tray display rows keep their original 201-based IDs. The task command itself is kDialogId.
+    // The management branch can be the saved page after an explicit shortcut.
+    for (int i = 0; i < 3 && !GetDlgItem(menu, 201); ++i)
+        post(GetDlgItem(menu, lite::firstPageId), BM_CLICK);
     check(caption(GetDlgItem(menu,201))==L"Skip Dialog","live English tray label");
     post(GetDlgItem(menu,lite::firstPageId),BM_CLICK);
     check(caption(GetDlgItem(menu,lite::firstDailyId))==L"Daily Run","English daily menu");
     post(GetDlgItem(menu,lite::firstPageId),BM_CLICK);
     check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"Character Management","English management menu");
-    fits(GetDlgItem(menu,lite::kCharactersRow),24,FitFont::tray);
-    HWND chars=tray.find(L"OkApCharacterLibrary");
-    check(caption(chars)==L"Character Management · ok-ap" && caption(GetDlgItem(chars,802))==L"Capture party portraits",
-          "already open character window did not switch to English");
+    fits(GetDlgItem(menu, lite::kCharactersRow), 24);
+    post(owner, lite::kOpenCharacters);
+    auto side = details(tray, menu, partyCaptureRow);
+    check(caption(GetDlgItem(side, partyCaptureRow)) == L"Capture party portraits",
+          "English character actions");
+    fits(GetDlgItem(side, partyCaptureRow), 12);
+
     post(owner,lite::kManageSettings,lite::kAccountsRow);
-    HWND accounts=tray.find(L"OkApAccountManager");
-    check(caption(accounts)==L"Account Settings · ok-ap","new account window did not use selected language");
-    post(GetDlgItem(accounts,902),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Capture party portraits"));
+    side = details(tray, menu, newAccountRow);
+    post(GetDlgItem(side, newAccountRow), BM_CLICK);
+    const auto edit = GetDlgItem(side, embeddedEdit);
+    check(edit && IsWindowVisible(edit), "account name editor did not open inside its own row");
+    post(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"Capture party portraits"));
     select(4);
-    check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"キャラクター管理" &&
-          caption(GetDlgItem(chars,802))==L"パーティーの顔アイコンを撮影","live Japanese labels");
-    check(caption(GetDlgItem(accounts,902))==L"Capture party portraits","user-entered value was translated");
-    fits(GetDlgItem(chars,802),10,FitFont::systemMessage);
+    check(caption(GetDlgItem(menu, lite::kCharactersRow)) == L"キャラクター管理", "live Japanese root label");
+    check(GetDlgItem(side, embeddedEdit) == edit && caption(edit) == L"Capture party portraits",
+          "changing the interface language replaced user-entered text");
+    post(edit, WM_KEYDOWN, VK_ESCAPE);
+    post(owner, lite::kOpenCharacters);
+    side = details(tray, menu, partyCaptureRow);
+    check(caption(GetDlgItem(side, partyCaptureRow)) == L"パーティーの顔アイコンを撮影",
+          "Japanese character actions");
+    fits(GetDlgItem(side, partyCaptureRow), 12);
     select(6);
-    check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"Gestión de personajes","Spanish management label");
-    fits(GetDlgItem(menu,lite::kCharactersRow),24,FitFont::tray);
-    fits(GetDlgItem(chars,802),10,FitFont::systemMessage);
+    check(caption(GetDlgItem(menu, lite::kCharactersRow)) == L"Gestión de personajes" &&
+              caption(GetDlgItem(side, partyCaptureRow)) == L"Capturar retratos del equipo",
+          "live Spanish compact menu and actions");
+    fits(GetDlgItem(menu, lite::kCharactersRow), 24);
+    fits(GetDlgItem(side, partyCaptureRow), 12);
     select(0);
-    check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"角色管理","did not return to default interface");
+    check(caption(GetDlgItem(menu, lite::kCharactersRow)) == L"角色管理" &&
+              caption(GetDlgItem(side, partyCaptureRow)) == L"截取队伍头像",
+          "did not return to the default compact interface");
 }
 
 constexpr UINT hideGame=WM_APP+181;
@@ -255,6 +276,294 @@ void startupAndExit(Scenario& c) {
     check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.profile.c_str())!=FALSE,"restore private profile");
 }
 
+// Hot removal may relaunch the same test EXE. Only adopt hidden owners on this
+// unique desktop whose process image matches the fixture's actual starter.
+struct LiveHosts {
+    const Scenario& room;
+    struct Process {
+        DWORD pid;
+        HANDLE handle;
+    };
+    std::vector<Process> owned;
+    explicit LiveHosts(const Scenario& value) : room(value) {}
+    bool identify(DWORD pid) {
+        for (const auto& p : owned)
+            if (p.pid == pid && WaitForSingleObject(p.handle, 0) == WAIT_TIMEOUT)
+                return true;
+        auto h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE, FALSE, pid);
+        if (!h)
+            return false;
+        wchar_t full[32768]{};
+        DWORD n = static_cast<DWORD>(std::size(full));
+        if (!QueryFullProcessImageNameW(h, 0, full, &n) || _wcsicmp(full, room.exe.c_str())) {
+            CloseHandle(h);
+            return false;
+        }
+        owned.push_back({pid, h});
+        return true;
+    }
+    HWND owner() {
+        HWND match = nullptr;
+        for (HWND w = FindWindowExW(nullptr, nullptr, L"OkApLiteOverlay", nullptr); w;
+             w = FindWindowExW(nullptr, w, L"OkApLiteOverlay", nullptr)) {
+            DWORD pid{};
+            if (GetWindowThreadProcessId(w, &pid) && identify(pid)) {
+                match = w;
+                break;
+            }
+        }
+        return match;
+    }
+    template <class Accept> HWND await(Accept accept, const char* reason) {
+        const auto end = GetTickCount64() + 20000;
+        do {
+            if (auto w = owner()) {
+                DWORD priorPid{};
+                GetWindowThreadProcessId(w, &priorPid);
+                try {
+                    if (accept(w)) {
+                        DWORD stillPid{};
+                        if (GetWindowThreadProcessId(w, &stillPid) && stillPid == priorPid)
+                            return w;
+                    }
+                } catch (const std::exception&) {
+                    DWORD current{};
+                    if (GetWindowThreadProcessId(w, &current) && current == priorPid)
+                        throw;
+                }
+            }
+            Sleep(25);
+        } while (GetTickCount64() < end);
+        if(auto w=owner()){
+            DWORD pid{};GetWindowThreadProcessId(w,&pid);
+            wchar_t status[256]{};GetWindowTextW(w,status,static_cast<int>(std::size(status)));
+            char utf8[1024]{};WideCharToMultiByte(CP_UTF8,0,status,-1,utf8,sizeof(utf8),nullptr,nullptr);
+            std::fprintf(stderr,"current private host PID %lu, runtime %d, owner %p, status %s\n",pid,
+                         Child::runtimeLoaded(pid),static_cast<void*>(w),utf8);
+            for(auto cls:{L"OkApTaskFlyout",L"OkApTaskOptions",L"OkApTaskChoices"}){
+                auto pop=FindWindowW(cls,nullptr);
+                std::fprintf(stderr,"  popup %p owner %p, first child ID %d\n",static_cast<void*>(pop),
+                             static_cast<void*>(pop?GetWindow(pop,GW_OWNER):nullptr),pop?GetDlgCtrlID(GetWindow(pop,GW_CHILD)):-1);
+            }
+        }
+        throw std::runtime_error(reason);
+    }
+    ~LiveHosts() {
+        // Reap a replacement as well as the original child on a failed assertion.
+        if (auto w = owner())
+            PostMessageW(w, WM_CLOSE, 0, 0);
+        for (auto p : owned) {
+            if (WaitForSingleObject(p.handle, 1500) == WAIT_TIMEOUT) {
+                TerminateProcess(p.handle, 254);
+                WaitForSingleObject(p.handle, 1500);
+            }
+            CloseHandle(p.handle);
+        }
+    }
+};
+DWORD windowPid(HWND w) {
+    DWORD pid{};
+    if (w)
+        GetWindowThreadProcessId(w, &pid);
+    return pid;
+}
+HWND ownedPane(HWND owner, const wchar_t* name) {
+    if (!owner)
+        return nullptr;
+    for (auto w = FindWindowExW(nullptr, nullptr, name, nullptr); w;
+         w = FindWindowExW(nullptr, w, name, nullptr))
+        if (GetWindow(w, GW_OWNER) == owner && windowPid(w) == windowPid(owner) && IsWindowVisible(w))
+            return w;
+    return nullptr;
+}
+constexpr int runtimeRow = lite::kFirstComponentRow;
+int actionId(lite::PanelComponentAction action,int pack=0) {
+    return 2700 + pack*8 + static_cast<int>(action);
+}
+HWND currentRuntimeActions(HWND owner,int pack=0) {
+    auto menu = ownedPane(owner, L"OkApTaskFlyout"), side = ownedPane(menu, L"OkApTaskOptions");
+    return side && GetDlgItem(side, runtimeRow+pack) ? ownedPane(side, L"OkApTaskChoices") : nullptr;
+}
+HWND showRuntimeActions(HWND owner,int pack=0) {
+    post(owner, lite::kManageSettings, lite::kComponentsRow);
+    auto menu = ownedPane(owner, L"OkApTaskFlyout"), side = ownedPane(menu, L"OkApTaskOptions");
+    post(GetDlgItem(side, runtimeRow+pack), WM_KEYDOWN, VK_RIGHT);
+    auto actions = currentRuntimeActions(owner,pack);
+    check(actions, "runtime action list did not open");
+    return actions;
+}
+void clickAction(HWND actions, lite::PanelComponentAction action,int pack=0) {
+    auto button = GetDlgItem(actions, actionId(action,pack));
+    check(button && IsWindowEnabled(button) && PostMessageW(button, BM_CLICK, 0, 0),
+          "dispatch real component button");
+}
+bool checked(HWND button) {
+    DWORD_PTR v{};
+    return button && SendMessageTimeoutW(button, BM_GETCHECK, 0, 0, SMTO_ABORTIFHUNG, 2000, &v) &&
+           v == BST_CHECKED;
+}
+bool onDisk(const fs::path& file) {
+    std::error_code ec;
+    return fs::is_regular_file(file, ec);
+}
+void checkNativeState(HWND owner, const std::wstring& paused) {
+    auto root = ownedPane(owner, L"OkApTaskFlyout");
+    check(root && caption(GetDlgItem(root, lite::kPanelPauseId)) == paused && checked(GetDlgItem(root, 104)),
+          "reload lost pause or tray pin");
+    for (int n = 0; n < 3 && !GetDlgItem(root, 202); ++n)
+        post(GetDlgItem(root, lite::firstPageId), BM_CLICK);
+    check(checked(GetDlgItem(root, 202)), "reload lost the basic Star Link switch");
+}
+DWORD_PTR commandResult(HWND window,UINT msg,WPARAM w) {
+    DWORD_PTR result{};
+    check(window && SendMessageTimeoutW(window,msg,w,0,SMTO_ABORTIFHUNG,4000,&result),"read job serial/status");
+    return result;
+}
+void independentJob(Scenario& c,LiveHosts& hosts,HWND owner,const fs::path& store) {
+    constexpr int vision=1;
+    constexpr UINT status=WM_APP+91; // Public job-status protocol used by a waiting CLI client.
+    Child installer(c.exe,L"--headless --install-component vision --package-dir \""+c.packs.wstring()+L"\"",c.name);
+    check(installer.finish()==0,"install optional image matcher locally");
+    post(owner,lite::kComponentsChanged);
+    fs::path library;
+    for(const auto& entry:fs::recursive_directory_iterator(store/L"vision"))
+        if(entry.path().filename()==L"okap-vision.dll")library=entry.path();
+    check(!library.empty() && onDisk(library),"vision fixture did not install");
+    post(owner,lite::kPanelOption,static_cast<WPARAM>(lite::OptionId::Jenga),1);
+    post(owner,lite::kPanelToggle,lite::kMinigameId);
+    auto root=ownedPane(owner,L"OkApTaskFlyout");
+    for(int i=0;i<3 && !GetDlgItem(root,205);++i)post(GetDlgItem(root,lite::firstPageId),BM_CLICK);
+    check(checked(GetDlgItem(root,205)),"dependent minigame trigger was not selected");
+    post(owner,lite::kPanelPause); // resume on an isolated desktop with no game to receive input
+    check(!FindWindowW(L"UnityWndClass",nullptr),"unexpected game in independent job fixture");
+    const auto serial=commandResult(owner,lite::kRunOneTime,lite::jobs::screenshot);
+    check(serial && commandResult(owner,status,serial)==0 && !Child::moduleLoaded(windowPid(owner),L"okap-vision.dll"),
+          "screenshot job did not start independently of the selected minigame");
+    clickAction(showRuntimeActions(owner,vision),lite::PanelComponentAction::remove,vision);
+    hosts.await([&](HWND fresh){
+        if(onDisk(library))return false;
+        check(fresh==owner,"removing an idle dependency restarted the active screenshot job's host");
+        auto action=currentRuntimeActions(fresh,vision);
+        return action && GetDlgItem(action,actionId(lite::PanelComponentAction::install,vision));
+    },"could not remove inactive vision while screenshot job was waiting for the game");
+    check(commandResult(owner,status,serial)==0,"removing an unneeded component invalidated the active job serial");
+    post(owner,lite::kRunOneTime,lite::jobs::screenshot);
+    check(commandResult(owner,status,serial)!=0,"explicit stop did not settle the retained serial");
+    std::puts("Removing the selected minigame's idle image matcher preserved the active screenshot job and serial.");
+}
+
+void hotRemoval(Scenario& c, bool advanced) {
+    const auto area = c.profile.parent_path() / (advanced ? "hot-executor" : "hot-management");
+    const auto profile = area / L"profile", store = area / L"components",
+               ini = profile / L"ok-ap-lite" / L"settings.ini";
+    fs::create_directories(profile);
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA", profile.c_str()) &&
+              SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME", store.c_str()),
+          "isolated hot-removal store");
+    Child installer(
+        c.exe, L"--headless --install-component runtime --package-dir \"" + c.packs.wstring() + L"\"", c.name);
+    check(installer.finish() == 0, "offline runtime fixture for hot removal");
+    fs::path dll;
+    for (const auto& f : fs::recursive_directory_iterator(store / L"runtime"))
+        if (f.path().filename() == L"okap-runtime.dll")
+            dll = f.path();
+    check(!dll.empty() && onDisk(dll), "hot-removal fixture missing the real DLL");
+    Child starter(c.exe,advanced?L"--debug":L"", c.name);
+    LiveHosts hosts(c);
+    auto owner = hosts.await([](HWND) { return true; }, "initial private host");
+    check(windowPid(owner) == starter.pi.dwProcessId && !starter.runtimeLoaded(), "unexpected initial runtime");
+    post(owner, lite::kPanelToggle, lite::kStarId);
+    post(owner, lite::kPanelPin);
+    post(owner, WM_APP + 3);
+    auto menu = ownedPane(owner, L"OkApTaskFlyout");
+    const auto running = caption(GetDlgItem(menu, lite::kPanelPauseId));
+    post(owner, lite::kPanelPause);
+    const auto paused = caption(GetDlgItem(menu, lite::kPanelPauseId));
+    check(paused != running, "prepare paused private host");
+    post(owner, lite::kOpenCharacters);
+    details(starter, menu, partyCaptureRow);
+    check(starter.runtimeLoaded(), "management did not map native component");
+    if (advanced) {
+        const auto previous = owner;
+        post(owner, lite::kPanelToggle, lite::kCombatId);
+        owner = hosts.await(
+            [&](HWND fresh) {
+                return fresh != previous && GetPrivateProfileIntW(L"Tasks", L"Combat", 0, ini.c_str()) == 1;
+            },
+            "paused combat did not invoke advanced executor");
+        check(!FindWindowW(L"UnityWndClass", nullptr), "unexpected game in hot-executor fixture");
+    }
+    const auto previousPid = windowPid(owner);
+    clickAction(showRuntimeActions(owner), lite::PanelComponentAction::remove);
+    owner = hosts.await(
+        [&](HWND fresh) {
+            if (onDisk(dll))
+                return false;
+            auto actions = currentRuntimeActions(fresh);
+            return actions && GetDlgItem(actions, actionId(lite::PanelComponentAction::install)) &&
+                   !Child::runtimeLoaded(windowPid(fresh));
+        },
+        "mapped runtime did not unload, remove its DLL and return to its install action");
+    checkNativeState(owner, paused);
+    std::printf("Private %s hot removal: previous PID %lu, fresh PID %lu; DLL removed and basic controls preserved.\n",
+                advanced?"executor":"management",previousPid,windowPid(owner));
+    std::fflush(stdout);
+    const HWND beforeInstall=owner;
+    const bool resumesExecutor=advanced && GetPrivateProfileIntW(L"Tasks",L"Combat",0,ini.c_str())==1;
+    clickAction(showRuntimeActions(owner), lite::PanelComponentAction::install);
+    owner = hosts.await(
+        [&](HWND fresh) {
+            if(!onDisk(dll))return false;
+            // Installing a required package for a selected advanced task schedules another
+            // starter-to-executor handoff. Its old menu can briefly show Remove before WM_CLOSE.
+            auto actions = currentRuntimeActions(fresh);
+            if(resumesExecutor)return fresh!=beforeInstall && GetPropW(fresh,L"OkAp.NativeJobs") &&
+                    Child::runtimeLoaded(windowPid(fresh)) && actions && GetDlgItem(actions,actionId(lite::PanelComponentAction::remove));
+            return actions && GetDlgItem(actions, actionId(lite::PanelComponentAction::remove));
+        },
+        "offline reinstall did not reach its final live host");
+    check(GetDlgItem(showRuntimeActions(owner),actionId(lite::PanelComponentAction::remove)),
+          "reinstalled runtime has no accessible removal action");
+    checkNativeState(owner,paused);
+    post(owner, lite::kOpenCharacters);
+    owner = hosts.await(
+        [](HWND fresh) {
+            auto side = ownedPane(ownedPane(fresh, L"OkApTaskFlyout"), L"OkApTaskOptions");
+            return side && GetDlgItem(side, partyCaptureRow) && Child::runtimeLoaded(windowPid(fresh));
+        },
+        "could not reopen real character management after reinstall");
+    if(advanced)independentJob(c,hosts,owner,store);
+    else {
+        // This handle belongs to the test process, independent of all tray hosts.
+        auto held = CreateFileW(dll.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(held != INVALID_HANDLE_VALUE, "hold runtime DLL from independent process");
+        try {
+            clickAction(showRuntimeActions(owner), lite::PanelComponentAction::remove);
+            owner = hosts.await(
+                [&](HWND fresh) {
+                    auto actions=currentRuntimeActions(fresh);
+                    if (!onDisk(dll) || !actions || !GetDlgItem(actions,actionId(lite::PanelComponentAction::remove)))
+                        return false;
+                    auto notice = caption(fresh);
+                    return (notice.find(L"进程")!=notice.npos || notice.find(L"程序")!=notice.npos) &&
+                           (notice.find(L"占用")!=notice.npos || notice.find(L"使用")!=notice.npos || notice.find(L"锁定")!=notice.npos);
+                },
+                "external handle did not preserve the DLL and surface a clear in-use error");
+        } catch (...) {
+            CloseHandle(held);
+            throw;
+        }
+        CloseHandle(held);
+        clickAction(showRuntimeActions(owner), lite::PanelComponentAction::remove);
+        hosts.await([&](HWND fresh) { return !onDisk(dll) && currentRuntimeActions(fresh); },
+                    "release of external hold did not permit retry");
+    }
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA", c.profile.c_str()) &&
+              SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME", c.store.c_str()),
+          "restore isolated test locations");
+}
+
 DWORD WINAPI run(void* ptr) {
     auto& c = *static_cast<Scenario*>(ptr);
     try {
@@ -278,7 +587,12 @@ DWORD WINAPI run(void* ptr) {
             check(GetWindowTextW(GetDlgItem(initialMenu, lite::kPanelPauseId), paused, 120) &&
                   std::wcscmp(running, paused) != 0, "pause command did not update starter controls");
             post(starter, lite::kOpenCharacters);
-            check(tray.find(L"OkApComponents") && !tray.runtimeLoaded(), "missing runtime did not open installer");
+            post(starter, lite::kManageSettings, lite::kAccountsRow);
+            post(starter, lite::kManageSettings, lite::kScheduleRow);
+            check(!tray.find(L"OkApTaskOptions", false) && !tray.find(L"OkApComponents", false) &&
+                      !tray.find(L"OkApCharacterLibrary", false) && !tray.find(L"OkApAccountManager", false) &&
+                      !tray.find(L"OkApScheduleManager", false) && !tray.runtimeLoaded(),
+                  "a disabled management command opened a window or loaded a component");
             // The store is shared by this user. A CLI on another desktop cannot notify this
             // HWND; a click must still see the finished atomic installation immediately.
             const auto installerDesktop=c.name+L"-Installer";
@@ -290,16 +604,15 @@ DWORD WINAPI run(void* ptr) {
             check(installed == 0, "offline install failed");
             check(!tray.runtimeLoaded(), "installing an inactive service loaded it");
             post(starter, lite::kOpenCharacters);
-            if(!tray.find(L"OkApCharacterLibrary") || !tray.runtimeLoaded()) {
-                DWORD code{};GetExitCodeProcess(tray.pi.hProcess,&code);
-                HWND remaining=tray.find(L"OkApLiteOverlay",false);
-                const bool live=code==STILL_ACTIVE;
-                std::fprintf(stderr,"handoff state: pid=%lu status=%lu original=%p current=%p installer=%d runtime=%d\n",
-                             tray.pi.dwProcessId,code,static_cast<void*>(starter),static_cast<void*>(remaining),
-                             tray.find(L"OkApComponents",false)!=nullptr,live && tray.runtimeLoaded());
-                if(remaining) std::fwprintf(stderr,L"owner caption: %ls\n",caption(remaining).c_str());
-                check(false,"pending character command did not reach full host in the original PID");
-            }
+            details(tray, initialMenu, partyCaptureRow);
+            post(starter, lite::kManageSettings, lite::kAccountsRow);
+            details(tray, initialMenu, newAccountRow);
+            post(starter, lite::kManageSettings, lite::kScheduleRow);
+            details(tray, initialMenu, firstScheduleRow);
+            check(tray.find(L"OkApLiteOverlay", false) == starter && tray.runtimeLoaded() &&
+                      !tray.find(L"OkApCharacterLibrary", false) && !tray.find(L"OkApAccountManager", false) &&
+                      !tray.find(L"OkApScheduleManager", false),
+                  "viewing management replaced the starter or opened a standalone form");
             fs::path leaseFile;
             for (const auto& f : fs::directory_iterator(c.store / "runtime"))
                 if (f.path().filename().wstring().rfind(L".use-", 0) == 0) leaseFile = f.path();
@@ -309,9 +622,19 @@ DWORD WINAPI run(void* ptr) {
             if (exclusive != INVALID_HANDLE_VALUE) CloseHandle(exclusive);
             check(exclusive == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION,
                   "loaded runtime did not keep the package lease");
-            HWND full = tray.find(L"OkApLiteOverlay");
+            // Viewing optional settings retains the original owner. Explicitly
+            // enabling a real advanced task must still hand over inside this PID.
+            post(starter, lite::kPanelToggle, lite::kCombatId);
+            HWND full{};
+            const auto deadline = GetTickCount64() + 15000;
+            do {
+                full = tray.find(L"OkApLiteOverlay", false);
+                if (full && full != starter && GetPrivateProfileIntW(L"Tasks", L"Combat", 0, ini.c_str()) == 1)
+                    break;
+                full = nullptr;
+            } while (GetTickCount64() < deadline && WaitForSingleObject(tray.pi.hProcess, 30) == WAIT_TIMEOUT);
             check(full && GetPrivateProfileIntW(L"Tasks", L"StarLink", 0, ini.c_str()) == 1,
-                  "basic task selection was lost during handoff");
+                  "advanced task did not hand over in the same PID with the basic task preserved");
             post(full, WM_APP + 3);
             HWND menu = tray.find(L"OkApTaskFlyout");
             wchar_t label[120]{};
@@ -345,7 +668,10 @@ DWORD WINAPI run(void* ptr) {
             check(tray.finish() == 0, "starter unavailable after rejecting modified component");
         }
         startupAndExit(c);
-        std::puts("Private desktop starter, offline install, same-PID handoff, languages, tamper rejection and game lifecycle passed.");
+        hotRemoval(c, false);
+        hotRemoval(c, true);
+        std::puts("Private desktop starter, compact role/account/schedule actions, offline install, same-PID "
+                  "handoff, live languages, tamper rejection and game lifecycle passed.");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "runtime handoff: %s (Win32 %lu)\n", e.what(), GetLastError());

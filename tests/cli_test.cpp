@@ -20,6 +20,9 @@ void check(bool ok, const char* scenario) {
 
 int main() {
     using namespace lite;
+    const auto paused=parse({L"tool",L"--paused"});
+    check(paused.valid && paused.startPaused && !parse({L"tool",L"--paused",L"-ht1"}).valid,
+          "start a tray paused without dispatching a command or a game action");
     const auto opts = parse({L"tool", L"-h", L"-e", L"-t", L"4", L"--debug"});
     check(opts.valid && opts.job == 4 && !opts.triggerId && opts.exitAfter && opts.headless &&
           opts.debug && !opts.help, "existing short switches");

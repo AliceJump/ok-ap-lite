@@ -103,22 +103,29 @@ void discard(const fs::path& group,const fs::path& tree) {
 }
 struct Staging { fs::path group,stage; ~Staging(){discard(group,stage);} };
 
+bool missingPath(DWORD code) {return code==ERROR_FILE_NOT_FOUND || code==ERROR_PATH_NOT_FOUND;}
+bool fileError(PackId id,DWORD code,const wchar_t* operation,std::wstring* error) {
+    if(code==ERROR_SHARING_VIOLATION || code==ERROR_LOCK_VIOLATION || code==ERROR_USER_MAPPED_FILE)
+        return fail(error,holdsLease(id)?L"当前助手仍在使用此组件。":L"组件文件被其他进程占用，请关闭使用它的程序后重试。");
+    return fail(error,std::wstring(operation)+L" · Windows "+std::to_wstring(code));
+}
 struct DeletePins {
     std::vector<HANDLE> handles;
     void clear() {for(HANDLE h:handles) CloseHandle(h);handles.clear();}
     ~DeletePins(){clear();}
-    bool take(const fs::path& path) {
+    DWORD take(const fs::path& path) {
         const DWORD attr=GetFileAttributesW(path.c_str());
-        if(attr==INVALID_FILE_ATTRIBUTES)return GetLastError()==ERROR_FILE_NOT_FOUND || GetLastError()==ERROR_PATH_NOT_FOUND;
-        if(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return false;
+        if(attr==INVALID_FILE_ATTRIBUTES){const auto code=GetLastError();return missingPath(code)?ERROR_SUCCESS:code;}
+        if(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return ERROR_INVALID_DATA;
+        if(attr&FILE_ATTRIBUTE_READONLY)return ERROR_ACCESS_DENIED;
         HANDLE h=CreateFileW(path.c_str(),DELETE,FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
-        if(h==INVALID_HANDLE_VALUE)return false;
-        handles.push_back(h);return true;
+        if(h==INVALID_HANDLE_VALUE)return GetLastError();
+        handles.push_back(h);return ERROR_SUCCESS;
     }
-    bool acquire(const fs::path& root,const Description& d) {
-        if(!take(root/L".installed"))return false;
-        for(const auto& f:d.members)if(!take(root/f.path))return false;
-        return true;
+    DWORD acquire(const fs::path& root,const Description& d) {
+        if(const DWORD code=take(root/L".installed"))return code;
+        for(const auto& f:d.members)if(const DWORD code=take(root/f.path))return code;
+        return ERROR_SUCCESS;
     }
 };
 }
@@ -145,11 +152,12 @@ bool installLocal(PackId id,const fs::path& source,std::wstring* error,const std
     struct Unlock {HANDLE h;~Unlock(){ReleaseMutex(h);}} unlock{mutex.h};
     const auto leaseFile=group/(L".use-"+files::fromUtf8(d->info.sha256));
     if(allValid(*d,installedRoot(id))) {
+        if(cancelled(cancel))return fail(error,L"已取消安装");
         Handle lease(CreateFileW(leaseFile.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
         return lease.h!=INVALID_HANDLE_VALUE || fail(error,L"无法打开组件使用标记");
     }
     Handle exclusive(CreateFileW(leaseFile.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(exclusive.h==INVALID_HANDLE_VALUE)return fail(error,L"组件正在使用，暂时无法修复");
+    if(exclusive.h==INVALID_HANDLE_VALUE)return fileError(id,GetLastError(),L"无法打开组件使用标记",error);
     const auto unique=files::uniqueId();
     if(unique.empty())return fail(error,L"无法建立独立的安装目录");
     const auto stage=group/(L".install-"+files::fromUtf8(unique));
@@ -181,10 +189,10 @@ bool installLocal(PackId id,const fs::path& source,std::wstring* error,const std
     DeletePins pins;
     if(replace) {
         if(!plainDirectory(target))return fail(error,L"组件安装路径无效");
-        if(!pins.acquire(target,*d))return fail(error,L"已有组件正在使用，暂时无法修复");
+        if(const auto code=pins.acquire(target,*d))return fileError(id,code,L"无法修改组件文件",error);
         pins.clear(); // Windows requires all child handles closed before moving a directory.
         if(!MoveFileExW(target.c_str(),stale.c_str(),MOVEFILE_WRITE_THROUGH))
-            return fail(error,L"无法暂存旧组件（Windows "+std::to_wstring(GetLastError())+L"）");
+            return fileError(id,GetLastError(),L"无法暂存旧组件",error);
     }
     if(!MoveFileExW(stage.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)) {
         if(replace) MoveFileExW(stale.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH);
@@ -200,28 +208,42 @@ bool removeLocal(PackId id,std::wstring* error) {
     const auto* d=description(id);
     if(!d)return fail(error,L"当前版本的组件目录中没有此项");
     const auto root=storePath(),group=root/fs::path(idName(id)),target=group/fs::path(d->info.sha256);
-    if(root.empty() || !plainDirectory(root) || !plainDirectory(group))return !installed(id);
+    if(root.empty())return fail(error,L"组件安装路径无效");
+    for(const auto* dir:{&root,&group}) {
+        const auto attributes=GetFileAttributesW(dir->c_str());
+        if(attributes==INVALID_FILE_ATTRIBUTES) {
+            const auto code=GetLastError();
+            return missingPath(code) || fileError(id,code,L"无法修改组件文件",error);
+        }
+        if(!(attributes&FILE_ATTRIBUTE_DIRECTORY) || (attributes&FILE_ATTRIBUTE_REPARSE_POINT))
+            return fail(error,L"组件安装路径无效");
+    }
     const auto key=std::wstring(L"Local\\OkApComponent-")+files::fromUtf8(d->info.sha256);
     Handle mutex(CreateMutexW(nullptr,FALSE,key.c_str()));
     if(!mutex.h)return fail(error,L"无法获取组件锁");
     const auto wait=WaitForSingleObject(mutex.h,0);
     if(wait!=WAIT_OBJECT_0 && wait!=WAIT_ABANDONED)return fail(error,L"组件正在安装或更新");
     struct Unlock { HANDLE h;~Unlock(){ReleaseMutex(h);} } unlock{mutex.h};
-    if(GetFileAttributesW(target.c_str())==INVALID_FILE_ATTRIBUTES)return true;
+    if(GetFileAttributesW(target.c_str())==INVALID_FILE_ATTRIBUTES) {
+        const auto code=GetLastError();
+        return missingPath(code) || fileError(id,code,L"无法修改组件文件",error);
+    }
     const auto leaseFile=group/(L".use-"+files::fromUtf8(d->info.sha256));
     Handle exclusive(CreateFileW(leaseFile.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(exclusive.h==INVALID_HANDLE_VALUE)return fail(error,L"组件正在使用，请先停止使用它的任务");
+    if(exclusive.h==INVALID_HANDLE_VALUE)return fileError(id,GetLastError(),L"无法打开组件使用标记",error);
     DeletePins pins;
-    if(!plainDirectory(target) || !pins.acquire(target,*d))return fail(error,L"组件正在使用，请先停止使用它的任务");
+    if(!plainDirectory(target))return fail(error,L"组件安装路径无效");
+    if(const auto code=pins.acquire(target,*d))return fileError(id,code,L"无法修改组件文件",error);
     pins.clear();
     const auto token=files::uniqueId();
     if(token.empty())return fail(error,L"无法创建卸载目录");
     const auto removed=group/(L".install-"+files::fromUtf8(token)+L"-removed");
-    if(!MoveFileExW(target.c_str(),removed.c_str(),MOVEFILE_WRITE_THROUGH))return fail(error,L"组件仍在使用");
+    if(!MoveFileExW(target.c_str(),removed.c_str(),MOVEFILE_WRITE_THROUGH))
+        return fileError(id,GetLastError(),L"无法修改组件文件",error);
     pins.clear();
     discard(group,removed);
     if(GetFileAttributesW(removed.c_str())!=INVALID_FILE_ATTRIBUTES)
-        return fail(error,L"组件已停用，部分文件仍被其他程序占用");
+        return fail(error,L"组件已停用，部分文件未能删除。");
     return true;
 }
 } // namespace lite::components

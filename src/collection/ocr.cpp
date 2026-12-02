@@ -220,9 +220,16 @@ struct GameOcr::Impl {
                 if (!model) {
                     model = std::make_shared<collection::OcrModel>(frame->lang);
                     std::lock_guard<std::mutex> save(mutex);
-                    activeModel = model;
+                    if (current == generation.load()) activeModel = model;
                 }
-                result = model->recognize(frame->image(), frame->scale, generation, current);
+                if (current == generation.load()) {
+                    result = model->recognize(frame->image(), frame->scale, generation, current);
+                } else {
+                    // Cancellation may arrive while ONNX is constructing its sessions.
+                    // Drop a superseded model outside the queue lock.
+                    model.reset();
+                    result = {OcrStatus::pending, {}};
+                }
             } catch (const std::exception& ex) {
                 auto msg = std::string(ex.what());
                 result = {OcrStatus::unavailable, {}, std::wstring(msg.begin(), msg.end())};

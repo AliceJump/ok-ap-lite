@@ -19,6 +19,8 @@ struct Screen final : Frame {
     combat_test::Frame canvas;
     Page page = Page::material;
     int automatic = -1;
+    enum class Text { ready, pending, unavailable } text = Text::ready;
+    unsigned ocrCalls{};
     std::wstring energy = L"180/240", title = L"", listing = L"", objective = L"";
     Reader& pixels() override { return canvas; }
     bool loading() override { return false; }
@@ -27,11 +29,15 @@ struct Screen final : Frame {
         if ((automatic == 1 && is("auto_combat_setting")) || (automatic == 0 && is("auto_combat_check")) ||
             (page == Page::material && is("commission_daily_material_check")) ||
             (page == Page::equipment && is("commission_daily_equipment_check")) ||
-            (page == Page::boss && is("commission_daily_boss_check")) || (page == Page::main && is("char_button")))
+            (page == Page::boss && is("commission_daily_boss_check")) || (page == Page::main && is("char_button")) ||
+            (page == Page::shop && is("shop_check")))
             return Rect{100, 100, 8, 8};
         return {};
     }
     std::vector<TextHit> ocr(Rect r) override {
+        ++ocrCalls;
+        if(text==Text::pending)throw OcrPending{};
+        if(text==Text::unavailable)throw OcrUnavailable{};
         const auto& value = r.x > 1600 ? energy : r.x > 1200 ? title : r.x > 80 ? listing : objective;
         if (value.empty())
             return {};
@@ -101,6 +107,26 @@ void replay(const fs::path& dir, const char* locale) {
     f.title = std::string(locale) == "jp" ? L"銀の輝き" : L"银光闪闪";
     expect(commissionPageFallback(f, Page::material) && !commissionPageFallback(f, Page::boss),
            "multilingual solo-page fallback");
+}
+void optionalPageFallback(const fs::path& fixtures) {
+    Screen f;
+    f.clear();f.page=Page::shop;
+    // A genuine solo-button crop makes the optional commission recognizer
+    // consult OCR before the routing graph reaches the shop's visual marker.
+    f.canvas.place(fixtures/"cn-list.png",1,0,1590,755);
+    Navigation nav;
+    f.text=Screen::Text::unavailable;
+    const auto step=nav.go(f,Page::home,1000);
+    expect(f.ocrCalls && step.status==Status::running && step.action.kind==Kind::key && step.action.value==VK_ESCAPE,
+           "optional text recognition aborted a visual navigation route");
+    f.text=Screen::Text::pending;nav.reset();
+    bool pending=false;
+    try {nav.go(f,Page::home,1100);} catch(const OcrPending&) {pending=true;}
+    expect(pending,"a pending recognition was treated as an unavailable component");
+    f.text=Screen::Text::unavailable;nav.reset();
+    Commission task;bool required=false;
+    try {task.step(f,nav,CommissionOptions{},1200);} catch(const OcrUnavailable&) {required=true;}
+    expect(required,"daily commission swallowed the missing OCR on its required destination");
 }
 void scriptFight(const fs::path& fixtures) {
     Commission task;
@@ -193,6 +219,7 @@ int main(int argc, char** argv) {
         fs::path dir = argc > 1 ? argv[1] : "tests/commission/fixtures";
         replay(dir, "cn");
         replay(dir, "jp");
+        optionalPageFallback(dir);
         scriptFight(dir.parent_path().parent_path() / "combat" / "fixtures");
         stagesAndScroll(dir);
     } catch (const std::exception& e) {

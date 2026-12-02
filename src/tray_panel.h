@@ -11,6 +11,7 @@
 #include <windows.h>
 
 namespace lite {
+namespace menu { struct Palette; }
 
 inline constexpr UINT kPanelToggle = WM_APP + 10, kPanelDeactivating = WM_APP + 11;
 inline constexpr UINT kPanelOption = WM_APP + 12, kPanelPin = WM_APP + 13, kPanelExit = WM_APP + 14;
@@ -33,6 +34,10 @@ inline constexpr int kComponentsRow = 830;
 inline constexpr int kTemplateShotRow = 831, kFullOcrRow = 832, kImportRow = 833, kTemplateEditorRow = 834;
 inline constexpr UINT kComponentsChanged = WM_APP+104, kEnableInstalledTask = WM_APP+105;
 inline constexpr UINT kPrepareTextField = WM_APP+106, kResumeTextField = WM_APP+107;
+inline constexpr LPARAM kEditFromTray = 1;
+inline constexpr UINT kPanelComponentAction = WM_APP+0x128, kPanelComponentDone = WM_APP+0x129;
+inline constexpr int kFirstComponentRow = 2500;
+enum class PanelComponentAction : LPARAM { install=1, remove, local, repair, cancel };
 inline constexpr int kDialogId = 101, kStarId = 102, kPickupId = 103, kSprintId = 106;
 inline constexpr int kPanelOverlayId = 107, kPanelPauseId = 108;
 inline constexpr int kMinigameId = 109, kCombatId = 110;
@@ -45,6 +50,10 @@ struct PanelCommands {
     bool debug{};
     bool launchingGame{};
     std::uint32_t runningGroups{};
+    std::uint32_t installedComponents{};
+    CollectionLanguage componentLanguage=CollectionLanguage::zhCN;
+    int busyComponent=-1;
+    const std::wstring& (*componentFeedback)(int component){};
 };
 
 struct TaskEntry {
@@ -81,6 +90,20 @@ bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wc
                    PanelCommands commands = {}, MenuDensity density = MenuDensity::compact);
 void hideTrayPanel();
 bool trayPanelVisible();
+bool resumeTrayTextEdit(OptionId id);
+// The HUD keeps its own draggable surface. Its rows can anchor the same
+// temporary option panes, native EDIT and live management providers as the tray.
+bool openHudOptions(HWND host, HWND editor, HWND row, int taskId, const RECT& gameArea,
+                    const TaskSwitches& tasks,const TaskOptions& options,PanelCommands commands,const menu::Palette& colors,bool focus);
+void closeHudOptions(HWND editor,bool restoreFocus=false);
+bool hudOptionsOpen(HWND editor,int taskId=0);
+bool hudOptionsEditing(HWND editor);
+bool hudOptionsOwns(HWND editor,HWND target);
+inline constexpr UINT kHudOptionsChanged=WM_APP+0x2a3;
+inline constexpr UINT kHudManageRow=WM_APP+0x2a4;
+void placeHudOptions(HWND editor,const RECT& gameArea);
+void updateHudOptions(HWND editor,const TaskSwitches&,const TaskOptions&,PanelCommands);
+bool resumeHudTextEdit(HWND editor,OptionId id);
 void trayForegroundChanged(HWND foreground, DWORD eventTime);
 void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool pinned, const TaskOptions& options,
                      PanelCommands commands = {});

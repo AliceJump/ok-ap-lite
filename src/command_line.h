@@ -8,7 +8,7 @@ struct StartOptions {
     int triggerId{}; // An existing tray task ID, valid only in headless mode.
     unsigned timeoutHours{};
     std::wstring installComponent, packageDirectory;
-    bool headless{}, exitAfter{}, debug{}, help{}, listComponents{}, valid=true;
+    bool headless{}, exitAfter{}, debug{}, help{}, listComponents{}, valid=true, startPaused{};
 };
 StartOptions parseArgs(int count, const wchar_t* const* args);
 StartOptions readCommandLine(const wchar_t* tail);

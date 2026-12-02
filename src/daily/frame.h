@@ -5,9 +5,6 @@
 #include "jenga/vision_module.h"
 
 namespace lite::daily {
-struct OcrPending {};
-struct OcrUnavailable {};
-
 class NativeFrame final : public Frame, private Reader {
 public:
     NativeFrame(VisionModule& module, GameOcr& ocr, CollectionLanguage language, Image image,Reader* source=nullptr)

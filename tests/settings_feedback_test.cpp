@@ -197,6 +197,30 @@ void exerciseTaskLocks(HWND window) {
         !groupModified(saved.options,TaskGroup::starLink) && saved.options.get(id)==value,
         "task reset affected unrelated settings or failed to save its switch");
 }
+void exerciseMissingComponents(HWND window,const FeedbackProfile& profile) {
+    const auto empty=profile.root+L"\\empty-component-store";
+    DWORD priorSize=GetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",nullptr,0);
+    std::wstring prior(priorSize,wchar_t{});
+    if(priorSize)prior.resize(GetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",prior.data(),priorSize));
+    requireFeedback(SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",empty.c_str())!=FALSE,"choose empty component store");
+    app.tasks={};app.paused=true;app.onlyTrigger=0;app.refreshComponents();
+    requireFeedback(!app.installedComponents,"unexpected optional dependencies in veto test");
+    windowProc(window,kPanelToggle,kCombatId,0);
+    windowProc(window,kOpenCharacters,0,0);
+    for(int row:{kAccountsRow,kScheduleRow,kImportRow})windowProc(window,kManageSettings,row,0);
+    requireFeedback(!windowProc(window,kRunOneTime,lite::jobs::commission,0) &&
+        !windowProc(window,kPanelOption,static_cast<WPARAM>(OptionId::CollectNameFilter),1) &&
+        windowProc(window,kPrepareTextField,static_cast<WPARAM>(OptionId::PickupRules),kEditFromTray) &&
+        !sendTextOption(window,window,OptionId::PickupRules,L"sample"),
+        "host accepted an activation or edit with unmet component requirements");
+    requireFeedback(!app.tasks.any() && !app.dailyRun.job() && !app.options.collection.filterNames &&
+        !trayPanelVisible() && !FindWindowW(L"OkApComponents",nullptr) && !FindWindowW(L"OkApCharacterLibrary",nullptr) &&
+        !FindWindowW(L"OkApAccountManager",nullptr) && !FindWindowW(L"OkApScheduleManager",nullptr) && !std::filesystem::exists(empty),
+        "a disabled command opened a manager, created components or changed the user's task");
+    SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",priorSize?prior.c_str():nullptr);
+    app.refreshComponents();
+}
+
 void exercisePositionFeedback(HWND window, const FeedbackProfile& profile) {
     constexpr auto failed = L"ok-ap · 浮层位置保存失败";
     app.tasks = {};
@@ -304,6 +328,7 @@ DWORD WINAPI runFeedback(void* desktop) {
         exerciseFeedback(window, profile);
         exerciseExternalOptions(window, profile);
         exerciseTaskLocks(window);
+        exerciseMissingComponents(window,profile);
         exercisePositionFeedback(window, profile);
         exerciseOverlayEnabledFeedback(window, profile);
     } catch (const char* why) {

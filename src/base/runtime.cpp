@@ -35,6 +35,7 @@ bool Runtime::load() {
     if (!address) { FreeLibrary(module); return false; }
     static_assert(sizeof(address) == sizeof(entry_));
     std::memcpy(&entry_, &address, sizeof(entry_));
+    library_=module;
     lease_ = std::move(pin);
     return true;
 }
@@ -61,7 +62,7 @@ bool carrySingleton(HANDLE handle) {
 bool releaseWindowClasses(HINSTANCE instance) {
     // WM_DESTROY has already closed the starter's windows. A class registered against
     // the EXE would otherwise keep using the starter's WNDPROC after the in-process handoff.
-    for (const wchar_t* name : {L"OkApLiteOverlay", L"OkApTaskFlyout", L"OkApTaskOptions", L"OkApMenuTip",
+    for (const wchar_t* name : {L"OkApLiteOverlay", L"OkApTaskFlyout", L"OkApTaskOptions", L"OkApTaskChoices", L"OkApTaskChoiceGroup", L"OkApMenuTip",
                                 L"OkApGameHud", L"OkApGameEditor", L"OkApComponents", L"OkApDetectionOutlines",
                                 L"OkApUidPrivacyPatch"}) {
         WNDCLASSW previous{};

@@ -1,4 +1,5 @@
 #include "tray_panel.h"
+#include "tray_details.h"
 #include "option_access.h"
 
 #include <algorithm>
@@ -18,6 +19,7 @@ struct TestHost {
     unsigned toggles{}, overlayChanges{}, pauseChanges{};
     unsigned textChanges{}, lastJob{};
     bool failSave{}, pinned{};
+    TestHost(){commands.installedComponents=~0u;}
 };
 
 void refreshHost(TestHost& state) {
@@ -155,7 +157,7 @@ void dispatchHoverTimers(DWORD duration) {
 }
 
 void testHoverHelp(HWND host, TestHost& state) {
-    require(showTrayPanel(host, {400, 300}, state.tasks, L"ok-ap", false, state.options, nullptr), "help menu failed to open");
+    require(showTrayPanel(host, {400, 300}, state.tasks, L"ok-ap", false, state.options, nullptr,state.commands), "help menu failed to open");
     HWND root = trayPanelWindow();
     auto enter = [](HWND row) { SendMessageW(row, WM_MOUSEMOVE, 0, MAKELPARAM(54, 12)); };
     auto expect = [&](HWND row) {
@@ -335,26 +337,20 @@ void testRowDensity(HWND host) {
     }
 }
 
-bool editedNumber{};
-void CALLBACK editSprintInterval(HWND, UINT, UINT_PTR timer, DWORD) {
-    KillTimer(nullptr, timer);
-    HWND dlg = FindWindowW(L"#32770", L"Shift 连按间隔 (ms)");
-    if (!dlg) return;
-    SetDlgItemInt(dlg, 10, 200, FALSE);
-    SendDlgItemMessageW(dlg, 10, WM_KEYDOWN, VK_UP, 0);
-    editedNumber = GetDlgItemInt(dlg, 10, nullptr, FALSE) == 210;
-    SendMessageW(dlg, WM_COMMAND, IDOK, 0);
-}
-
+constexpr int editRow=2198;
 void testTaskSubmenus(HWND host, TestHost& state) {
-    require(showTrayPanel(host, {400,300}, {}, L"ok-ap", false, state.options, nullptr), "task menu did not open");
+    require(showTrayPanel(host, {400,300}, {}, L"ok-ap", false, state.options, nullptr,state.commands), "task menu did not open");
     HWND root = trayPanelWindow();
     SendDlgItemMessageW(root, 204, WM_KEYDOWN, VK_RIGHT, 0);
     HWND sub = visibleSubmenu();
     require(sub && rowsIn(sub) == 3, "sprint settings missing");
-    require(SetTimer(nullptr, 0, 50, editSprintInterval) != 0, "could not confirm value dialog");
     SendDlgItemMessageW(sub, static_cast<int>(OptionId::SprintInterval), BM_CLICK, 0, 0);
-    require(editedNumber && state.options.sprint.sprintIntervalMs == 210, "numeric editor lost the adjustment");
+    auto edit=GetDlgItem(sub,editRow);
+    require(edit && GetFocus()==edit && !FindWindowW(L"#32770",nullptr),"numeric field not edited in place");
+    SetWindowTextW(edit,L"200");SendMessageW(edit,WM_KEYDOWN,VK_UP,0);
+    require(GetDlgItemInt(sub,editRow,nullptr,FALSE)==210,"numeric step not applied");
+    SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);
+    require(!GetDlgItem(sub,editRow) && state.options.sprint.sprintIntervalMs == 210, "numeric editor lost the adjustment");
     SendDlgItemMessageW(root, 205, WM_KEYDOWN, VK_RIGHT, 0);
     sub = visibleSubmenu();
     require(sub && rowsIn(sub) == 3 && GetDlgItem(sub,static_cast<int>(OptionId::Jenga)) &&
@@ -415,18 +411,6 @@ std::vector<DWORD> statusPixels(HWND root, HWND category) {
     return result;
 }
 
-bool textEditorConfirmed{};
-void CALLBACK clearRule(HWND, UINT, UINT_PTR timer, DWORD) {
-    const HWND dlg = FindWindowW(L"#32770", nullptr);
-    if (!dlg) return;
-    KillTimer(nullptr, timer);
-    const bool correct =
-        textOf(dlg) == optionSpec(OptionId::PickupRules)->label && textOf(GetDlgItem(dlg, 10)) == L"晨花\r\n矿石";
-    textEditorConfirmed = correct;
-    if (correct) SetDlgItemTextW(dlg, 10, L"");
-    SendMessageW(dlg, WM_COMMAND, correct ? IDOK : IDCANCEL, 0);
-}
-
 void testCategoriesAndChoices(HWND host, TestHost& state) {
     state = {};
     state.options.setText(OptionId::PickupRules, L"晨花\n矿石");
@@ -484,11 +468,11 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     HWND side = visibleSubmenu();
     require(side && GetWindow(side, GW_OWNER) == root && GetDlgItem(root, 203),
             "nested settings replaced the parent list");
-    auto timer = SetTimer(nullptr, 0, 25, clearRule);
-    require(timer != 0, "text automation timer unavailable");
     SendMessageW(requiredRow(side, static_cast<int>(OptionId::PickupRules)), BM_CLICK, 0, 0);
-    KillTimer(nullptr, timer);
-    require(textEditorConfirmed && state.textChanges == 1 && state.options.text(OptionId::PickupRules)->empty() &&
+    const auto inlineText=requiredRow(side,editRow);
+    require(textOf(inlineText)==L"晨花\r\n矿石" && GetFocus()==inlineText,"inline multiline value");
+    SetWindowTextW(inlineText,L"");SendMessageW(inlineText,WM_KEYDOWN,VK_RETURN,0);
+    require(!GetDlgItem(side,editRow) && state.textChanges == 1 && state.options.text(OptionId::PickupRules)->empty() &&
                 visibleSubmenu() == side,
             "editing a blacklist lost text or its side window");
     cycle(PanelPage::daily, L"日常");
@@ -503,7 +487,8 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     side = visibleSubmenu();
     require(side && GetWindow(side, GW_OWNER) == root, "commission side options not owned by the root");
     auto sideClick = [&](int id) {
-        SendMessageW(requiredRow(side, id), BM_CLICK, 0, 0);
+        auto target=id>=1500?(FindWindowW(L"OkApTaskChoiceGroup",nullptr)?FindWindowW(L"OkApTaskChoiceGroup",nullptr):FindWindowW(L"OkApTaskChoices",nullptr)):side;
+        SendMessageW(requiredRow(target, id), BM_CLICK, 0, 0);
         require(visibleSubmenu() == side, "choice recreated the side HWND");
         permanent();
     };
@@ -513,14 +498,16 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     while (second < values.size() && std::wcscmp(values[0].group, values[second].group) == 0)
         ++second;
     require(second < values.size(), "missing distinct commission groups");
-    constexpr int groupBase = 1600, valueBase = 1500, back = 1450;
+    constexpr int groupBase = 1600, valueBase = 1500;
     const int group = groupBase + static_cast<int>(second), value = valueBase + static_cast<int>(second);
-    require(GetDlgItem(side, groupBase) && GetDlgItem(side, group) && !GetDlgItem(side, valueBase),
+    HWND firstList=FindWindowW(L"OkApTaskChoices",nullptr);
+    require(firstList && GetWindow(firstList,GW_OWNER)==side && GetDlgItem(firstList,groupBase) && GetDlgItem(firstList,group) && !GetDlgItem(side, valueBase),
             "commission categories absent");
     sideClick(group);
-    require(GetDlgItem(side, value) && !GetDlgItem(side, valueBase), "another category leaked into the stage list");
-    sideClick(back);
-    require(GetDlgItem(side, group) && !GetDlgItem(side, value), "return skipped the stage category");
+    HWND groupList=FindWindowW(L"OkApTaskChoiceGroup",nullptr);
+    require(groupList && GetWindow(groupList,GW_OWNER)==firstList && GetDlgItem(groupList, value) && !GetDlgItem(groupList, valueBase), "another category leaked into the stage list");
+    SendMessageW(requiredRow(groupList,value),WM_KEYDOWN,VK_LEFT,0);
+    require(GetDlgItem(firstList, group) && !IsWindow(groupList), "return skipped the stage category");
     sideClick(group);
     sideClick(value);
     require(state.options.get(OptionId::CommissionStage) == values[second].value &&
@@ -534,21 +521,23 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     side = visibleSubmenu();
     require(side != nullptr, "general options did not open lateral menu");
     sideClick(static_cast<int>(OptionId::Language));
-    require(SendMessageW(requiredRow(side, valueBase), BM_GETCHECK, 0, 0) == BST_CHECKED,
+    firstList=FindWindowW(L"OkApTaskChoices",nullptr);
+    require(SendMessageW(requiredRow(firstList, valueBase), BM_GETCHECK, 0, 0) == BST_CHECKED,
             "default language not selected");
     state.failSave = true;
     sideClick(valueBase + 2);
     require(state.commands.settingsSaveFailed &&
-                SendMessageW(requiredRow(side, valueBase), BM_GETCHECK, 0, 0) == BST_CHECKED &&
-                SendMessageW(requiredRow(side, valueBase + 2), BM_GETCHECK, 0, 0) == BST_UNCHECKED,
+                SendMessageW(requiredRow(firstList, valueBase), BM_GETCHECK, 0, 0) == BST_CHECKED &&
+                SendMessageW(requiredRow(firstList, valueBase + 2), BM_GETCHECK, 0, 0) == BST_UNCHECKED,
             "failed choice write lost previous selection");
     state.failSave = false;
     sideClick(valueBase + 2);
     require(state.options.language == 2 && GetDlgItem(side, static_cast<int>(OptionId::Language)),
             "language choice not saved");
     sideClick(static_cast<int>(OptionId::Language));
-    require(SendMessageW(requiredRow(side, valueBase), BM_GETCHECK, 0, 0) == BST_UNCHECKED &&
-                SendMessageW(requiredRow(side, valueBase + 2), BM_GETCHECK, 0, 0) == BST_CHECKED,
+    firstList=FindWindowW(L"OkApTaskChoices",nullptr);
+    require(SendMessageW(requiredRow(firstList, valueBase), BM_GETCHECK, 0, 0) == BST_UNCHECKED &&
+                SendMessageW(requiredRow(firstList, valueBase + 2), BM_GETCHECK, 0, 0) == BST_CHECKED,
             "multiple radio selections");
     cycle(PanelPage::triggers, L"常驻");
     require(GetDlgItem(root, 201) && !GetDlgItem(root, kCharactersRow), "category wraparound failed");
@@ -610,7 +599,7 @@ void exercise(HWND host, HWND other, TestHost& state) {
     constexpr POINT anchor{400, 300};
     const TaskOptions options{};
     const DWORD staleEvent = GetTickCount() - 2000;
-    require(showTrayPanel(host, anchor, {}, L"ok-ap", false, options, nullptr), "open failed");
+    require(showTrayPanel(host, anchor, {}, L"ok-ap", false, options, nullptr,state.commands), "open failed");
     HWND root = trayPanelWindow();
     const HWND pickup = GetDlgItem(root, 203), sprint = GetDlgItem(root, 204);
     require(rowsIn(root) == static_cast<int>(std::size(trayTasks)) + 5 && pickup && sprint && GetDlgItem(root, kPanelOverlayId) && GetDlgItem(root, kPanelPauseId)
@@ -689,6 +678,103 @@ void exercise(HWND host, HWND other, TestHost& state) {
     require(trayPanelVisible(), "pinned menu dismissed on external focus");
     updateTrayPanel({}, L"ok-ap", false, options);
     expectDismissed("unpin did not recheck the existing outside focus");
+}
+
+void testHoverCascadeAndInline(HWND host,TestHost& state) {
+    state={};state.pinned=true;
+    require(showTrayPanel(host,{350,300},state.tasks,L"ok-ap",true,state.options,nullptr,state.commands),"show hover test");
+    HWND root=trayPanelWindow();
+    auto hover=[&](HWND pane,int id){
+        auto row=requiredRow(pane,id);
+        SendMessageW(row,WM_MOUSEMOVE,0,MAKELPARAM(6,8));
+        dispatchHoverTimers(170);
+    };
+    const HWND initialFocus=GetFocus();
+    hover(root,202);
+    HWND options=visibleSubmenu();
+    require(options && GetDlgItem(options,int(OptionId::Green)) && GetFocus()==initialFocus,"whole-row hover took focus or failed to expand");
+    hover(root,204);
+    require(visibleSubmenu()==options && !GetDlgItem(options,int(OptionId::Green)) &&
+             GetDlgItem(options,int(OptionId::SprintInterval)),"sibling hover replaced or flashed its option window");
+    auto number=requiredRow(options,int(OptionId::SprintInterval));
+    SendMessageW(number,BM_CLICK,0,0);
+    HWND edit=requiredRow(options,editRow);
+    auto initial=state.options.sprint.sprintIntervalMs;
+    SetWindowTextW(edit,L"bad");SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);
+    require(IsWindow(edit) && state.options.sprint.sprintIntervalMs==initial,"invalid number committed");
+    SendMessageW(edit,WM_KEYDOWN,VK_ESCAPE,0);
+    require(!IsWindow(edit) && state.options.sprint.sprintIntervalMs==initial,"Escape did not cancel in place");
+    SendMessageW(number,BM_CLICK,0,0);edit=requiredRow(options,editRow);SetWindowTextW(edit,L"220");
+    SetFocus(number);dispatchFor(35);
+    require(!IsWindow(edit) && state.options.sprint.sprintIntervalMs==220,"focus loss did not commit in place");
+    hover(root,203);
+    auto rule=requiredRow(options,int(OptionId::PickupRules));SendMessageW(rule,BM_CLICK,0,0);edit=requiredRow(options,editRow);
+    SetWindowTextW(edit,L"鉱石\r\n晨花");
+    SendMessageW(edit,WM_IME_STARTCOMPOSITION,0,0);SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);
+    require(IsWindow(edit) && !state.textChanges,"IME conversion Enter prematurely submitted");
+    SendMessageW(edit,WM_IME_ENDCOMPOSITION,0,0);SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);
+    require(!IsWindow(edit) && state.textChanges==1 && *state.options.text(OptionId::PickupRules)==L"鉱石\n晨花","IME text did not survive commit");
+    SendDlgItemMessageW(root,firstPageId,BM_CLICK,0,0);
+    hover(root,firstDailyId+2);options=visibleSubmenu();
+    hover(options,int(OptionId::CommissionStage));auto groups=FindWindowW(L"OkApTaskChoices",nullptr);
+    require(groups && GetWindow(groups,GW_OWNER)==options && GetDlgItem(options,int(OptionId::CommissionStage)),"choice hover hid its parent");
+    hover(groups,1600);auto values=FindWindowW(L"OkApTaskChoiceGroup",nullptr);
+    require(values && GetWindow(values,GW_OWNER)==groups && GetDlgItem(groups,1600) && GetDlgItem(values,1500),"second hover did not open group values");
+    SendMessageW(root,WM_ACTIVATE,WA_INACTIVE,reinterpret_cast<LPARAM>(values));trayForegroundChanged(values,GetTickCount());
+    dispatchHoverTimers(120);require(IsWindowVisible(values),"transition into descendant closed the popup");
+    SendDlgItemMessageW(values,1500,WM_KEYDOWN,VK_LEFT,0);
+    require(!IsWindow(values) && IsWindowVisible(groups),"Left did not return one level");
+    hideTrayPanel();state={};
+    state.commands.installedComponents=0;
+    require(showTrayPanel(host,{350,300},state.tasks,L"ok-ap",true,state.options,nullptr,state.commands),"show without components");
+    root=trayPanelWindow();auto combat=requiredRow(root,206);
+    SendMessageW(combat,BM_CLICK,0,0);SendMessageW(combat,WM_KEYDOWN,VK_SPACE,0);
+    require(!state.tasks.combat && !state.toggles,"missing task started from mouse or keyboard");
+    hideTrayPanel();state={};
+}
+
+struct EmbeddedAccounts {
+    std::wstring selected=L"松露", added;
+    static bool children(void* data,int row,std::vector<TrayDetailRow>& out){
+        auto& model=*static_cast<EmbeddedAccounts*>(data);
+        if(row==kAccountsRow){
+            out={{4001,TrayRowKind::branch,L"账号",model.selected,{}},{4002,TrayRowKind::text,L"新增账号",{},{}},
+                 {4003,TrayRowKind::branch,L"家园每日",L"继承",{}}};
+        }else if(row==4001){
+            out={{4010,TrayRowKind::choice,L"松露",{}, {},model.selected==L"松露"},
+                 {4011,TrayRowKind::choice,L"小花",{}, {},model.selected==L"小花"}};
+        }else if(row==4003)out={{4020,TrayRowKind::choice,L"继承",{},{},true},{4021,TrayRowKind::choice,L"开启",{},{}},{4022,TrayRowKind::choice,L"关闭",{},{}}};
+        else return false;
+        return true;
+    }
+    static bool activate(void* data,int id){
+        auto& m=*static_cast<EmbeddedAccounts*>(data);
+        if(id!=4010 && id!=4011)return false;
+        m.selected=id==4010?L"松露":L"小花";return true;
+    }
+    static bool commit(void* data,int id,const std::wstring& name,std::wstring& error) {
+        if(id!=4002 || name.empty() || name==L"bad"){error=L"用户名无效";return false;}
+        static_cast<EmbeddedAccounts*>(data)->added=name;return true;
+    }
+};
+void testEmbeddedRows(HWND host,TestHost& state) {
+    EmbeddedAccounts data;
+    setTrayMenuProvider({&data,EmbeddedAccounts::children,EmbeddedAccounts::activate,EmbeddedAccounts::commit});
+    state={};state.pinned=true;
+    require(showTrayPanel(host,{380,320},state.tasks,L"ok-ap",true,state.options,nullptr,state.commands) &&
+            showTrayManagementRow(kAccountsRow),"open account rows in existing tray");
+    auto options=visibleSubmenu();
+    SendMessageW(requiredRow(options,4001),WM_MOUSEMOVE,0,MAKELPARAM(5,7));dispatchHoverTimers(180);
+    auto list=FindWindowW(L"OkApTaskChoices",nullptr);
+    require(list && GetWindow(list,GW_OWNER)==options && !FindWindowW(L"OkApAccountManager",nullptr),"account selector opened a separate form");
+    SendMessageW(requiredRow(list,4011),BM_CLICK,0,0);
+    require(data.selected==L"小花" && visibleSubmenu()==options && !IsWindow(list),"provider choice lost its parent");
+    SendMessageW(requiredRow(options,4002),BM_CLICK,0,0);
+    auto edit=requiredRow(options,editRow);SetWindowTextW(edit,L"bad");SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);
+    require(IsWindow(edit) && data.added.empty(),"provider accepted an invalid name");
+    SetWindowTextW(edit,L"新しい名前");SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);dispatchFor(30);
+    require(data.added==L"新しい名前" && visibleSubmenu()==options && !IsWindow(edit),"provider text was not committed in place");
+    hideTrayPanel();setTrayMenuProvider({});state={};
 }
 
 void testScopedReset(HWND host, TestHost& state) {
@@ -770,6 +856,8 @@ DWORD WINAPI testThread(void* desktop) {
         require(host && other, "failed to create test windows");
         ShowWindow(other, SW_SHOWNOACTIVATE);
         testRowDensity(host);
+        testHoverCascadeAndInline(host,state);
+        testEmbeddedRows(host,state);
         testTaskSubmenus(host, state);
         testCategoriesAndChoices(host, state);
         exercise(host, other, state);

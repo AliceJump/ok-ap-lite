@@ -146,6 +146,7 @@ StartOptions parseArgs(int count, const wchar_t* const* args) {
             } else if (arg == L"--headless") options.headless = true;
             else if (arg == L"--exit") options.exitAfter = true;
             else if (arg == L"--debug") options.debug = true;
+            else if (arg == L"--paused") options.startPaused = true;
             else if (arg == L"--help") options.help = true;
             else options.valid = false;
             continue;
@@ -178,7 +179,8 @@ StartOptions parseArgs(int count, const wchar_t* const* args) {
     if (!options.help && ((options.exitAfter && !options.job && !options.triggerId) ||
                           (hasTimeout && !options.job)))
         options.valid = false;
-    if ((options.listComponents && !options.installComponent.empty()) ||
+    if ((options.startPaused && (options.headless || selector || options.listComponents || !options.installComponent.empty())) ||
+        (options.listComponents && !options.installComponent.empty()) ||
         ((options.listComponents || !options.installComponent.empty()) && (selector || options.exitAfter || hasTimeout)) ||
         (!options.packageDirectory.empty() && options.installComponent.empty()))
         options.valid = false;
@@ -200,6 +202,7 @@ StartOptions readCommandLine(const wchar_t* tail) {
 void showUsage(bool error,bool headless) {
     std::wstring message=(error ? std::wstring(i18n::tr(L"参数无效。"))+L"\r\n\r\n" : std::wstring{})+
         L"ok-ap-tray.exe [-t <TASK>] [-e] [-h] [--debug] [--timeout-hours N]\r\n"
+        L"ok-ap-tray.exe [--paused]\r\n"
         L"ok-ap-tray.exe --list-components\r\n"
         L"ok-ap-tray.exe --install-component <ID> [--package-dir <DIR>]\r\n\r\n";
     auto line=[&](const wchar_t* flag,const wchar_t* label){

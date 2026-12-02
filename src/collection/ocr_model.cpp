@@ -57,11 +57,11 @@ struct Tensor {
             api->ReleaseValue(value);
     }
 };
-struct Stopped {};
-void checkStopped(const std::atomic<std::uint64_t>& generation, std::uint64_t job) {
-    if (generation.load(std::memory_order_acquire) != job)
-        throw Stopped{};
-}
+struct Request {
+    const std::atomic<std::uint64_t>& generation;
+    std::uint64_t id;
+    bool stopped() const { return generation.load(std::memory_order_acquire) != id; }
+};
 } // namespace
 
 struct OcrModel::State {
@@ -146,16 +146,22 @@ struct OcrModel::State {
         if (env)
             api->ReleaseEnv(env);
     }
-    Tensor run(OrtSession* session, std::vector<float>& input, int w, int h) {
+    Tensor run(OrtSession* session, std::vector<float>& input, int w, int h, const Request& request) {
         const int64_t dims[]{1, 3, h, w};
         Tensor source(api), out(api);
+        if (request.stopped()) return out;
         check(api->CreateTensorWithDataAsOrtValue(memory, input.data(), input.size() * sizeof(float), dims, 4,
                                                   ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &source.value));
         const auto index = session == detection ? 0u : 1u;
         const char* inName = inputNames[index].c_str();
         const char* outName = outputNames[index].c_str();
         const OrtValue* in = source.value;
-        check(api->Run(session, control, &inName, &in, 1, &outName, 1, &out.value));
+        auto* status = api->Run(session, control, &inName, &in, 1, &outName, 1, &out.value);
+        if (request.stopped()) {
+            if (status) api->ReleaseStatus(status);
+            return Tensor(api);
+        }
+        check(status);
         OrtTensorTypeAndShapeInfo* infoRaw{};
         check(api->GetTensorTypeAndShape(out.value, &infoRaw));
         std::unique_ptr<OrtTensorTypeAndShapeInfo, decltype(api->ReleaseTensorTypeAndShapeInfo)> info(
@@ -167,27 +173,30 @@ struct OcrModel::State {
         check(api->GetTensorMutableData(out.value, reinterpret_cast<void**>(&out.data)));
         return out;
     }
-    std::vector<TextBox> boxes(Image source) {
+    std::vector<TextBox> boxes(Image source, const Request& request) {
         const int sw = source.rect.w, sh = source.rect.h;
         const double scale = std::min(1., 960. / std::max(sw, sh));
         const int w = std::max(32, static_cast<int>(std::nearbyint(static_cast<int>(sw * scale) / 32.)) * 32);
         const int h = std::max(32, static_cast<int>(std::nearbyint(static_cast<int>(sh * scale) / 32.)) * 32);
         std::vector<float> image(3 * w * h);
         constexpr double means[]{.485, .456, .406}, deviations[]{.229, .224, .225};
-        for (int y = 0; y < h; ++y)
+        for (int y = 0; y < h; ++y) {
+            if (request.stopped()) return {};
             for (int x = 0; x < w; ++x) {
                 auto pixel = interpolate(source, (x + .5) * sw / w - .5, (y + .5) * sh / h - .5);
                 for (int c = 0; c < 3; ++c)
                     image[(c * h + y) * w + x] =
                         static_cast<float>((((pixel >> (8 * c)) & 255) / 255. - means[c]) / deviations[c]);
             }
-        auto out = run(detection, image, w, h);
+        }
+        auto out = run(detection, image, w, h, request);
+        if (!out.value) return {};
         if (out.shape.size() != 4 || out.shape[0] != 1 || out.shape[1] != 1 || out.shape[2] < 1 ||
             out.shape[3] < 1 || out.shape[2] > 4096 || out.shape[3] > 4096)
             throw std::runtime_error("Unexpected OCR detector output shape");
         return textBoxes(out.data, static_cast<int>(out.shape[3]), static_cast<int>(out.shape[2]), sw, sh);
     }
-    OcrLine readLine(Image source, const TextBox& box) {
+    OcrLine readLine(Image source, const TextBox& box, const Request& request) {
         const auto& p = box.corners;
         auto length = [](OcrPoint a, OcrPoint b) { return std::hypot(a.x - b.x, a.y - b.y); };
         const int cropW = std::max(1, static_cast<int>(std::max(length(p[0], p[1]), length(p[2], p[3]))));
@@ -199,7 +208,8 @@ struct OcrModel::State {
         if (w > 16384)
             return {};
         std::vector<float> image(3 * w * h);
-        for (int y = 0; y < h; ++y)
+        for (int y = 0; y < h; ++y) {
+            if (request.stopped()) return {};
             for (int x = 0; x < actualW; ++x) {
                 // Rectify the rotated DB rectangle before CTC recognition. A
                 // vertical crop is rotated counter-clockwise, as in PaddleOCR.
@@ -213,7 +223,9 @@ struct OcrModel::State {
                 for (int c = 0; c < 3; ++c)
                     image[(c * h + y) * w + x] = static_cast<float>(((px >> (c * 8)) & 255) / 127.5 - 1);
             }
-        auto out = run(recognition, image, w, h);
+        }
+        auto out = run(recognition, image, w, h, request);
+        if (!out.value) return {};
         if (out.shape.size() != 3 || out.shape[0] != 1 || out.shape[1] <= 0 ||
             out.shape[2] != static_cast<int64_t>(dict.size()))
             throw std::runtime_error("OCR dictionary/model mismatch");
@@ -256,44 +268,44 @@ void OcrModel::cancel() {
 OcrResult OcrModel::recognize(Image source, double scale, const std::atomic<std::uint64_t>& generation,
                               std::uint64_t job) {
     auto& s = *state_;
-    try {
-        {
-            std::lock_guard<std::mutex> guard(s.controlLock);
-            checkStopped(generation, job);
-            s.check(s.api->RunOptionsUnsetTerminate(s.control));
-        }
-        if (!source || !std::isfinite(scale) || scale <= 0 || source.stride < source.rect.w ||
-            source.rect.w < 1 || source.rect.h < 1 || scale * std::max(source.rect.w, source.rect.h) > 16384)
-            return {};
-        const auto original = source.rect;
-        std::vector<Pixel> resized;
-        source.rect.x = source.rect.y = 0;
-        if (scale != 1) {
-            const int w = std::max(1, static_cast<int>(std::nearbyint(original.w * scale)));
-            const int h = std::max(1, static_cast<int>(std::nearbyint(original.h * scale)));
-            resized.resize(static_cast<std::size_t>(w) * h);
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                    resized[y * w + x] =
-                        interpolate(source, (x + .5) * original.w / w - .5, (y + .5) * original.h / h - .5);
-            source = {resized.data(), w, {0, 0, w, h}};
-        }
-        auto boxes = s.boxes(source);
-        OcrResult result{OcrStatus::ready, {}};
-        for (const auto& box : boxes) {
-            checkStopped(generation, job);
-            auto line = s.readLine(source, box);
-            if (line.text.empty() || line.confidence < .5)
-                continue;
-            line.box = {original.x + static_cast<int>(std::nearbyint(line.box.x / scale)),
-                        original.y + static_cast<int>(std::nearbyint(line.box.y / scale)),
-                        static_cast<int>(std::nearbyint(line.box.w / scale)),
-                        static_cast<int>(std::nearbyint(line.box.h / scale))};
-            result.lines.push_back(std::move(line));
-        }
-        return result;
-    } catch (const Stopped&) {
-        return {OcrStatus::pending, {}};
+    const Request request{generation, job};
+    {
+        std::lock_guard<std::mutex> guard(s.controlLock);
+        if (request.stopped()) return {OcrStatus::pending, {}};
+        s.check(s.api->RunOptionsUnsetTerminate(s.control));
     }
+    if (!source || !std::isfinite(scale) || scale <= 0 || source.stride < source.rect.w ||
+        source.rect.w < 1 || source.rect.h < 1 || scale * std::max(source.rect.w, source.rect.h) > 16384)
+        return {};
+    const auto original = source.rect;
+    std::vector<Pixel> resized;
+    source.rect.x = source.rect.y = 0;
+    if (scale != 1) {
+        const int w = std::max(1, static_cast<int>(std::nearbyint(original.w * scale)));
+        const int h = std::max(1, static_cast<int>(std::nearbyint(original.h * scale)));
+        resized.resize(static_cast<std::size_t>(w) * h);
+        for (int y = 0; y < h; ++y) {
+            if (request.stopped()) return {OcrStatus::pending, {}};
+            for (int x = 0; x < w; ++x)
+                resized[y * w + x] =
+                    interpolate(source, (x + .5) * original.w / w - .5, (y + .5) * original.h / h - .5);
+        }
+        source = {resized.data(), w, {0, 0, w, h}};
+    }
+    auto boxes = s.boxes(source, request);
+    OcrResult result{OcrStatus::ready, {}};
+    for (const auto& box : boxes) {
+        if (request.stopped()) return {OcrStatus::pending, {}};
+        auto line = s.readLine(source, box, request);
+        if (line.text.empty() || line.confidence < .5)
+            continue;
+        line.box = {original.x + static_cast<int>(std::nearbyint(line.box.x / scale)),
+                    original.y + static_cast<int>(std::nearbyint(line.box.y / scale)),
+                    static_cast<int>(std::nearbyint(line.box.w / scale)),
+                    static_cast<int>(std::nearbyint(line.box.h / scale))};
+        result.lines.push_back(std::move(line));
+    }
+    if (request.stopped()) return {OcrStatus::pending, {}};
+    return result;
 }
 } // namespace lite::collection

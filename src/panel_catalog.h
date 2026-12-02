@@ -27,6 +27,9 @@ inline constexpr PageItem management[]{
     {kExportLogsRow,L"导出日志",L"将本地诊断日志和截图导出到 ZIP 文件。",TaskGroup::none},
     {kGeneralRow,L"通用设置",L"调整游戏语言与 UID 遮挡。",TaskGroup::general}
 };
+inline bool compactManager(int id) {
+    return id==kComponentsRow || id==kAccountsRow || id==kCharactersRow || id==kScheduleRow;
+}
 inline constexpr PageItem debugManagement[]{
     {kTemplateShotRow,L"模板截图",L"保存可用于模板标注的游戏原始尺寸截图。",TaskGroup::none},
     {kTemplateEditorRow,L"模板标注",L"在截图上编辑命名框、保存 COCO 标注并导出识别模板。",TaskGroup::none},

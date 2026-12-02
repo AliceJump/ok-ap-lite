@@ -1,10 +1,9 @@
 #pragma once
-#include "tray_panel.h"
+#include "task_options.h"
 #include <optional>
+#include <string>
 
 namespace lite {
-std::optional<int> editOptionNumber(HWND owner, const OptionSpec& spec, int current);
-using TextValidator = std::optional<std::wstring> (*)(const std::wstring&);
-std::optional<std::wstring> editOptionText(HWND owner, const OptionSpec& spec, const std::wstring& current,
-                                           TextValidator validate = nullptr,bool readOnly=false);
+std::optional<int> parseOptionNumber(const OptionSpec& spec, const wchar_t* text);
+std::wstring optionTextLineEndings(const std::wstring& value, bool windows);
 } // namespace lite

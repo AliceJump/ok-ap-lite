@@ -10,5 +10,4 @@ struct ExportResult {
     std::wstring error;
 };
 ExportResult exportLogs(const std::filesystem::path& dataRoot, const std::filesystem::path& destination);
-std::filesystem::path defaultLogArchive();
 } // namespace lite::diagnostics

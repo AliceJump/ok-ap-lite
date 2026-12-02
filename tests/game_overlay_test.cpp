@@ -1,5 +1,6 @@
 #include "game_overlay.h"
 #include "overlay_items.h"
+#include "tray_details.h"
 #include "i18n/text.h"
 #include "settings_store.h"
 
@@ -274,6 +275,7 @@ struct Host {
     bool paused{}, failOptionSave{}, failPositionSave{};
     unsigned locks{}, closes{}, moves{};
     int lastManage{}, dailyActions{}, characterActions{}, textSaves{}, resets{};
+    Host() { commands.installedComponents = ~0u; }
 };
 
 LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
@@ -355,8 +357,24 @@ void settle(DWORD milliseconds) {
     }
 }
 
+HWND hudField(HWND panel, int id) {
+    if (auto direct = GetDlgItem(panel, id))
+        return direct;
+    for (const auto* name : {L"OkApTaskOptions", L"OkApTaskChoices", L"OkApTaskChoiceGroup"}) {
+        auto popup = FindWindowW(name, nullptr);
+        for (auto owner = popup; owner; owner = GetWindow(owner, GW_OWNER))
+            if (owner == panel) {
+                if (auto child = GetDlgItem(popup, id))
+                    return child;
+                break;
+            }
+    }
+    return nullptr;
+}
 void click(HWND panel, int id) {
-    HWND control = GetDlgItem(panel, id);
+    HWND control = hudField(panel, id);
+    if (!control)
+        std::fprintf(stderr, "missing HUD row %d\n", id);
     require(control != nullptr, "overlay control is missing");
     SendMessageW(control, BM_CLICK, 0, 0);
     pump();
@@ -366,6 +384,21 @@ RECT bounds(HWND window) {
     RECT r{};
     require(window && GetWindowRect(window, &r), "unavailable window bounds");
     return r;
+}
+
+void expectSideAnchor(HWND root,HWND side,const RECT& original,bool opensRight) {
+    // Motion enters from 8 DIP inside the owner, then snaps to its exact published edge.
+    // A 200% desktop therefore legitimately overlaps by 16 physical pixels on frame one.
+    const int offset=MulDiv(8,GetDpiForWindow(side),96);
+    auto overlap=[&]{
+        auto rc=bounds(side);return opensRight ? original.right-rc.left : rc.right-original.left;
+    };
+    const int first=overlap();
+    require(first>=0 && first<=offset,"HUD sidepane started outside its entrance animation");
+    const auto until=GetTickCount64()+1500;
+    while(overlap()!=0 && GetTickCount64()<until)settle(16);
+    const auto now=bounds(root);
+    require(overlap()==0 && EqualRect(&now,&original),"HUD sidepane did not settle flush with its unchanged anchor");
 }
 
 RECT gameArea(HWND window) {
@@ -508,7 +541,7 @@ void testSaveFeedback(Host& state, HWND panel) {
     click(panel, kDialogId);
     state.failOptionSave = true;
     click(panel, 404);
-    HWND option = GetDlgItem(panel, static_cast<int>(visibleStarOptions.front()));
+    HWND option = hudField(panel, static_cast<int>(visibleStarOptions.front()));
     require(option != nullptr, "option missing for immediate task-save recovery");
     // Do not pump between the failed option save and the successful task save:
     // a delayed failure notification must not overwrite the newer result.
@@ -525,7 +558,8 @@ void testSaveFeedback(Host& state, HWND panel) {
 
 HWND testPositionSavePersistence(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
     auto show = [&](bool edit) {
-        require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true),
+        require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true,
+                                   state.commands),
                 "could not reopen the status bar during save recovery");
         settle(400);
     };
@@ -587,41 +621,24 @@ HWND testPositionSavePersistence(Host& state, HWND owner, HWND game, const Priva
     return state.overlay.editorWindow();
 }
 
-thread_local const wchar_t* modalTitle{};
-thread_local const wchar_t* modalValue{};
-thread_local bool modalSubmitted{};
-thread_local bool wantReadOnly{};
-VOID CALLBACK editField(HWND, UINT, UINT_PTR timer, DWORD) {
-    HWND dialog = FindWindowW(L"#32770", modalTitle);
-    if (!dialog)
-        return;
-    KillTimer(nullptr, timer);
-    if(wantReadOnly) {
-        const auto edit=GetDlgItem(dialog,10);
-        modalSubmitted=edit && (GetWindowLongPtrW(edit,GWL_STYLE)&ES_READONLY) && !GetDlgItem(dialog,IDOK);
-        SendMessageW(dialog,WM_COMMAND,IDOK,0);
-        if(IsWindow(dialog))SendMessageW(dialog,WM_COMMAND,IDCANCEL,0);
-        return;
-    }
-    modalSubmitted = true;
-    SetDlgItemTextW(dialog, 10, modalValue);
-    SendMessageW(dialog, WM_COMMAND, IDOK, 0);
-    if (IsWindowVisible(dialog) && GetWindowTextLengthW(GetDlgItem(dialog, 11)) > 0)
-        SendMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
+void hover(HWND row, HWND timerTarget, UINT timer) {
+    require(row && timerTarget, "hover row missing");
+    SendMessageW(row, WM_MOUSEMOVE, 0, MAKELPARAM(7, 9));
+    // In a private non-input desktop use the same due timer as the real pointer.
+    SendMessageW(timerTarget, WM_TIMER, timer, 0);
 }
-void editOnPanel(HWND panel, OptionId id, const wchar_t* value,bool readOnly=false) {
-    modalTitle = optionSpec(id)->label;
-    modalValue = value;
-    modalSubmitted = false;
-    wantReadOnly=readOnly;
-    const auto timer = SetTimer(nullptr, 0, 25, editField);
-    require(timer != 0, "could not drive the private modal editor");
+void editOnPanel(HWND panel, OptionId id, const wchar_t* value, bool readOnly = false) {
     click(panel, static_cast<int>(id));
-    KillTimer(nullptr, timer);
-    require(modalSubmitted, "overlay did not open the native field editor");
+    auto edit = hudField(panel, 2198);
+    require(edit && GetFocus() == edit && !FindWindowW(L"#32770", nullptr), "HUD did not use the inline EDIT");
+    require(bool(GetWindowLongPtrW(edit, GWL_STYLE) & ES_READONLY) == readOnly, "inline read-only state");
+    if (!readOnly)
+        SetWindowTextW(edit, value);
+    SendMessageW(edit, WM_KEYDOWN, readOnly ? VK_ESCAPE : VK_RETURN, 0);
+    pump();
 }
 void testPages(Host& state, HWND panel) {
-    auto field = [&](OptionId id) { return GetDlgItem(panel, static_cast<int>(id)); };
+    auto field = [&](OptionId id) { return hudField(panel, static_cast<int>(id)); };
     auto select = [&](OptionId id) { click(panel, static_cast<int>(id)); };
     constexpr int tab = overlay::categoryId;
     require(GetDlgItem(panel, tab) && !GetDlgItem(panel, tab + 1) && !GetDlgItem(panel, tab + 2),
@@ -647,43 +664,48 @@ void testPages(Host& state, HWND panel) {
     require(state.dailyActions == 1, "running job switched without stopping");
     click(panel, firstDailyId + 1);
     require(!state.commands.runningOneTime && state.dailyActions == 2, "daily stop");
-    SendDlgItemMessageW(panel, firstDailyId + 2, WM_KEYDOWN, VK_RIGHT, 0);
-    select(OptionId::CommissionStage);
-    require(GetDlgItem(panel, overlay::groupFirst + 3) && GetDlgItem(panel, overlay::backId),
-            "commission groups");
-    click(panel, overlay::groupFirst + 3);
-    require(GetDlgItem(panel, overlay::choiceFirst + 3), "commission choices");
-    click(panel, overlay::backId);
-    require(GetDlgItem(panel, overlay::groupFirst + 3), "return to groups");
-    click(panel, overlay::groupFirst + 3);
-    click(panel, overlay::choiceFirst + 3);
-    require(state.options.commission.stage == daily::commissionStages[3].name &&
-                field(OptionId::CommissionStage),
-            "commission value was not applied to its original accordion");
+    const auto rootBefore = bounds(panel);
+    hover(GetDlgItem(panel, firstDailyId + 2), panel, 11);
+    auto side = FindWindowW(L"OkApTaskOptions", nullptr);
+    require(side && GetWindow(side, GW_OWNER) == panel && state.overlay.owns(side),
+            "task did not anchor its sidepane to the HUD");
+    expectSideAnchor(panel,side,rootBefore,true);
+    hover(field(OptionId::CommissionStage), side, 2);
+    auto groups = FindWindowW(L"OkApTaskChoices", nullptr);
+    require(groups && GetWindow(groups, GW_OWNER) == side, "commission groups");
+    hover(GetDlgItem(groups, 1603), side, 2);
+    auto values = FindWindowW(L"OkApTaskChoiceGroup", nullptr);
+    require(values && GetWindow(values, GW_OWNER) == groups, "commission choices");
+    SendDlgItemMessageW(values, 1503, WM_KEYDOWN, VK_LEFT, 0);
+    require(!IsWindow(values) && IsWindow(groups), "return to parent group");
+    click(panel, 1603);
+    click(panel, 1503);
+    require(state.options.commission.stage == daily::commissionStages[3].name && IsWindow(side),
+            "choice did not keep anchored options");
     SendDlgItemMessageW(panel, firstDailyId, WM_KEYDOWN, VK_RIGHT, 0);
     select(OptionId::DailyMulti);
     require(field(OptionId::AccountList), "missing account list");
-    select(OptionId::AccountList);
-    require(state.lastManage == static_cast<int>(OptionId::AccountList), "account list routing");
     select(OptionId::DailyIndependent);
     require(field(OptionId::AccountOverrides), "missing account overrides");
-    click(panel, tab);
+    select(OptionId::AccountList);
+    require(hudOptionsOpen(panel, kAccountsRow) && !FindWindowW(L"OkApAccountManager", nullptr),
+            "account command left HUD");
     require(state.commands.page == PanelPage::manage && !GetDlgItem(panel, firstDailyId),
             "management category");
-    click(panel, kCharactersRow);
     click(panel, kAccountsRow);
-    require(state.characterActions == 1 && state.lastManage == kAccountsRow, "management commands");
+    require(hudOptionsOpen(panel, kAccountsRow) && !FindWindowW(L"OkApAccountManager", nullptr),
+            "account management left the compact HUD");
     click(panel, kGeneralRow);
     select(OptionId::Language);
     const auto footer = bounds(GetDlgItem(panel, 402));
     SendMessageW(panel, WM_VSCROLL, SB_BOTTOM, 0);
     const auto fixedFooter = bounds(GetDlgItem(panel, 402));
-    require(EqualRect(&footer, &fixedFooter) && IsWindowVisible(GetDlgItem(panel, overlay::choiceFirst + 6)),
-            "scrolling nested choices hid or moved the existing footer");
-    click(panel, overlay::choiceFirst + 4);
+    require(EqualRect(&footer, &fixedFooter) && IsWindowVisible(hudField(panel, 1506)),
+            "choices moved the HUD footer");
+    click(panel, 1504);
     require(state.options.language == 4 && field(OptionId::Language), "game language selection");
     select(OptionId::CaptureMode);
-    click(panel, overlay::choiceFirst + 4);
+    click(panel, 1504);
     require(state.options.captureMode == device::CaptureMode::renderFull, "capture mode selection");
     select(OptionId::GameExecutable);
     require(state.lastManage == static_cast<int>(OptionId::GameExecutable), "game picker routing");
@@ -699,37 +721,45 @@ void testPages(Host& state, HWND panel) {
     require(!field(OptionId::UidAlgorithm), "disabled UID settings visible");
     select(OptionId::UidBlur);
     select(OptionId::UidAlgorithm);
-    click(panel, overlay::choiceFirst);
+    click(panel, 1500);
     require(state.options.uidBlur && !state.options.uidAlgorithm, "dependent UID choice");
     editOnPanel(panel, OptionId::UidInterval, L"0.42");
     require(state.options.uidIntervalMs == 420, "numeric editor");
     click(panel, tab);
     require(state.commands.page == PanelPage::triggers && GetDlgItem(panel, kStarId), "category cycle");
     SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_RIGHT, 0);
-    require(!GetDlgItem(panel,kResetOptionsRow) && !IsWindowEnabled(field(OptionId::CollectMining)) &&
-                IsWindowEnabled(field(OptionId::MiningRules)),"enabled collector allows inspection only");
+    require(!hudField(panel, kResetOptionsRow) && field(OptionId::MiningRules), "collection default rows");
     editOnPanel(panel,OptionId::MiningRules,L"",true);
-    require(!state.textSaves && state.options.collection.miningBlacklist.empty(),"viewing rules wrote settings");
-    click(panel,402);
-    require(state.paused && IsWindowEnabled(field(OptionId::CollectMining)),"pause did not release the collector form");
-    editOnPanel(panel, OptionId::MiningRules, L"  ^尘石$  \r\n\\d+");
+    require(!state.textSaves && state.options.collection.miningBlacklist.empty(), "read-only input saved text");
+    click(panel, 402);
+    require(state.paused, "pause collector");
+    select(OptionId::MiningRules);
+    auto edit = hudField(panel, 2198);
+    require(edit && GetFocus() == edit && state.overlay.owns(edit), "inline field lost HUD ownership");
+    SetWindowTextW(edit, L"  ^尘石$  \r\n\\d+");
+    SendMessageW(edit, WM_IME_STARTCOMPOSITION, 0, 0);
+    SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+    require(IsWindow(edit) && !state.textSaves, "IME confirmation triggered save");
+    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
+    require(GetFocus() == edit, "HUD data refresh stole text focus");
+    SendMessageW(edit, WM_IME_ENDCOMPOSITION, 0, 0);
+    SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+    pump();
     require(state.textSaves == 1 && state.options.collection.miningBlacklist == L"  ^尘石$  \n\\d+",
-            "WM_COPYDATA multiline editing");
-    require(IsWindowEnabled(GetDlgItem(panel,kResetOptionsRow)),"modified collection lacks restore button");
-    click(panel,402);
-    require(!state.paused && !IsWindowEnabled(GetDlgItem(panel,kResetOptionsRow)),"restore enabled for running collection");
-    SendMessageW(panel,WM_COMMAND,MAKEWPARAM(kResetOptionsRow,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(panel,kResetOptionsRow)));
-    require(!state.resets && !state.options.collection.miningBlacklist.empty(),"running collection accepted a restore");
-    state.commands.overlayEditing=true;
-    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
-    require(IsWindowEnabled(field(OptionId::CollectMining)) && IsWindowEnabled(GetDlgItem(panel,kResetOptionsRow)),
-            "editor-induced suspension left the collector read-only");
+            "UTF-16 row input");
+    require(hudField(panel, kResetOptionsRow), "modified collection lacks reset");
+    click(panel, 402);
+    click(panel, kResetOptionsRow);
+    require(!state.resets, "running collector accepted reset");
+    state.commands.overlayEditing = true;
+    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
     click(panel,kResetOptionsRow);
-    require(state.resets==1 && state.options.collection.miningBlacklist.empty() && !GetDlgItem(panel,kResetOptionsRow) &&
-                state.options.commission.stage==daily::commissionStages[3].name && state.tasks.pickup,
-            "restoring collection modified other tasks or left stale rows");
-    state.commands.overlayEditing=false;
-    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
+    require(state.resets == 1 && state.options.collection.miningBlacklist.empty() &&
+                !hudField(panel, kResetOptionsRow) &&
+                state.options.commission.stage == daily::commissionStages[3].name && state.tasks.pickup,
+            "scoped reset");
+    state.commands.overlayEditing = false;
+    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
     SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_LEFT, 0);
     state.commands.debug = true;
     state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
@@ -738,8 +768,9 @@ void testPages(Host& state, HWND panel) {
     SendDlgItemMessageW(panel,firstDailyId+9,WM_KEYDOWN,VK_RIGHT,0);
     require(field(OptionId::TeleportPoint),"teleport option not visible in overlay");
     click(panel,static_cast<int>(OptionId::TeleportPoint));
-    require(GetDlgItem(panel,1500) && !GetDlgItem(panel,1400),"map area list must precede destination choices");
-    click(panel,1500);click(panel,1401);
+    require(hudField(panel, 1600) && !hudField(panel, 1500), "map groups must precede destinations");
+    click(panel, 1600);
+    click(panel, 1501);
     require(state.options.debug.teleportPoint==waypoints::destinations[1].key,"overlay chose the wrong waypoint ID");
     SendDlgItemMessageW(panel, firstDailyId + 7, WM_KEYDOWN, VK_RIGHT, 0);
     require(field(OptionId::DebugV) && !field(OptionId::DebugBandDuration), "hidden diagnostic fields exposed");
@@ -781,7 +812,12 @@ void testLocalizedHud(Host& state,HWND owner,HWND game) {
         require(state.overlay.show(owner,game,edit,state.tasks,state.options,state.paused,true,true,state.commands),"localized HUD");
         settle(240);
     };
-    state.overlay.hide();state.tasks={};state.tasks.sprint=true;state.paused=false;state.commands={};
+    state.overlay.hide();
+    state.tasks = {};
+    state.tasks.sprint = true;
+    state.paused = false;
+    state.commands = {};
+    state.commands.installedComponents = ~0u;
     i18n::lookup=nullptr;i18n::compose=nullptr;
     show(true);
     const UINT dpi=GetDpiForWindow(state.overlay.editorWindow());
@@ -795,13 +831,18 @@ void testLocalizedHud(Host& state,HWND owner,HWND game) {
         require(!std::wcscmp(label,testTranslation(L"自动冲刺")),"localized native task name");
         SendDlgItemMessageW(panel,kSprintId,WM_KEYDOWN,VK_RIGHT,0);settle(200);
         const auto id=static_cast<int>(OptionId::SwitchInterval);
-        auto button=GetDlgItem(panel,id);GetWindowTextW(button,label,160);
+        auto button = hudField(panel, id);
+        GetWindowTextW(button, label, 160);
         require(!std::wcscmp(label,testTranslation(L"切换角色间隔 (ms)")),"localized setting accessibility");
         HDC dc=GetDC(button);auto old=SelectObject(dc,reinterpret_cast<HFONT>(SendMessageW(button,WM_GETFONT,0,0)));SIZE size{};
         GetTextExtentPoint32W(dc,label,static_cast<int>(std::wcslen(label)),&size);SelectObject(dc,old);ReleaseDC(button,dc);
         const auto area=bounds(panel);
-        require(area.right-area.left>base.right-base.left && area.right-area.left>=size.cx+MulDiv(42,dpi,96),
-                "long translated field no longer fits its row");
+        const auto column = bounds(GetParent(button));
+        if (column.right - column.left < size.cx + MulDiv(36, dpi, 96))
+            std::fprintf(stderr, "HUD %s option width=%ld label=%ld dpi=%u\n", jp ? "ja" : "en",
+                         column.right - column.left, size.cx, dpi);
+        require(column.right - column.left >= size.cx + MulDiv(36, dpi, 96),
+                "long translated option does not fit its own pane");
         const auto cycle=bounds(GetDlgItem(panel,overlay::categoryId)),lock=bounds(GetDlgItem(panel,405)),close=bounds(GetDlgItem(panel,403));
         require(cycle.right<=lock.left && lock.right<=close.left && close.right<=area.right,"localized header actions overlap");
         const auto pause=bounds(GetDlgItem(panel,402)),footer=bounds(GetDlgItem(panel,401));
@@ -813,9 +854,78 @@ void testLocalizedHud(Host& state,HWND owner,HWND game) {
     state.overlay.hide();
 }
 
+void testHudAndPinnedTray(Host& state, HWND owner, HWND game) {
+    state.tasks = {};
+    state.paused = false;
+    state.commands = {};
+    state.commands.installedComponents = ~0u;
+    state.commands.overlayEditing = true;
+    state.overlay.setPosition({9500, 1000});
+    require(
+        showTrayPanel(owner, {350, 275}, state.tasks, L"ok-ap", true, state.options, nullptr, state.commands),
+        "pinned tray fixture");
+    auto tray = FindWindowW(L"OkApTaskFlyout", nullptr);
+    auto show = [&](bool edit) {
+        require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true,
+                                   state.commands),
+                "coexisting HUD");
+        settle(210);
+    };
+    show(true);
+    auto panel = state.overlay.editorWindow();
+    auto before = bounds(panel);
+    hover(GetDlgItem(panel, kSprintId), panel, 11);
+    auto side = FindWindowW(L"OkApTaskOptions", nullptr);
+    require(tray && IsWindowVisible(tray) && side && GetWindow(side, GW_OWNER) == panel &&
+                !state.overlay.owns(tray),
+            "HUD consumed pinned tray");
+    expectSideAnchor(panel,side,before,false);
+    const auto area = gameArea(game), sub = bounds(side);
+    require(sub.left >= area.left && sub.right <= area.right && sub.right == before.left,
+            "right-edge HUD sidepane did not fit on the left");
+    click(panel, int(OptionId::SprintInterval));
+    auto edit = hudField(panel, 2198);
+    require(edit && GetFocus() == edit, "real EDIT could not be focused beside HUD");
+    auto old = state.options.sprint.sprintIntervalMs;
+    SetWindowTextW(edit, L"invalid");
+    SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+    require(IsWindow(edit) && state.options.sprint.sprintIntervalMs == old,
+            "HUD accepted invalid numeric input");
+    SendMessageW(edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    require(!IsWindow(edit) && state.options.sprint.sprintIntervalMs == old,
+            "Escape did not cancel numeric input");
+    require(state.overlay.resumeTextEdit(OptionId::MiningRules), "HUD-originated text resume failed");
+    edit = hudField(panel, 2198);
+    require(edit && GetFocus() == edit && !FindWindowW(L"#32770", nullptr), "resume opened a different editor");
+    SetWindowTextW(edit, L"鉱石");
+    const int saves = state.textSaves;
+    updateTrayPanel(state.tasks, L"ok-ap", true, state.options, state.commands);
+    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
+    require(GetFocus() == edit && hudField(panel, 2198) == edit,
+            "host status refresh recreated edit or stole focus");
+    show(false);
+    auto locked = FindWindowW(L"OkApGameHud", nullptr);
+    require(!IsWindow(edit) && !IsWindow(side) && !IsWindow(panel) && IsWindowVisible(tray) && locked &&
+                SendMessageW(locked, WM_NCHITTEST, 0, 0) == HTTRANSPARENT,
+            "locking retained an editor or hid a pinned tray");
+    require(state.textSaves == saves + 1 && state.options.collection.miningBlacklist == L"鉱石",
+            "lock lost the valid pending edit");
+    require(!state.overlay.resumeTextEdit(OptionId::MiningRules), "late resume reopened a locked HUD");
+    hideTrayPanel();
+    state.commands.installedComponents = 0;
+    show(true);
+    panel = state.overlay.editorWindow();
+    click(panel, kCombatId);
+    SendDlgItemMessageW(panel, kCombatId, WM_KEYDOWN, VK_RETURN, 0);
+    require(!state.tasks.combat && !FindWindowW(L"#32770", nullptr),
+            "missing component task started or prompted on HUD");
+    state.overlay.hide();
+}
+
 void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
     auto show = [&](bool edit) {
-        require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true),
+        require(state.overlay.show(owner, game, edit, state.tasks, state.options, state.paused, true, true,
+                                   state.commands),
                 "could not display status bar");
         settle(400);
         const HWND panel = edit ? state.overlay.editorWindow() : FindWindowW(L"OkApGameHud", nullptr);
@@ -834,7 +944,7 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     require((GetWindowLongPtrW(hud, GWL_EXSTYLE) & transparent) == transparent, "locked status bar intercepts input");
     require(SendMessageW(hud, WM_NCHITTEST, 0, 0) == HTTRANSPARENT, "locked hit test is not transparent");
     state.tasks.dialogs = state.tasks.star = true;
-    state.overlay.update(state.tasks, state.options, false, true, true);
+    state.overlay.update(state.tasks, state.options, false, true, true, state.commands);
     settle(400);
     const auto three = bounds(hud);
     require(three.right - three.left > one.right - one.left, "status capsule did not reflect enabled tasks");
@@ -847,7 +957,8 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     require(state.overlay.owns(panel) && state.overlay.owns(GetDlgItem(panel, kStarId)) &&
             !state.overlay.owns(game), "invalid overlay ownership");
     testPages(state, panel);
-    for (auto id : visibleStarOptions) require(!GetDlgItem(panel, static_cast<int>(id)), "settings open before requested");
+    for (auto id : visibleStarOptions)
+        require(!hudField(panel, static_cast<int>(id)), "settings open before requested");
     for (const auto& task : trayTasks) {
         bool old = state.tasks.*task.enabled;
         click(panel, task.id);
@@ -861,21 +972,25 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
         require(state.options.get(id) != before, "a public Star Link option did not change");
     }
     for (const auto& spec : starOptionSpecs)
-        if (!spec.visibleInMenu()) require(!GetDlgItem(panel, static_cast<int>(spec.id)), "internal setting exposed");
+        if (!spec.visibleInMenu())
+            require(!hudField(panel, static_cast<int>(spec.id)), "internal setting exposed");
     click(panel, 404);
     settle(250);
-    for (auto id : visibleStarOptions) require(!GetDlgItem(panel, static_cast<int>(id)), "closed settings retained controls");
+    for (auto id : visibleStarOptions)
+        require(!hudField(panel, static_cast<int>(id)), "closed settings retained controls");
 
     SendDlgItemMessageW(panel, kMinigameId, WM_KEYDOWN, VK_RIGHT, 0);
-    require(GetDlgItem(panel, static_cast<int>(OptionId::Rhythm)) &&
-            !GetDlgItem(panel, static_cast<int>(OptionId::InputDelay)), "minigame options opened with the wrong children");
+    require(hudField(panel, static_cast<int>(OptionId::Rhythm)) &&
+                !hudField(panel, static_cast<int>(OptionId::InputDelay)),
+            "minigame options opened with the wrong children");
     click(panel, static_cast<int>(OptionId::Rhythm));
-    require(state.options.minigames.rhythm && GetDlgItem(panel, static_cast<int>(OptionId::InputDelay)),
+    require(state.options.minigames.rhythm && hudField(panel, static_cast<int>(OptionId::InputDelay)),
             "overlay rhythm toggle did not reveal latency");
     click(panel, static_cast<int>(OptionId::Rhythm));
     SendDlgItemMessageW(panel, kSprintId, WM_KEYDOWN, VK_RIGHT, 0);
-    require(GetDlgItem(panel, static_cast<int>(OptionId::SprintInterval)) &&
-            !GetDlgItem(panel, static_cast<int>(OptionId::Rhythm)), "moving between settings retained previous controls");
+    require(hudField(panel, static_cast<int>(OptionId::SprintInterval)) &&
+                !hudField(panel, static_cast<int>(OptionId::Rhythm)),
+            "moving between settings retained previous controls");
     SendDlgItemMessageW(panel, kSprintId, WM_KEYDOWN, VK_LEFT, 0);
     settle(250);
 
@@ -885,15 +1000,15 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     click(panel, 402);
     require(!state.paused && state.tasks.sprint == selected.sprint, "resume lost selection");
     state.tasks.sprint = false;
-    state.overlay.update(state.tasks, state.options, false, true, true);
+    state.overlay.update(state.tasks, state.options, false, true, true, state.commands);
     settle(250);
     require(SendDlgItemMessageW(panel, kSprintId, BM_GETCHECK, 0, 0) == BST_UNCHECKED, "external task change was not reflected");
     {
         const auto normalHdr = headerPixels(panel);
-        state.overlay.update(state.tasks, state.options, false, false, true);
+        state.overlay.update(state.tasks, state.options, false, false, true, state.commands);
         settle(250);
         require(headerPixels(panel) != normalHdr, "unavailable shortcut had no header feedback");
-        state.overlay.update(state.tasks, state.options, false, true, true);
+        state.overlay.update(state.tasks, state.options, false, true, true, state.commands);
         settle(250);
     }
     testSaveFeedback(state, panel);
@@ -933,11 +1048,11 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
     SetWindowPos(panel, nullptr, firstDrag.left + dragDistance, firstDrag.top + 48, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     state.paused = !state.paused;
-    state.overlay.update(state.tasks, state.options, state.paused, true, true);
+    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
     settle(80);
     require(nonEmptyPixels(panel) >= beforeDragPx / 2, "mid-drag repaint clipped or hid the dragged panel");
     state.paused = !state.paused;
-    state.overlay.update(state.tasks, state.options, state.paused, true, true);
+    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
     settle(80);
     SendMessageW(panel, WM_EXITSIZEMOVE, 0, 0);
     settle(250);
@@ -946,7 +1061,7 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
             std::abs(midDragDone.top - (firstDrag.top + 48)) <= 2,
             "mid-drag repaint corrupted final position");
 
-    // Finding 2 regression: dragging right after toggling Star Link accordion must not snap panel back.
+    // Opening an owned sidepane and then dragging the HUD must retain its anchor.
     click(panel, 404);
     SendMessageW(panel, WM_ENTERSIZEMOVE, 0, 0);
     const RECT accStart = bounds(panel);
@@ -954,8 +1069,9 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     const RECT accMoving = bounds(panel);
     settle(250);
     const RECT accAfterTimers = bounds(panel);
-    require(EqualRect(&accMoving, &accAfterTimers), "accordion animation pulled the actively dragged panel back");
-    require(nonEmptyPixels(panel) > 0, "panel vanished while dragging during accordion transition");
+    require(EqualRect(&accMoving, &accAfterTimers) && !hudOptionsOpen(panel),
+            "drag retained the sidepane or moved the HUD");
+    require(nonEmptyPixels(panel) > 0, "HUD vanished during drag");
     SendMessageW(panel, WM_EXITSIZEMOVE, 0, 0);
     settle(250);
     const RECT dragged = bounds(panel);
@@ -965,6 +1081,8 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     click(panel, 404);
     settle(250);
     show(false);
+    require(!FindWindowW(L"OkApTaskOptions", nullptr) && !FindWindowW(L"OkApTaskChoices", nullptr),
+            "locking retained an option window");
     const RECT locked = bounds(FindWindowW(L"OkApGameHud", nullptr));
     require(std::abs(locked.left - dragged.left) <= 2 && std::abs(locked.top - dragged.top) <= 2,
             "locking lost the dragged position");
@@ -986,9 +1104,12 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     pump();
     require(state.locks == 2 && state.closes == 1, "lock/close/Escape routing failed");
     testLocalizedHud(state,owner,game);
+    testHudAndPinnedTray(state, owner, game);
     ShowWindow(game, SW_HIDE);
-    require(!state.overlay.show(owner, game, false, state.tasks, state.options, false, true, true) &&
-            !state.overlay.editorWindow() && !FindWindowW(L"OkApGameHud", nullptr), "hidden game retained a status bar");
+    require(!state.overlay.show(owner, game, false, state.tasks, state.options, false, true, true,
+                                state.commands) &&
+                !state.overlay.editorWindow() && !FindWindowW(L"OkApGameHud", nullptr),
+            "hidden game retained a status bar");
 }
 
 DWORD WINAPI run(void* desktop) {

@@ -10,6 +10,8 @@ enum class Page { unknown, main, menu, home, buildings, crafting, pot, restauran
                   material, boss, equipment, mail, shop, activity, pass, login, homeOrder, count };
 
 struct TextHit { std::wstring text; double confidence; Rect box; };
+struct OcrPending {};
+struct OcrUnavailable {};
 
 class Frame {
 public:

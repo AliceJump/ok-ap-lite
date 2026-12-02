@@ -20,6 +20,8 @@ struct Resume {
     LPARAM l{};
     BOOL paused{}, debug{}, headless{}, exitAfter{};
     HANDLE singleton{}; // same-process handoff; runtime assumes ownership
+    BOOL editing{};
+    wchar_t feedback[256]{};
 };
 using RuntimeMain = int (WINAPI*)(HINSTANCE, PWSTR, const Resume*);
 constexpr char runtimeEntry[] = "okap_runtime_main_v1";
@@ -29,10 +31,12 @@ class Runtime {
 public:
     bool load();
     bool ready() const { return entry_ != nullptr; }
+    FARPROC symbol(const char* name) const { return library_ ? GetProcAddress(library_,name) : nullptr; }
     int run(HINSTANCE exe, PWSTR tail, const Resume* state) const;
     // The module stays mapped until the process exits, including its WNDPROCs.
 private:
     RuntimeMain entry_{};
+    HMODULE library_{};
     components::Lease lease_;
 };
 Runtime& runtime();
