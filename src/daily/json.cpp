@@ -35,6 +35,8 @@ namespace {
 struct Parser {
     std::wstring_view text;
     size_t pos = 0;
+    std::wstring_view orderedMember;
+    std::vector<std::wstring>* childKeys{};
     void whitespace() {
         while (pos < text.size() &&
                (text[pos] == L' ' || text[pos] == L'\r' || text[pos] == L'\n' || text[pos] == L'\t'))
@@ -129,7 +131,7 @@ struct Parser {
         n = text.substr(start, pos - start);
         return true;
     }
-    bool value(Value& out, unsigned depth = 0) {
+    bool value(Value& out, unsigned depth = 0, bool recordKeys = false) {
         whitespace();
         if (depth > 96 || pos == text.size())
             return false;
@@ -147,8 +149,13 @@ struct Parser {
                 if (!eat(L':'))
                     return false;
                 Value v;
-                if (!value(v, depth + 1))
+                const bool collectChild = childKeys && depth == 0 && key == orderedMember;
+                if (collectChild)
+                    childKeys->clear();
+                if (!value(v, depth + 1, collectChild))
                     return false;
+                if (recordKeys && out.members.find(key) == out.members.end())
+                    childKeys->push_back(key);
                 out.members[std::move(key)] = std::move(v);
                 whitespace();
             } while (eat(L','));
@@ -233,7 +240,12 @@ void format(const Value& v, std::wstring& out, unsigned depth) {
 }
 } // namespace
 bool parse(std::wstring_view text, Value& value) {
-    Parser p{text};
+    return parse(text, value, {}, nullptr);
+}
+bool parse(std::wstring_view text, Value& value, std::wstring_view member, std::vector<std::wstring>* keys) {
+    if (keys)
+        keys->clear();
+    Parser p{text, 0, member, keys};
     Value v;
     if (!p.value(v))
         return false;

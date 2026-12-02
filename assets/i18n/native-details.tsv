@@ -241,3 +241,22 @@ Blur	Blur	ぼかし	흐림	Desenfoque	模糊
 Inpaint	Inpainting	画像修復	이미지 복원	Reconstrucción	影像修補
 执行状态	Run status	実行状態	실행 상태	Estado de ejecución	執行狀態
 失败截图	Failure screenshots	失敗時のスクリーンショット	실패 시 스크린샷	Capturas de los errores	失敗時的截圖
+随助手启动游戏	Launch the game with the assistant	アシスタントの起動時にゲームを起動	도우미를 열 때 게임 실행	Iniciar el juego con el asistente	隨助手啟動遊戲
+启动助手时自动打开已选的游戏程序。	Open the selected game automatically when the assistant starts.	アシスタントの起動時に、選択したゲームを自動的に起動します。	도우미를 열면 선택한 게임을 자동으로 실행합니다.	Abre automáticamente el juego seleccionado al iniciar el asistente.	啟動助手時自動開啟所選的遊戲程式。
+游戏退出时关闭助手	Close the assistant when the game exits	ゲーム終了時にアシスタントを閉じる	게임 종료 시 도우미 닫기	Cerrar el asistente al salir del juego	遊戲結束時關閉助手
+已连接的游戏退出后关闭助手。	Close the assistant when the connected game exits.	接続中のゲームが終了すると、アシスタントを閉じます。	연결된 게임이 종료되면 도우미를 닫습니다.	Cierra el asistente cuando termina el juego conectado.	連線的遊戲結束後關閉助手。
+游戏在后台时静音	Mute the game in the background	バックグラウンドではゲームをミュート	백그라운드에서 게임 음소거	Silenciar el juego en segundo plano	遊戲在背景執行時靜音
+游戏切到后台时静音，返回前台后恢复。	Mute the game while it is in the background and restore its sound when you return.	ゲームがバックグラウンドに移ると消音し、ゲームに戻ると音を元に戻します。	게임이 백그라운드로 전환되면 음소거하고 게임으로 돌아오면 소리를 복원합니다.	Silencia el juego en segundo plano y restablece el sonido al volver a él.	切換到背景時將遊戲靜音，返回遊戲後恢復聲音。
+暂停或继续快捷键	Pause or resume shortcut	一時停止・再開のショートカット	일시정지 및 재개 단축키	Atajo para pausar o reanudar	暫停或繼續快速鍵
+选择额外的暂停或继续按键。Ctrl+Alt+F11 仍可使用。	Choose an additional key to pause or resume tasks. Ctrl+Alt+F11 also works.	タスクを一時停止・再開する追加のキーを選びます。Ctrl+Alt+F11 も使用できます。	작업을 일시정지하거나 재개할 추가 키를 선택합니다. Ctrl+Alt+F11도 사용할 수 있습니다.	Elige una tecla adicional para pausar o reanudar las tareas. Ctrl+Alt+F11 también funciona.	選擇暫停或繼續任務的額外按鍵。也可使用 Ctrl+Alt+F11。
+触发任务间隔 (ms)	Trigger task interval (ms)	トリガータスクの実行間隔 (ms)	트리거 작업 간격 (ms)	Intervalo entre tareas automáticas (ms)	觸發任務間隔 (ms)
+相邻触发任务之间的额外等待时间。增大间隔可降低 CPU 和 GPU 占用。	Extra time to wait between trigger tasks. A longer interval can reduce CPU and GPU usage.	トリガータスクの間に追加する待ち時間です。間隔を長くすると、CPU と GPU の使用率を抑えられます。	트리거 작업 사이에 추가로 기다리는 시간입니다. 간격을 늘리면 CPU와 GPU 사용량을 줄일 수 있습니다.	Tiempo de espera adicional entre tareas automáticas. Un intervalo mayor puede reducir el uso de CPU y GPU.	相鄰觸發任務之間的額外等待時間。加長間隔可降低 CPU 和 GPU 使用率。
+当前任务的设置为只读。	This task’s settings are read-only.	このタスクの設定は読み取り専用です。	이 작업의 설정은 읽기 전용입니다.	Los ajustes de esta tarea son de solo lectura.	目前任務的設定為唯讀。
+恢复此任务的默认设置，包括隐藏的调节参数。	Restore this task’s default settings, including hidden parameters.	非表示の調整項目も含め、このタスクの設定を初期値に戻します。	숨겨진 조정 항목을 포함해 이 작업의 설정을 기본값으로 복원합니다.	Restablece los ajustes predeterminados de esta tarea, incluidos los parámetros ocultos.	還原此任務的預設值，包括隱藏的調整參數。
+恢复默认	Restore defaults	初期値に戻す	기본값 복원	Restablecer valores	還原預設值
+运行中，只读	Running · read-only	実行中・読み取り専用	실행 중 · 읽기 전용	En ejecución · solo lectura	執行中，唯讀
+上游配置已导入	Imported settings from ok-ap	元の ok-ap から設定を取り込みました	기존 ok-ap에서 설정을 가져왔습니다	Se importaron los ajustes de ok-ap	已從原版匯入設定
+启停快捷键已被占用	The start/stop shortcut is already in use	開始・停止のショートカットは使用中です	시작 및 중지 단축키가 이미 사용 중입니다	El atajo de inicio y parada ya está en uso	啟停快速鍵已被占用
+游戏状态监控未能启动	Game status monitoring could not start	ゲーム状態の監視を開始できませんでした	게임 상태 모니터링을 시작할 수 없습니다	No se pudo iniciar la supervisión del juego	無法啟動遊戲狀態監控
+系统通知	System notifications	システム通知	시스템 알림	Notificaciones del sistema	系統通知
+在 Windows 通知区显示日常、宝箱和诊断任务的重要结果，遵循系统免打扰设置。	Show important results from daily tasks, treasure chests and diagnostics in the Windows notification area. The system’s Do Not Disturb settings apply.	日課、宝箱、診断の主な結果を Windows の通知領域に表示します。システムの応答不可設定に従います。	Windows 알림 영역에 일일 작업, 보물상자, 진단의 주요 결과를 표시합니다. 시스템의 방해 금지 설정을 따릅니다.	Muestra los resultados importantes de tareas diarias, cofres y diagnósticos en el área de notificaciones de Windows. Se respeta el modo No molestar del sistema.	在 Windows 通知區顯示每日任務、寶箱和診斷的重要結果，並遵循系統的勿擾設定。

@@ -26,7 +26,7 @@ def sources(starter, build_dir):
         if relative in VISION_SOURCES or relative.startswith("jenga/vision/"):
             continue
         if starter:
-            if relative in STARTER_EXCLUDES or relative.startswith(("combat/", "schedule/", "rhythm", "treasure")):
+            if relative in STARTER_EXCLUDES or relative.startswith(("combat/", "schedule/", "import/", "notifications/", "rhythm", "treasure")):
                 continue
             if relative.startswith("daily/") and relative != "daily/json.cpp":
                 continue

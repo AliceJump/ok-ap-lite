@@ -13,6 +13,8 @@ struct GameplayStep {
     bool exclusive{};
     std::optional<Point> click;
     unsigned nextMs = 250;
+    TreasureEvent treasureEvent{};
+    const std::vector<Rect>* calibratedBands{};
 };
 
 class Gameplay {
@@ -23,6 +25,7 @@ public:
     void clickPosted(std::uint64_t now);
     void reset(GameKeys& keys);
     bool active() const;
+    TaskGroup activeGroup() const;
     unsigned releaseDue(GameKeys& keys, std::uint64_t now);
     unsigned pendingFrame(ScreenReader& screen, GameKeys& keys, const TaskOptions& options, std::uint64_t now);
     std::vector<ScreenshotBox> screenshotBoxes() const;

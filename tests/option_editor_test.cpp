@@ -4,7 +4,7 @@
 
 namespace {
 using namespace lite;
-enum class Case { none, text, unchanged, cancel, number };
+enum class Case { none, text, unchanged, cancel, number, readOnly };
 struct Driver {
     Case test = Case::none;
     const wchar_t* title{};
@@ -50,6 +50,12 @@ VOID CALLBACK click(HWND, UINT, UINT_PTR timer, DWORD) {
         SetWindowTextW(edit, L"未经保存");
         driver.accepted = true;
         SendMessageW(dlg, WM_COMMAND, IDCANCEL, 0);
+        return;
+    case Case::readOnly:
+        driver.accepted=(GetWindowLongPtrW(edit,GWL_STYLE)&ES_READONLY) && !GetDlgItem(dlg,IDOK) &&
+            GetDlgItem(dlg,IDCANCEL) && GetWindowTextLengthW(GetDlgItem(dlg,11));
+        SendMessageW(dlg,WM_COMMAND,IDOK,0);
+        if(IsWindow(dlg))SendMessageW(dlg,WM_COMMAND,IDCANCEL,0);
         return;
     case Case::number: {
         wchar_t shown[32]{};
@@ -103,6 +109,9 @@ DWORD WINAPI exercise(void* desktop) {
         arm(Case::cancel, rules);
         if (editOptionText(owner, rules, mixed) || !driver.accepted)
             throw std::runtime_error("cancel accepted text");
+        arm(Case::readOnly,rules);
+        if(editOptionText(owner,rules,mixed,nullptr,true) || !driver.accepted)
+            throw std::runtime_error("read-only editor accepted a save or lost the inspection field");
         const auto& numeric = *optionSpec(OptionId::UidInterval);
         arm(Case::number, numeric);
         if (editOptionNumber(owner, numeric, 500) != 520 || !driver.accepted)

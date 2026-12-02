@@ -67,10 +67,11 @@ INT_PTR CALLBACK numberProc(HWND dlg, UINT message, WPARAM w, LPARAM l) {
         auto* data = reinterpret_cast<NumberDialog*>(l);
         SetWindowLongPtrW(dlg, DWLP_USER, l);
         SetWindowTextW(dlg, i18n::tr(data->spec.label));
-        const auto range = data->spec.max == maxSettingValue
-                               ? std::wstring(i18n::tr(L"最小值"))+L"  " + optionNumberText(data->spec, data->spec.min)
-                               : std::wstring(i18n::tr(L"范围"))+L"  " + optionNumberText(data->spec, data->spec.min) + L" – " +
-                                     optionNumberText(data->spec, data->spec.max);
+        const auto range =
+            data->spec.max == maxSettingValue
+                ? std::wstring(i18n::tr(L"最小值")) + L"  " + optionNumberText(data->spec, data->spec.min)
+                : std::wstring(i18n::tr(L"范围")) + L"  " + optionNumberText(data->spec, data->spec.min) +
+                      L" – " + optionNumberText(data->spec, data->spec.max);
         control(dlg, 0, L"STATIC", range.c_str(), 0, -1, {8, 7, 167, 19});
         const DWORD numeric = data->spec.divisor == 1 && data->spec.min >= 0 ? ES_NUMBER : 0;
         HWND edit = control(dlg, WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | numeric | ES_AUTOHSCROLL, valueId,
@@ -118,6 +119,7 @@ struct TextDialog {
     const OptionSpec& spec;
     std::wstring value, shown;
     TextValidator validate;
+    bool readOnly{};
     WNDPROC previous{};
 };
 std::wstring lineEndings(const std::wstring& s, bool windows) {
@@ -157,17 +159,23 @@ INT_PTR CALLBACK textProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
         SetWindowTextW(dlg, i18n::tr(d->spec.label));
         control(dlg, 0, L"STATIC", d->spec.description ? d->spec.description : L"", 0, -1, {8, 6, 228, 29});
         HWND edit = control(dlg, WS_EX_CLIENTEDGE, L"EDIT", L"",
-                            WS_TABSTOP | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL, valueId,
-                            {8, 31, 228, 104});
+                            WS_TABSTOP | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL |
+                                (d->readOnly ? ES_READONLY : 0),
+                            valueId, {8, 31, 228, 104});
         if (!edit || !control(dlg, 0, L"STATIC", L"", SS_NOPREFIX, errorId, {8, 108, 228, 137}) ||
-            !control(dlg, 0, L"BUTTON", L"保存", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, {123, 140, 174, 156}) ||
-            !control(dlg, 0, L"BUTTON", L"取消", WS_TABSTOP | BS_PUSHBUTTON, IDCANCEL, {178, 140, 228, 156})) {
+            (!d->readOnly &&
+             !control(dlg, 0, L"BUTTON", L"保存", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, {123, 140, 174, 156})) ||
+            !control(dlg, 0, L"BUTTON", d->readOnly ? L"关闭" : L"取消",
+                     WS_TABSTOP | (d->readOnly ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON), IDCANCEL,
+                     {178, 140, 228, 156})) {
             EndDialog(dlg, IDCANCEL);
             return TRUE;
         }
         SendMessageW(edit, EM_SETLIMITTEXT, 0x7ffffffd, 0);
         d->shown = lineEndings(d->value, true);
         SetWindowTextW(edit, d->shown.c_str());
+        if (d->readOnly)
+            SetDlgItemTextW(dlg, errorId, i18n::tr(L"当前任务的设置为只读。"));
         d->previous = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrW(edit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(textEdit)));
         SetFocus(edit);
@@ -186,6 +194,10 @@ INT_PTR CALLBACK textProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     if (LOWORD(w) != IDOK)
         return FALSE;
     auto* d = reinterpret_cast<TextDialog*>(GetWindowLongPtrW(dlg, DWLP_USER));
+    if (d->readOnly) {
+        EndDialog(dlg, IDCANCEL);
+        return TRUE;
+    }
     auto edit = GetDlgItem(dlg, valueId);
     const int length = GetWindowTextLengthW(edit);
     std::wstring entered(static_cast<std::size_t>(length) + 1, L'\0');
@@ -222,7 +234,7 @@ std::optional<int> editOptionNumber(HWND owner, const OptionSpec& spec, int curr
     return {};
 }
 std::optional<std::wstring> editOptionText(HWND owner, const OptionSpec& spec, const std::wstring& current,
-                                           TextValidator validate) {
+                                           TextValidator validate, bool readOnly) {
     if (!validate && (spec.id == OptionId::PickupRules || spec.id == OptionId::MiningRules ||
                       spec.id == OptionId::LoggingRules))
         validate = collectionRuleError;
@@ -234,7 +246,7 @@ std::optional<std::wstring> editOptionText(HWND owner, const OptionSpec& spec, c
     form.layout.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER;
     form.layout.cx = 236;
     form.layout.cy = 163;
-    TextDialog data{spec, current, {}, validate};
+    TextDialog data{spec, current, {}, validate, readOnly};
     if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &form.layout, owner, textProc,
                                 reinterpret_cast<LPARAM>(&data)) == IDOK)
         return data.value;

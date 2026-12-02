@@ -119,6 +119,55 @@ void testPreferences() {
     require(optionsFor(TaskGroup::general, full).contains(OptionId::UidAlgorithm) &&
                 !optionsFor(TaskGroup::general, TaskOptions{}).contains(OptionId::UidAlgorithm),
             "UID dependencies");
+    const TaskOptions defaults;
+    auto scoped=full;
+    scoped.minigames.treasureOptions.presenceThreshold=defaults.minigames.treasureOptions.presenceThreshold+0.00000001;
+    scoped.commission.stage=L"future-custom-stage";
+    scoped.debug.bandThresholds.minArea=defaults.debug.bandThresholds.minArea+1;
+    require(groupModified(scoped,TaskGroup::minigame) && resetGroup(scoped,TaskGroup::minigame) &&
+                !groupModified(scoped,TaskGroup::minigame) && !resetGroup(scoped,TaskGroup::minigame) &&
+                scoped.collection.pickupBlacklist==large && scoped.commission.stage==L"future-custom-stage",
+            "reset must restore hidden precision, exclude unrelated groups and retain exact text");
+    require(resetGroup(scoped,TaskGroup::commission) && scoped.commission.stage==defaults.commission.stage &&
+                scoped.debug.bandThresholds.minArea!=defaults.debug.bandThresholds.minArea &&
+                resetGroup(scoped,TaskGroup::debugBands) && !groupModified(scoped,TaskGroup::debugBands) &&
+                scoped.debug.method==full.debug.method && scoped.daily.commission,
+            "reset scope crossed daily or diagnostic group boundaries");
+    scoped.autoStartGame=scoped.exitWhenGameExits=scoped.muteWhenBackground=true;
+    scoped.startStopKey=4;
+    scoped.systemNotifications=false;
+    scoped.triggerIntervalMs=250;
+    edited.options=scoped;
+    require(saveAppSettings(edited),"save basic runtime fields");
+    const auto reloaded=loadTaskOptions();
+    require(reloaded.autoStartGame && reloaded.exitWhenGameExits && reloaded.muteWhenBackground && !reloaded.systemNotifications &&
+                reloaded.startStopKey==4 && reloaded.triggerIntervalMs==250 &&
+                resetGroup(scoped,TaskGroup::general) && !groupModified(scoped,TaskGroup::general) &&
+                scoped.startStopKey==1 && scoped.triggerIntervalMs==1 && scoped.systemNotifications && scoped.collection.pickupBlacklist==large,
+            "basic options round trip and group defaults");
+    require(optionGroup(OptionId::MiningRules)==TaskGroup::collection &&
+                optionGroup(OptionId::JengaLead)==TaskGroup::minigame &&
+                optionGroup(OptionId::AccountOverrides)==TaskGroup::daily,"option ownership");
+    TaskSwitches switches;
+    PanelCommands commands;
+    switches.pickup=true;
+    commands.runningOneTime=3;
+    require(optionsLocked(TaskGroup::collection,switches,commands) &&
+                optionsLocked(TaskGroup::commission,switches,commands) &&
+                !optionsLocked(TaskGroup::starLink,switches,commands),"task lock scope");
+    commands.paused=true;
+    require(!optionsLocked(TaskGroup::collection,switches,commands) &&
+                optionsLocked(TaskGroup::commission,switches,commands),"paused collector and running one-time task");
+    commands.paused=false;
+    commands.overlayEditing=true;
+    require(!optionsLocked(TaskGroup::collection,switches,commands) &&
+                optionsLocked(TaskGroup::commission,switches,commands),"editing suspension and running daily scope");
+    commands.overlayEditing=false;
+    switches.pickup=false;
+    commands.runningGroups=groupMask(TaskGroup::collection)|groupMask(TaskGroup::sprint);
+    require(optionsLocked(TaskGroup::collection,switches,commands) &&
+                optionsLocked(TaskGroup::sprint,switches,commands) &&
+                !optionsLocked(TaskGroup::general,switches,commands),"execution between trigger ticks");
     prefs.enabled = false;
     prefs.position = {1362, 4873};
     require(saveOverlayPreferences(prefs), "could not save bar position");
@@ -179,7 +228,7 @@ struct Host {
     OverlayPosition position;
     bool paused{}, failOptionSave{}, failPositionSave{};
     unsigned locks{}, closes{}, moves{};
-    int lastManage{}, dailyActions{}, characterActions{}, textSaves{};
+    int lastManage{}, dailyActions{}, characterActions{}, textSaves{}, resets{};
 };
 
 LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
@@ -196,12 +245,17 @@ LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
             }
             state->overlay.setSettingsSaveFailed(false);
         } else if (msg == kPanelOption) {
+            if(optionsLocked(optionGroup(static_cast<OptionId>(w)),state->tasks,state->commands))return FALSE;
             if (state->failOptionSave) {
                 state->overlay.setSettingsSaveFailed(true);
                 return FALSE;
             }
             if (!state->options.set(static_cast<OptionId>(w), static_cast<int>(l))) return FALSE;
             state->overlay.setSettingsSaveFailed(false);
+        } else if (msg == kResetTaskOptions) {
+            const auto group=static_cast<TaskGroup>(w);
+            if(optionsLocked(group,state->tasks,state->commands) || !resetGroup(state->options,group))return FALSE;
+            ++state->resets;
         } else if (msg == kPanelPageChanged) {
             state->commands.page = static_cast<PanelPage>(w);
         } else if (msg == kRunOneTime) {
@@ -216,6 +270,7 @@ LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
             if (!data || !state->overlay.owns(reinterpret_cast<HWND>(w)) || !data->lpData)
                 return FALSE;
             auto id = static_cast<OptionId>(data->dwData & 0xffffu);
+            if(optionsLocked(optionGroup(id),state->tasks,state->commands))return FALSE;
             if (!state->options.setText(id, static_cast<const wchar_t*>(data->lpData)))
                 return FALSE;
             ++state->textSaves;
@@ -230,6 +285,7 @@ LRESULT CALLBACK hostProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
             state->overlay.setPositionSaveFailed(!saved);
             return saved;
         } else return DefWindowProcW(window, msg, w, l);
+        state->commands.paused=state->paused;
         state->overlay.update(state->tasks, state->options, state->paused, true, true, state->commands);
         return TRUE;
     }
@@ -489,21 +545,30 @@ HWND testPositionSavePersistence(Host& state, HWND owner, HWND game, const Priva
 thread_local const wchar_t* modalTitle{};
 thread_local const wchar_t* modalValue{};
 thread_local bool modalSubmitted{};
+thread_local bool wantReadOnly{};
 VOID CALLBACK editField(HWND, UINT, UINT_PTR timer, DWORD) {
     HWND dialog = FindWindowW(L"#32770", modalTitle);
     if (!dialog)
         return;
     KillTimer(nullptr, timer);
+    if(wantReadOnly) {
+        const auto edit=GetDlgItem(dialog,10);
+        modalSubmitted=edit && (GetWindowLongPtrW(edit,GWL_STYLE)&ES_READONLY) && !GetDlgItem(dialog,IDOK);
+        SendMessageW(dialog,WM_COMMAND,IDOK,0);
+        if(IsWindow(dialog))SendMessageW(dialog,WM_COMMAND,IDCANCEL,0);
+        return;
+    }
     modalSubmitted = true;
     SetDlgItemTextW(dialog, 10, modalValue);
     SendMessageW(dialog, WM_COMMAND, IDOK, 0);
     if (IsWindowVisible(dialog) && GetWindowTextLengthW(GetDlgItem(dialog, 11)) > 0)
         SendMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
 }
-void editOnPanel(HWND panel, OptionId id, const wchar_t* value) {
+void editOnPanel(HWND panel, OptionId id, const wchar_t* value,bool readOnly=false) {
     modalTitle = optionSpec(id)->label;
     modalValue = value;
     modalSubmitted = false;
+    wantReadOnly=readOnly;
     const auto timer = SetTimer(nullptr, 0, 25, editField);
     require(timer != 0, "could not drive the private modal editor");
     click(panel, static_cast<int>(id));
@@ -596,9 +661,30 @@ void testPages(Host& state, HWND panel) {
     click(panel, tab);
     require(state.commands.page == PanelPage::triggers && GetDlgItem(panel, kStarId), "category cycle");
     SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_RIGHT, 0);
+    require(!GetDlgItem(panel,kResetOptionsRow) && !IsWindowEnabled(field(OptionId::CollectMining)) &&
+                IsWindowEnabled(field(OptionId::MiningRules)),"enabled collector allows inspection only");
+    editOnPanel(panel,OptionId::MiningRules,L"",true);
+    require(!state.textSaves && state.options.collection.miningBlacklist.empty(),"viewing rules wrote settings");
+    click(panel,402);
+    require(state.paused && IsWindowEnabled(field(OptionId::CollectMining)),"pause did not release the collector form");
     editOnPanel(panel, OptionId::MiningRules, L"  ^尘石$  \r\n\\d+");
     require(state.textSaves == 1 && state.options.collection.miningBlacklist == L"  ^尘石$  \n\\d+",
             "WM_COPYDATA multiline editing");
+    require(IsWindowEnabled(GetDlgItem(panel,kResetOptionsRow)),"modified collection lacks restore button");
+    click(panel,402);
+    require(!state.paused && !IsWindowEnabled(GetDlgItem(panel,kResetOptionsRow)),"restore enabled for running collection");
+    SendMessageW(panel,WM_COMMAND,MAKEWPARAM(kResetOptionsRow,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(panel,kResetOptionsRow)));
+    require(!state.resets && !state.options.collection.miningBlacklist.empty(),"running collection accepted a restore");
+    state.commands.overlayEditing=true;
+    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
+    require(IsWindowEnabled(field(OptionId::CollectMining)) && IsWindowEnabled(GetDlgItem(panel,kResetOptionsRow)),
+            "editor-induced suspension left the collector read-only");
+    click(panel,kResetOptionsRow);
+    require(state.resets==1 && state.options.collection.miningBlacklist.empty() && !GetDlgItem(panel,kResetOptionsRow) &&
+                state.options.commission.stage==daily::commissionStages[3].name && state.tasks.pickup,
+            "restoring collection modified other tasks or left stale rows");
+    state.commands.overlayEditing=false;
+    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
     SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_LEFT, 0);
     state.commands.debug = true;
     state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);

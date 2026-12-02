@@ -328,6 +328,9 @@ Tick DailyRunner::step(Frame& f, const DailyOptions& opt, const CommissionOption
         return state_->fail(L"日常执行异常", &f);
     }
 }
+int DailyRunner::runningSubtask() const {
+    return state_->phase==State::Phase::run && state_->task<3 ? static_cast<int>(state_->task)+2 : 0;
+}
 void DailyRunner::acknowledge(bool sent) {
     if (state_->loginAction)
         state_->switcher.acknowledge(sent);
@@ -346,4 +349,16 @@ void DailyRunner::reset() {
 const std::vector<RoundResult>& DailyRunner::rounds() const { return state_->rounds; }
 const fs::path& DailyRunner::reportFile() const { return state_->report; }
 const std::wstring& DailyRunner::reportError() const { return state_->reportIssue; }
+std::optional<notices::Round> DailyRunner::completedRound(unsigned number) const {
+    if (!number || number > state_->rounds.size()) return {};
+    const auto& round = state_->rounds[number - 1];
+    notices::Round result{round.round, static_cast<unsigned>(state_->accounts.size())};
+    for (auto status : round.marks) {
+        if (status == RunMark::pending) return {};
+        if (status == RunMark::success) ++result.success;
+        else if (status == RunMark::failed) ++result.failed;
+        else ++result.skipped;
+    }
+    return result;
+}
 } // namespace lite::daily

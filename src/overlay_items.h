@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panel_catalog.h"
+#include "option_access.h"
 #include <vector>
 
 namespace lite::overlay {
@@ -31,8 +32,9 @@ inline std::vector<Entry> pageEntries(PanelPage page, bool debug) {
     } else {
         for (const auto& t : panel::management)
             result.push_back({t.id, t.name, t.name, t.help, t.group, Kind::management});
-        if(debug)for(const auto& t:panel::debugManagement)
-            result.push_back({t.id,t.name,t.name,t.help,t.group,Kind::management});
+        if (debug)
+            for (const auto& t : panel::debugManagement)
+                result.push_back({t.id, t.name, t.name, t.help, t.group, Kind::management});
     }
     return result;
 }
@@ -51,6 +53,8 @@ inline std::vector<int> subRows(const Entry& e, const TaskOptions& options, Fiel
     if (mode == Fields::normal) {
         for (auto f : optionsFor(e.group, options))
             rows.push_back(static_cast<int>(f));
+        if (groupModified(options, e.group))
+            rows.push_back(kResetOptionsRow);
     } else {
         rows.push_back(backId);
         const auto choices = optionChoices(field);

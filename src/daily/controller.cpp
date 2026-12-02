@@ -47,6 +47,8 @@ unsigned Controller::releaseDue(GameKeys& keys,ScreenReader& screen,std::uint64_
 ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, GameKeys& keys, Gameplay& gameplay, GameOcr& ocr,
                                   CollectionLanguage language, const TaskOptions& options, AccountStore& accounts,
                                   combat::CharacterLibrary& library, std::uint64_t now) {
+    round_.reset();
+    reportIssue_.clear();
     auto wait=[&](std::uint64_t at) -> ControllerTick {
         const auto end=realtime::nowMs();
         return {static_cast<unsigned>(std::clamp<std::uint64_t>(at>end ? at-end : 1,1,250))};
@@ -65,6 +67,8 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
     if(delegated) return {*delegated};
     if (now<next_) return wait(next_);
     const auto tick=session_->advance(game,screen,ocr,language,options.debug,options.daily,options.commission,options.claim,accounts,now);
+    round_ = session_->nextFinishedRound();
+    if (session_->job() == 1 && tick.status != Status::running) reportIssue_ = session_->reportIssue();
     if (tick.detail && *tick.detail) status_=std::wstring(L"ok-ap · ")+tick.detail;
     if (tick.status!=Status::running) {
         suspend(keys,screen,gameplay,ocr);

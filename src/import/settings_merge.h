@@ -10,6 +10,6 @@ struct MissingSettings {
     std::map<std::wstring, bool> tasks;
 };
 // Implemented next to the native INI parser, sharing its escaping, units and sections.
-bool mergeSettings(const std::vector<unsigned char>& current, const MissingSettings& imported,
-                   std::string& output, unsigned& added, unsigned& kept);
+bool mergeSettings(const std::vector<unsigned char>& current, const MissingSettings& imported, std::string& output,
+                   unsigned& added, unsigned& kept);
 } // namespace lite::upstream

@@ -174,7 +174,9 @@ struct View {
         if (!ids.empty())
             SendDlgItemMessageW(window, accountCombo, CB_SETCURSEL, it == ids.end() ? 0 : it - ids.begin(), 0);
         EnableWindow(item(accountCombo), !ids.empty());
-        choices();
+        // A separate operation can merge new accounts while this editor is open.
+        // Keep the current account's unsaved override controls intact.
+        if(!dirty || previousAccount!=id())choices();
     }
     bool init() {
         dpi = GetDpiForWindow(window);
@@ -370,6 +372,14 @@ LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, msg, wp, lp);
 }
 } // namespace
+void refreshAccountsWindow(const DailyOptions& defaults,const CommissionOptions& commission,const ClaimOptions& claim) {
+    if(!view)return;
+    view->defaults=defaults;
+    view->commission=commission;
+    view->claim=claim;
+    const bool listEdited=SendMessageW(view->item(listEdit),EM_GETMODIFY,0,0)!=0;
+    view->refresh(!listEdited);
+}
 HWND accountsWindow() { return view ? view->window : nullptr; }
 HWND showAccountsWindow(HWND owner, AccountStore& store, const DailyOptions& defaults,
                         const CommissionOptions& commission, const ClaimOptions& claim, bool editList) {

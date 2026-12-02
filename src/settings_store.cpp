@@ -156,6 +156,7 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
         visit(o.launchDX11);
         return true;
     case OptionId::AutoStartGame:visit(o.autoStartGame);return true;
+    case OptionId::SystemNotifications:visit(o.systemNotifications);return true;
     case OptionId::ExitWhenGameExits:visit(o.exitWhenGameExits);return true;
     case OptionId::MuteWhenBackground:visit(o.muteWhenBackground);return true;
     case OptionId::StartStopKey:visit(o.startStopKey);return true;
@@ -731,14 +732,23 @@ bool writeSettingsIni(const TaskOptions& options, const TaskSwitches& tasks, boo
     SettingsDocument doc(folder + L"\\settings.ini");
     if (!doc.readable)
         return false;
-    for (auto field : switches)
-        doc.set(L"Tasks", field.key, tasks.*field.flag ? L"1" : L"0");
-    doc.set(L"Tray", L"Pinned", pinned ? L"1" : L"0");
+    // Missing keys mean the native default. Keep a field once the user has
+    // saved it, even if they later restore its original value. This preserves
+    // explicit choices without turning every untouched default into an override.
+    const TaskOptions defaults;
+    for (auto field : switches) {
+        if (tasks.*field.flag || doc.get(L"Tasks", field.key))
+            doc.set(L"Tasks", field.key, tasks.*field.flag ? L"1" : L"0");
+    }
+    if (pinned || doc.get(L"Tray", L"Pinned"))
+        doc.set(L"Tray", L"Pinned", pinned ? L"1" : L"0");
     sections([&](const wchar_t* section, const auto& specs) {
         for (const auto& spec : specs) {
             if (!*spec.key)
                 continue;
-            doc.set(section, spec.key, optionValue(options, spec));
+            const auto value = optionValue(options, spec);
+            if (doc.get(section, spec.key) || value != optionValue(defaults, spec))
+                doc.set(section, spec.key, value);
         }
     });
     return saveIni(L"settings.ini", doc.serialize());

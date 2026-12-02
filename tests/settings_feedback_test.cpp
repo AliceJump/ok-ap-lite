@@ -49,7 +49,8 @@ struct FeedbackProfile {
 
 LRESULT CALLBACK feedbackHost(HWND window, UINT message, WPARAM w, LPARAM l) {
     // Skip WM_CREATE: it registers hotkeys and publishes the real tray icon.
-    if (message == kPanelToggle || message == kPanelPin || message == kPanelOption || message == kOverlayMoved)
+    if (message == kPanelToggle || message == kPanelPin || message == kPanelOption || message == kOverlayMoved ||
+        message == kPrepareTextField || message == kResetTaskOptions || message == WM_COPYDATA)
         return windowProc(window, message, w, l);
     return DefWindowProcW(window, message, w, l);
 }
@@ -174,6 +175,28 @@ void exerciseExternalOptions(HWND window, const FeedbackProfile& profile) {
                     "retry failed to merge pending selections with the latest external options");
 }
 
+void exerciseTaskLocks(HWND window) {
+    app.layerMode=LayerMode::off;
+    app.paused=false;
+    app.tasks.pickup=true;
+    const auto id=OptionId::CollectMining;
+    const int value=!TaskOptions{}.get(id);
+    app.options.set(id,value);
+    app.syncEffective();
+    requireFeedback(saveAppSettings({app.options,app.tasks,app.pinned}),"cannot seed option access test");
+    requireFeedback(!SendMessageW(window,kPanelOption,static_cast<WPARAM>(id),!value) &&
+        !sendTextOption(window,window,OptionId::MiningRules,L"") &&
+        SendMessageW(window,kPrepareTextField,static_cast<WPARAM>(OptionId::MiningRules),0) &&
+        !SendMessageW(window,kResetTaskOptions,static_cast<WPARAM>(TaskGroup::collection),0),
+        "host accepted a write or installed a dependency for a read-only task");
+    app.paused=true;
+    requireFeedback(SendMessageW(window,kResetTaskOptions,static_cast<WPARAM>(TaskGroup::starLink),0),
+        "host did not reset the selected trigger");
+    const auto saved=loadAppSettings();
+    requireFeedback(!saved.tasks.star && saved.tasks.pickup && saved.tasks.dialogs &&
+        !groupModified(saved.options,TaskGroup::starLink) && saved.options.get(id)==value,
+        "task reset affected unrelated settings or failed to save its switch");
+}
 void exercisePositionFeedback(HWND window, const FeedbackProfile& profile) {
     constexpr auto failed = L"ok-ap · 浮层位置保存失败";
     app.tasks = {};
@@ -280,6 +303,7 @@ DWORD WINAPI runFeedback(void* desktop) {
         requireFeedback(window != nullptr, "could not create private host");
         exerciseFeedback(window, profile);
         exerciseExternalOptions(window, profile);
+        exerciseTaskLocks(window);
         exercisePositionFeedback(window, profile);
         exerciseOverlayEnabledFeedback(window, profile);
     } catch (const char* why) {

@@ -18,6 +18,7 @@ inline constexpr PageItem management[]{
     {kCharactersRow,L"角色管理",L"查看队伍头像和角色策略。",TaskGroup::none},
     {kAccountsRow,L"账号配置",L"编辑账号顺序和各账号的任务覆盖。",TaskGroup::none},
     {kScheduleRow,L"定时日常",L"安排一键日常的执行时间和重复周期。",TaskGroup::none},
+    {kImportRow,L"从上游导入",L"从原版 ok-ap 的本地目录合并任务选项、账号名单和角色头像。",TaskGroup::none},
     {kExportLogsRow,L"导出日志",L"将本地诊断日志和截图导出到 ZIP 文件。",TaskGroup::none},
     {kGeneralRow,L"通用设置",L"调整游戏语言与 UID 遮挡。",TaskGroup::general}
 };

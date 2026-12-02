@@ -62,7 +62,7 @@ enum class OptionId : int {
     TreasureKeyTimeout,
     TreasureRunTimeout,
     TreasureInterval,
-    AutoStartGame = 390, ExitWhenGameExits, MuteWhenBackground, StartStopKey, TriggerInterval,
+    AutoStartGame = 390, ExitWhenGameExits, MuteWhenBackground, StartStopKey, TriggerInterval, SystemNotifications,
     DailyHome = 510,
     DailyCommission,
     DailyClaim,
@@ -189,6 +189,7 @@ inline constexpr OptionSpec collectionOptionSpecs[]{
     {OptionId::LoggingRules, L"砍树黑名单", 0, 0, L"LoggingBlacklist", ruleHelp, 1, EditorKind::text},
     {OptionId::PickupRules, L"拾取黑名单", 0, 0, L"PickupBlacklist", ruleHelp, 1, EditorKind::text}};
 inline constexpr OptionSpec generalOptionSpecs[]{
+    {OptionId::SystemNotifications,L"系统通知",0,1,L"SystemNotifications",L"在 Windows 通知区显示日常、宝箱和诊断任务的重要结果，遵循系统免打扰设置。"},
     {OptionId::AutoStartGame,L"随助手启动游戏",0,1,L"AutoStartGame",L"启动助手时自动打开已选的游戏程序。"},
     {OptionId::ExitWhenGameExits,L"游戏退出时关闭助手",0,1,L"ExitWhenGameExits",L"已连接的游戏退出后关闭助手。"},
     {OptionId::MuteWhenBackground,L"游戏在后台时静音",0,1,L"MuteWhenBackground",L"游戏切到后台时静音，返回前台后恢复。"},
@@ -424,6 +425,7 @@ struct TaskOptions {
     device::CaptureMode captureMode = device::CaptureMode::foreground;
     std::wstring gameExecutable;
     bool launchDX11{};
+    bool systemNotifications=true;
     bool autoStartGame{},exitWhenGameExits{},muteWhenBackground{};
     int startStopKey=1; // 0 = None, 1..4 = F9..F12
     int triggerIntervalMs=1;

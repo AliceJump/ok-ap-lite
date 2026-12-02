@@ -19,6 +19,10 @@ struct Value {
     const Value* at(std::wstring_view key) const;
 };
 bool parse(std::wstring_view text, Value& value);
+// Preserve a single root member's child-key order when a migration depends on
+// the order of overlapping legacy IDs. Ordinary Value objects stay compact.
+bool parse(std::wstring_view text, Value& value, std::wstring_view orderedMember,
+           std::vector<std::wstring>* keys);
 std::wstring quote(std::wstring_view value);
 std::wstring stringify(const Value& value);
 } // namespace lite::daily::json

@@ -68,6 +68,7 @@ public:
     void endRhythm() { rhythmGuard_.stop(); }
     void setExclusive(bool active);
     bool pickup();
+    bool sprinting() const { return sequence_.sprinting(); }
     bool inSprintGap() const { return sequence_.inSprintGap(); }
     void onTimer();
     void detach();

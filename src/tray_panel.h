@@ -30,7 +30,7 @@ inline constexpr int firstPageId = 701, firstDailyId = 810;
 inline constexpr int kCharactersRow = 825, kAccountsRow = 826, kGeneralRow = 827;
 inline constexpr int kScheduleRow = 828, kExportLogsRow = 829;
 inline constexpr int kComponentsRow = 830;
-inline constexpr int kTemplateShotRow = 831, kFullOcrRow = 832;
+inline constexpr int kTemplateShotRow = 831, kFullOcrRow = 832, kImportRow = 833;
 inline constexpr UINT kComponentsChanged = WM_APP+104, kEnableInstalledTask = WM_APP+105;
 inline constexpr UINT kPrepareTextField = WM_APP+106, kResumeTextField = WM_APP+107;
 inline constexpr int kDialogId = 101, kStarId = 102, kPickupId = 103, kSprintId = 106;

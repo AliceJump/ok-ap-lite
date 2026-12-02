@@ -90,3 +90,5 @@ Copy-Item -LiteralPath $dll -Destination (Join-Path $package 'okap-vision.dll') 
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $package 'LICENSE.txt') -Force
 Get-ChildItem -File -LiteralPath (Join-Path $root 'src/jenga/vision/licenses') -Filter '*.txt' |
     Copy-Item -Destination $notices -Force
+Get-ChildItem -File -LiteralPath (Join-Path $root 'third_party/notices') -Filter 'OpenCV-*.txt' |
+    Copy-Item -Destination $notices -Force

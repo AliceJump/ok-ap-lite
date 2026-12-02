@@ -170,6 +170,7 @@ struct GameOverlay::View {
         return nullptr;
     }
     const wchar_t* subLabel(int id) const {
+        if(id==kResetOptionsRow)return L"恢复默认";
         if(id==static_cast<int>(OptionId::LaunchGame) && commands.launchingGame)return L"取消启动";
         if (id == overlay::backId)
             return fields == overlay::Fields::values && !choiceGroup.empty() ? choiceGroup.c_str()
@@ -192,6 +193,8 @@ struct GameOverlay::View {
 
     int dpi = 96, scroll{}, maxScroll{};
     mutable int cachedEditorWidth{};
+    mutable unsigned widthGeneration{};
+    unsigned shownGeneration{};
 
     // Morph and animation state
     bool morphActive{};
@@ -299,6 +302,7 @@ struct GameOverlay::View {
         cachedEditorWidth=0;
         if (!window) return;
         if (editing) {
+            applyAccess();
             SetDlgItemTextW(window, pauseId, i18n::tr(paused ? L"继续任务" : L"暂停任务"));
             const auto current = static_cast<int>(page);
             const std::wstring name = std::wstring(i18n::tr(overlay::categories[current])) + i18n::tr(L"，切换到") +
@@ -419,7 +423,8 @@ struct GameOverlay::View {
     }
     int editorWidth()const {
         if(!i18n::lookup)return px(panelWidth);
-        if(cachedEditorWidth)return cachedEditorWidth;
+        if(cachedEditorWidth && widthGeneration==i18n::generation)return cachedEditorWidth;
+        widthGeneration=i18n::generation;
         int w=px(panelWidth);
         for(const auto& entry:entries) {
             const int margin=8+(entry.kind==overlay::Kind::management?8:22)+(entry.group==TaskGroup::none?0:22);
@@ -674,6 +679,7 @@ struct GameOverlay::View {
         help.hide();
     }
     const wchar_t* helpFor(int id) {
+        if(id==kResetOptionsRow)return L"恢复此任务的默认设置，包括隐藏的调节参数。";
         if (id == static_cast<int>(OptionId::GameExecutable) && !options.gameExecutable.empty()) {
             contextualHelp = std::wstring(optionSpec(OptionId::GameExecutable)->description) + L"\n" +
                              options.gameExecutable;
@@ -776,9 +782,20 @@ struct GameOverlay::View {
             if (std::find(next.begin(), next.end(), id) == next.end())
                 removeRow(id);
         items = next;
+        applyAccess();
         for (int id : next)
             SetDlgItemTextW(window, id, i18n::tr(subLabel(id)));
         return true;
+    }
+    bool readOnly()const {return expandedTask && optionsLocked(expandedTask->group,tasks,commands);}
+    void applyAccess() {
+        if(!window)return;
+        const bool locked=readOnly();
+        for(int id:items) {
+            const auto* s=optionSpec(static_cast<OptionId>(id));
+            const bool navigate=id==overlay::backId || id>=overlay::groupFirst || (s && (s->editor==EditorKind::text || s->editor==EditorKind::choice));
+            if(auto child=GetDlgItem(window,id))EnableWindow(child,!locked || navigate);
+        }
     }
     std::vector<int> nextFields() const {
         return expandedTask ? overlay::subRows(*expandedTask, options, fields, choiceField, choiceGroup)
@@ -902,7 +919,14 @@ struct GameOverlay::View {
             back();
             return;
         }
+        const bool locked=readOnly();
+        if(id==kResetOptionsRow) {
+            if(!locked && expandedTask && groupModified(options,expandedTask->group))
+                SendMessageW(owner,kResetTaskOptions,static_cast<WPARAM>(expandedTask->group),0);
+            return;
+        }
         if (id >= overlay::choiceFirst) {
+            if(locked && id<overlay::groupFirst)return;
             const auto* c = overlay::choice(id, choiceField);
             if (!c)
                 return;
@@ -921,6 +945,11 @@ struct GameOverlay::View {
         const auto* spec = optionSpec(static_cast<OptionId>(id));
         if (!spec || !spec->visibleInMenu())
             return;
+        if(locked && spec->editor!=EditorKind::choice) {
+            if(spec->editor==EditorKind::text)if(const auto* current=options.text(spec->id))
+                editOptionText(window,*spec,*current,nullptr,true);
+            return;
+        }
         if (spec->editor == EditorKind::command) {
             PostMessageW(owner, spec->id == OptionId::CharacterLibrary ? kOpenCharacters : kManageSettings, id,
                          0);
@@ -1246,7 +1275,8 @@ struct GameOverlay::View {
                             c.line(ckX - 2.8f * s, ocy + 0.2f * s, ckX - 0.6f * s, ocy + 2.4f * s, 1.3f * s, col.accent, contentAlpha);
                             c.line(ckX - 0.6f * s, ocy + 2.4f * s, ckX + 3.0f * s, ocy - 2.2f * s, 1.3f * s, col.accent, contentAlpha);
                         }
-                        const COLORREF oc = (col.highContrast && (ohov || ofoc)) ? col.onAccent : col.ink;
+                        const COLORREF oc = readOnly() && oid!=overlay::backId ? col.muted :
+                            ((col.highContrast && (ohov || ofoc)) ? col.onAccent : col.ink);
                         if (oid == overlay::backId) {
                             const float x = orow.left + 12 * s;
                             c.line(x + s, ocy - 3 * s, x - 2 * s, ocy, s, col.accent, contentAlpha);
@@ -1772,6 +1802,10 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
     if (!view_) return;
     auto& v = *view_;
     bool changed = v.paused != paused || v.lockKey != lockKeyAvailable || v.pauseKey != pauseKeyAvailable;
+    commands.paused=paused;
+    changed |= v.commands.runningGroups!=commands.runningGroups || v.commands.overlayEditing!=commands.overlayEditing ||
+               v.shownGeneration!=i18n::generation;
+    v.shownGeneration=i18n::generation;
     changed |= v.options.uiLanguage != options.uiLanguage;
     v.options.uiLanguage=options.uiLanguage;
     changed |= v.commands.runningOneTime != commands.runningOneTime || v.commands.launchingGame!=commands.launchingGame;

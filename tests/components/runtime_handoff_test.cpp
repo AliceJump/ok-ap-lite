@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include "tray_panel.h"
+#include "device/runtime_settings.h"
 #include <cstdio>
 #include <cwchar>
 #include <filesystem>
@@ -127,6 +128,118 @@ void languages(Scenario& c,const Child& tray,HWND owner,HWND menu) {
     check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"角色管理","did not return to default interface");
 }
 
+constexpr UINT hideGame=WM_APP+181;
+LRESULT CALLBACK fakeProc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
+    if(msg==hideGame) {ShowWindow(w,SW_HIDE);return 0;}
+    if(msg==WM_DESTROY){PostQuitMessage(0);return 0;}
+    return DefWindowProcW(w,msg,wp,lp);
+}
+int fixtureGame(const fs::path& exe) {
+    wchar_t desktop[256]{};DWORD bytes{};
+    if(!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),UOI_NAME,desktop,sizeof(desktop),&bytes) ||
+       std::wstring_view(desktop).rfind(L"OkApRuntimeTest-",0)!=0 ||
+       !fs::is_regular_file(exe.parent_path()/"allow-test-fixture"))return 83;
+    {
+        std::ofstream mark(exe.parent_path()/"launch-count",std::ios::binary|std::ios::app);
+        mark.put(std::wcsstr(GetCommandLineW(),L"-start=azurpromilia_launcher")?'Y':'N');
+    }
+    WNDCLASSW wc{};wc.lpfnWndProc=fakeProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"UnityWndClass";
+    if(!RegisterClassW(&wc))return 84;
+    HWND w=CreateWindowExW(0,wc.lpszClassName,L"Isolated game preferences fixture",WS_OVERLAPPEDWINDOW,
+                            20,20,840,520,nullptr,nullptr,wc.hInstance,nullptr);
+    if(!w)return 85;
+    ShowWindow(w,SW_SHOWNOACTIVATE);
+    MSG msg{};
+    while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    return 0;
+}
+struct LaunchedGame {
+    HWND w{};
+    HANDLE process{};
+    ~LaunchedGame(){
+        if(process && WaitForSingleObject(process,0)==WAIT_TIMEOUT){
+            if(w)PostMessageW(w,WM_CLOSE,0,0);
+            if(WaitForSingleObject(process,2000)==WAIT_TIMEOUT)TerminateProcess(process,97);
+        }
+        if(process)CloseHandle(process);
+    }
+    void wait(const fs::path& expected) {
+        const auto end=GetTickCount64()+12000;
+        while(GetTickCount64()<end) {
+            HWND found=FindWindowW(L"UnityWndClass",L"Isolated game preferences fixture");
+            DWORD pid{};
+            if(found && GetWindowThreadProcessId(found,&pid)) {
+                HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE|PROCESS_TERMINATE,FALSE,pid);
+                wchar_t path[32768]{};DWORD n=std::size(path);
+                if(h && QueryFullProcessImageNameW(h,0,path,&n) && !_wcsicmp(path,expected.c_str())) {
+                    w=found;process=h;return;
+                }
+                if(h)CloseHandle(h);
+            }
+            Sleep(25);
+        }
+        check(false,"auto-start did not launch the selected fixture on the private desktop");
+    }
+};
+void startupAndExit(Scenario& c) {
+    wchar_t self[32768]{};
+    check(GetModuleFileNameW(nullptr,self,std::size(self))!=0,"locate fixture executable");
+    const auto sandbox=c.profile/"general-controls";
+    const auto data=sandbox/"ok-ap-lite",ini=data/"settings.ini",game=sandbox/"AzurPromilia.exe";
+    check(fs::create_directories(data) && fs::copy_file(self,game),"stage private game executable");
+    std::ofstream(sandbox/"allow-test-fixture").put('1');
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA",sandbox.c_str())!=FALSE,"select preferences profile");
+    auto set=[&](const wchar_t* key,const wchar_t* value){
+        check(WritePrivateProfileStringW(L"General",key,value,ini.c_str())!=FALSE,"set fixture preferences");
+    };
+    // A UTF-16 INI keeps the temporary path valid even when the profile name is non-ASCII.
+    { std::ofstream f(ini,std::ios::binary);f.put(char(0xff));f.put(char(0xfe)); }
+    set(L"GameExecutable",game.c_str());set(L"AutoStartGame",L"1");set(L"ExitWhenGameExits",L"1");
+    set(L"MuteWhenBackground",L"0");set(L"StartStopKey",L"None");
+    {
+        Child tray(c.exe,L"",c.name);
+        const auto owner=tray.find(L"OkApLiteOverlay");
+        LaunchedGame fixture;fixture.wait(game);
+        Sleep(1100);
+        post(owner,WM_TIMER,lite::device::kSettingsTimer);
+        post(fixture.w,hideGame);
+        post(owner,WM_TIMER,lite::device::kSettingsTimer);
+        check(WaitForSingleObject(tray.pi.hProcess,100)==WAIT_TIMEOUT,"hidden game window triggered exit");
+        post(fixture.w,WM_CLOSE);
+        check(WaitForSingleObject(fixture.process,4000)==WAIT_OBJECT_0,"fixture game did not exit");
+        check(tray.finish()==0,"helper did not follow verified game-process exit");
+    }
+    std::ifstream file(sandbox/"launch-count",std::ios::binary);
+    check(std::string(std::istreambuf_iterator<char>(file),{})=="Y","wrong or duplicate automatic launch");
+    set(L"AutoStartGame",L"0");set(L"GameExecutable",L"");
+    {
+        Child tray(c.exe,L"",c.name);
+        const auto owner=tray.find(L"OkApLiteOverlay");
+        post(owner,WM_TIMER,lite::device::kSettingsTimer);
+        check(!FindWindowW(L"UnityWndClass",nullptr) && WaitForSingleObject(tray.pi.hProcess,150)==WAIT_TIMEOUT,
+              "startup absence or disabled auto-start affected the helper");
+        post(owner,lite::kPanelPin);
+        post(owner,WM_APP+3);
+        const auto menu=tray.find(L"OkApTaskFlyout"),pause=GetDlgItem(menu,lite::kPanelPauseId);
+        const auto running=caption(pause);
+        bool registered=false;
+        for(int choice=1;choice<=4 && !registered;++choice) {
+            post(owner,lite::kPanelOption,static_cast<WPARAM>(lite::OptionId::StartStopKey),choice);
+            post(owner,WM_HOTKEY,lite::device::kStartStopHotkey,MAKELPARAM(0,VK_F9+choice-1));
+            registered=caption(pause)!=running;
+        }
+        const auto beforeDisable=caption(pause);
+        post(owner,lite::kPanelOption,static_cast<WPARAM>(lite::OptionId::StartStopKey),0);
+        post(owner,WM_HOTKEY,lite::device::kStartStopHotkey);
+        check(caption(pause)==beforeDisable,"None still responded to the optional hotkey");
+        post(owner,lite::kPanelPause);
+        check(caption(pause)!=beforeDisable,"fixed tray pause unavailable after hotkey rebind");
+        if(!registered)std::puts("F9–F12 unavailable on this test desktop; independent hotkey conflict checks apply.");
+        post(owner,WM_CLOSE);check(tray.finish()==0,"close private preferences host");
+    }
+    check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.profile.c_str())!=FALSE,"restore private profile");
+}
+
 DWORD WINAPI run(void* ptr) {
     auto& c = *static_cast<Scenario*>(ptr);
     try {
@@ -151,12 +264,27 @@ DWORD WINAPI run(void* ptr) {
                   std::wcscmp(running, paused) != 0, "pause command did not update starter controls");
             post(starter, lite::kOpenCharacters);
             check(tray.find(L"OkApComponents") && !tray.runtimeLoaded(), "missing runtime did not open installer");
-            Child install(c.exe, L"--headless --install-component runtime --package-dir \"" + c.packs.wstring() + L"\"", c.name);
-            check(install.finish() == 0, "offline install failed");
+            // The store is shared by this user. A CLI on another desktop cannot notify this
+            // HWND; a click must still see the finished atomic installation immediately.
+            const auto installerDesktop=c.name+L"-Installer";
+            HDESK separate=CreateDesktopW(installerDesktop.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);
+            check(separate!=nullptr,"create separate installer desktop");
+            Child install(c.exe, L"--headless --install-component runtime --package-dir \"" + c.packs.wstring() + L"\"", installerDesktop);
+            const auto installed=install.finish();
+            CloseDesktop(separate);
+            check(installed == 0, "offline install failed");
             check(!tray.runtimeLoaded(), "installing an inactive service loaded it");
             post(starter, lite::kOpenCharacters);
-            check(tray.find(L"OkApCharacterLibrary") && tray.runtimeLoaded(),
-                  "pending character command did not reach full host in the original PID");
+            if(!tray.find(L"OkApCharacterLibrary") || !tray.runtimeLoaded()) {
+                DWORD code{};GetExitCodeProcess(tray.pi.hProcess,&code);
+                HWND remaining=tray.find(L"OkApLiteOverlay",false);
+                const bool live=code==STILL_ACTIVE;
+                std::fprintf(stderr,"handoff state: pid=%lu status=%lu original=%p current=%p installer=%d runtime=%d\n",
+                             tray.pi.dwProcessId,code,static_cast<void*>(starter),static_cast<void*>(remaining),
+                             tray.find(L"OkApComponents",false)!=nullptr,live && tray.runtimeLoaded());
+                if(remaining) std::fwprintf(stderr,L"owner caption: %ls\n",caption(remaining).c_str());
+                check(false,"pending character command did not reach full host in the original PID");
+            }
             fs::path leaseFile;
             for (const auto& f : fs::directory_iterator(c.store / "runtime"))
                 if (f.path().filename().wstring().rfind(L".use-", 0) == 0) leaseFile = f.path();
@@ -201,7 +329,8 @@ DWORD WINAPI run(void* ptr) {
             post(owner, WM_CLOSE);
             check(tray.finish() == 0, "starter unavailable after rejecting modified component");
         }
-        std::puts("Private desktop starter, offline install, same-PID handoff, live UI languages and tamper rejection passed.");
+        startupAndExit(c);
+        std::puts("Private desktop starter, offline install, same-PID handoff, languages, tamper rejection and game lifecycle passed.");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "runtime handoff: %s (Win32 %lu)\n", e.what(), GetLastError());
@@ -212,6 +341,7 @@ DWORD WINAPI run(void* ptr) {
 int main() {
     wchar_t file[32768]{};
     if (!GetModuleFileNameW(nullptr, file, 32768)) return 1;
+    if(!_wcsicmp(fs::path(file).filename().c_str(),L"AzurPromilia.exe"))return fixtureGame(file);
     const auto folder = fs::path(file).parent_path();
     const std::wstring name = L"OkApRuntimeTest-" + std::to_wstring(GetCurrentProcessId()) +
                               L"-" + std::to_wstring(GetTickCount64());

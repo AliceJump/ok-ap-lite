@@ -13,4 +13,5 @@ inline constexpr UINT kCharacterCaptureChanged = WM_APP + 73;
 HWND showCharactersWindow(HWND owner, CharacterLibrary& library, HWND gameHint = nullptr);
 HWND charactersWindow();
 bool charactersCapturing();
+void refreshCharactersWindow();
 } // namespace lite::combat

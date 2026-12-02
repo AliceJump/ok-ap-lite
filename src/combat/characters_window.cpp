@@ -519,6 +519,7 @@ LRESULT CALLBACK winProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
 }
 } // namespace
 HWND charactersWindow() { return current ? current->hwnd : nullptr; }
+void refreshCharactersWindow() { if(current)current->refresh(); }
 bool charactersCapturing() { return current && current->capturing; }
 HWND showCharactersWindow(HWND owner, CharacterLibrary& library, HWND gameHint) {
     if (current) {

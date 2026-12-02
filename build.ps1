@@ -56,6 +56,9 @@ $runnerFiles = $dailyCore + @('src/daily/accounts.cpp','src/daily/json.cpp','src
     'src/daily/runner.cpp','src/game_screenshot.cpp')
 $diagnosticFiles = @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/interaction.cpp',
     'src/diagnostics/logs.cpp','src/diagnostics/threads.cpp','src/diagnostics/manual_analysis.cpp')
+$noticeFiles = @('src/notifications/events.cpp','src/notifications/delivery.cpp')
+$importFiles = @('src/import/input.cpp','src/import/tasks.cpp','src/import/accounts.cpp','src/import/portraits.cpp',
+                 'src/import/transaction.cpp','src/import/upstream.cpp')
 $scheduleFiles = @('src/schedule/schedule.cpp','src/schedule/window.cpp')
 $combatFiles = @('src/combat/combat.cpp','src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp',
                  'src/combat/characters.cpp','src/combat/portraits_store.cpp','src/combat/characters_window.cpp')
@@ -64,7 +67,7 @@ $runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surfa
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/accounts_window.cpp',
         'src/daily/controller.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
         'src/command_line.cpp','src/i18n/text.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
-        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager
+        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles
 
 $productionInputs = @('src/main.cpp','src/base/runtime.cpp') + $runtimeFiles
 $productionInputs | Select-Object -Unique | Set-Content -LiteralPath (Join-Path $include 'runtime_sources.txt') -Encoding ascii
@@ -162,6 +165,9 @@ try {
     if ($Test) {
         $env:OKAP_COMPONENT_HOME = Join-Path $out 'test-components'
         Build-Target 'component_store_test' ($componentStore+'tests/components/store_test.cpp') @('user32')
+        $importTestFiles = $importFiles + $dataFiles + @('src/settings_store.cpp','src/daily/json.cpp','src/daily/accounts.cpp')
+        Build-Target 'upstream_import_test' ($importTestFiles + 'tests/import/import_test.cpp') @('user32','gdi32')
+        Build-Target 'upstream_picker_test' ($importTestFiles + 'tests/import/picker_test.cpp') @('user32','gdi32')
         Build-Target 'settings_feedback_test' (@('tests/settings_feedback_test.cpp') + $runtimeFiles) @('user32','gdi32','imm32')
         Build-Target 'game_overlay_test' (@('src/game_overlay.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp',
             'src/settings_store.cpp', 'src/option_editor.cpp', 'src/menu_tip.cpp','tests/game_overlay_test.cpp') + $rulesFiles) @('user32','gdi32')
@@ -194,6 +200,9 @@ try {
         Build-Target 'option_editor_test' ($rulesFiles+@('src/option_editor.cpp','tests/option_editor_test.cpp')) @('gdi32','user32')
         Build-Target 'cli_test' @('src/command_line.cpp','tests/cli_test.cpp') @('user32')
         Build-Target 'schedule_test' ($scheduleFiles+@('src/local_files.cpp','tests/schedule/schedule_test.cpp')) @('user32','gdi32')
+        Build-Target 'notifications_test' ($noticeFiles + 'tests/notifications/notifications_test.cpp') @('user32')
+        Build-Target 'runtime_settings_test' @('src/device/runtime_settings.cpp','src/device/game_audio.cpp',
+            'src/device/launcher.cpp','tests/device/runtime_settings_test.cpp') @('user32')
         Build-Target 'launcher_test' @('src/device/launcher.cpp','tests/device/launcher_test.cpp') @('user32','gdi32')
         Build-Target 'window_capture_test' ($windowCapture+@('src/device/login_image.cpp','tests/device/window_capture_test.cpp')) @('gdi32','user32')
         Build-Target 'login_markers_test' @('src/device/login_image.cpp','src/native_png.cpp','tests/device/login_markers_test.cpp') @('gdi32','user32')

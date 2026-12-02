@@ -1,4 +1,5 @@
 #include "tray_panel.h"
+#include "option_access.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -67,6 +68,12 @@ LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             refreshHost(*state);
             return 1;
         }
+    }
+    if (message == kResetTaskOptions) {
+        const auto group=static_cast<TaskGroup>(w);
+        if(optionsLocked(group,state->tasks,state->commands) || !resetGroup(state->options,group))return FALSE;
+        refreshHost(*state);
+        return TRUE;
     }
     if (message == kPanelOption) {
         TaskOptions next = state->options;
@@ -668,6 +675,32 @@ void exercise(HWND host, HWND other, TestHost& state) {
     expectDismissed("unpin did not recheck the existing outside focus");
 }
 
+void testScopedReset(HWND host, TestHost& state) {
+    state={};
+    require(showTrayPanel(host,{400,300},state.tasks,L"ok-ap",false,state.options,nullptr,state.commands),
+            "reset test could not open tray");
+    const HWND root=trayPanelWindow();
+    SendMessageW(GetDlgItem(root,202),WM_KEYDOWN,VK_RIGHT,0);
+    const HWND sub=visibleSubmenu();
+    const auto green=static_cast<int>(OptionId::Green);
+    require(sub && !GetDlgItem(sub,kResetOptionsRow),"default submenu showed reset");
+    const bool original=state.options.star.green;
+    SendMessageW(GetDlgItem(sub,green),BM_CLICK,0,0);
+    require(state.options.star.green!=original && GetDlgItem(sub,kResetOptionsRow) && !GetDlgItem(root,kResetOptionsRow),
+            "changed task did not expose a submenu-only reset");
+    state.commands.runningGroups=groupMask(TaskGroup::starLink);
+    refreshHost(state);
+    SendMessageW(GetDlgItem(sub,kResetOptionsRow),BM_CLICK,0,0);
+    SendMessageW(GetDlgItem(sub,green),BM_CLICK,0,0);
+    require(state.options.star.green!=original,"running task accepted an option change");
+    state.commands.runningGroups=0;
+    refreshHost(state);
+    SendMessageW(GetDlgItem(sub,kResetOptionsRow),BM_CLICK,0,0);
+    require(state.options.star.green==original && !GetDlgItem(sub,kResetOptionsRow) &&
+            GetDlgItem(root,kPanelPauseId) && GetDlgItem(root,kPanelOverlayId),"reset disturbed fixed tray controls");
+    hideTrayPanel();
+}
+
 void testSaveFeedback(HWND host, TestHost& state) {
     state = {};
     require(showTrayPanel(host, {400, 300}, state.tasks, L"ok-ap", false, state.options, nullptr, state.commands),
@@ -726,6 +759,7 @@ DWORD WINAPI testThread(void* desktop) {
         exercise(host, other, state);
         testHoverHelp(host, state);
         testSaveFeedback(host, state);
+        testScopedReset(host,state);
         result = 0;
     } catch (const char* why) {
         std::fprintf(stderr, "Menu focus regression: %s (Win32 %lu)\n", why, GetLastError());

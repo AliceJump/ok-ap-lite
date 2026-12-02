@@ -1,17 +1,13 @@
 #pragma once
 
-#include "../daily/json.h"
-#include "../settings_store.h"
+#include <cstdint>
 #include <filesystem>
-#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace lite::upstream {
 namespace fs = std::filesystem;
-using daily::json::Value;
-using Type = Value::Type;
 using Bytes = std::optional<std::string>;
 
 struct Change {
@@ -24,7 +20,7 @@ struct Plan {
     fs::path destination;
     std::vector<Change> changes;
     unsigned settings{}, bindings{}, pictures{}, accounts{}, overrides{}, kept{}, skipped{};
-    bool recognized{};
+    bool recognized{}, accountList{};
     std::wstring error;
 };
 

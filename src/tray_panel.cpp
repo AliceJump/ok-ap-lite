@@ -2,6 +2,7 @@
 #include "i18n/text.h"
 #include "panel_catalog.h"
 #include "option_editor.h"
+#include "option_access.h"
 #include "menu_surface.h"
 #include "menu_motion.h"
 #include "menu_outside.h"
@@ -56,6 +57,7 @@ std::wstring choiceGroup;
 std::vector<int> choiceRows;
 int sideOwnerRow{};
 OptionList sideItems;
+bool showReset{};
 bool editingNumber{};
 menu::OutsideClicks outside;
 menu::HoverTip help;
@@ -100,6 +102,7 @@ TaskGroup groupFor(int id) {
     if(const auto* t=extraItem(id)) return t->group;
     return TaskGroup::none;
 }
+bool sideLocked() { return optionsLocked(groupFor(sideOwnerRow),switches,commands); }
 bool hasOptions(int id) { return groupFor(id)!=TaskGroup::none; }
 int bodyCount() {
     if(page==PanelPage::daily) return commands.debug ? static_cast<int>(std::size(panel::dailyItems)) : 4;
@@ -141,7 +144,7 @@ bool checked(int id) {
 
 int count(const Popup& pane) {
     if (&pane == &root) return bodyCount() + static_cast<int>(std::size(commandRows));
-    return sideMode==SideMode::options ? static_cast<int>(sideItems.count) : static_cast<int>(choiceRows.size());
+    return sideMode==SideMode::options ? static_cast<int>(sideItems.count) + (showReset ? 1 : 0) : static_cast<int>(choiceRows.size());
 }
 
 int idAt(const Popup& pane, int index) {
@@ -149,12 +152,14 @@ int idAt(const Popup& pane, int index) {
         if (index < bodyCount()) return bodyId(index);
         return commandRows[index - bodyCount()];
     }
-    return sideMode==SideMode::options ? static_cast<int>(sideItems[index]) : choiceRows[index];
+    if(sideMode!=SideMode::options)return choiceRows[index];
+    return static_cast<std::size_t>(index)==sideItems.count ? kResetOptionsRow : static_cast<int>(sideItems[index]);
 }
 
 const wchar_t* sourceRowText(int id) {
     if(id==static_cast<int>(OptionId::LaunchGame) && commands.launchingGame) return L"取消启动";
     if(id==firstPageId) return categoryNames[static_cast<int>(page)];
+    if(id==kResetOptionsRow) return L"恢复默认";
     if(id==sideBackId) return L"返回";
     if(id>=choiceFirst) { const auto* c=choice(id); return c ? (id>=groupFirst ? c->group : c->label) : L""; }
     if(const auto* item=extraItem(id)) return item->name;
@@ -184,6 +189,7 @@ const wchar_t* rowHelp(int id) {
         static constexpr const wchar_t* next[]{L"当前为常驻任务，点击切换到日常。",L"当前为日常任务，点击切换到管理。",L"当前为管理，点击切换到常驻任务。"};
         return next[static_cast<int>(page)];
     }
+    if(id==kResetOptionsRow) return L"恢复此任务的默认设置，包括隐藏的调节参数。";
     if(id==sideBackId) return L"返回上一级选项。";
     if(id>=choiceFirst) return rowText(id);
     if(const auto* item=extraItem(id)) return item->help;
@@ -262,6 +268,7 @@ void tickHelp(UINT_PTR which) {
 const wchar_t* note(const Popup& pane) {
     if (&pane == &root) return L"";
     if (commands.settingsSaveFailed) return L"设置保存失败";
+    if (sideLocked()) return L"运行中，只读";
     const auto* owner = taskForRow(sideOwnerRow);
     return owner && owner->group == TaskGroup::starLink && !options.star.green && !options.star.yellow && !options.star.red
         ? L"全关时检测全部颜色" : L"";
@@ -562,6 +569,7 @@ void openSide(int row, bool focus) {
         sideMode=SideMode::options;
         choiceRows.clear(); choiceGroup.clear();
         sideItems = optionsFor(groupFor(row), options);
+        showReset = groupModified(options,groupFor(row));
         if (!sideItems.count) return;
         RECT parent = root.motion.destination(root.hwnd);
         if (!createPane(side, {parent.left, parent.top})) return;
@@ -759,7 +767,10 @@ void changeChoiceView(SideMode mode,std::wstring group={},int focus=0) {
     SetFocus(side.hwnd);
     for(int i=0;i<count(side);++i) DestroyWindow(GetDlgItem(side.hwnd,idAt(side,i)));
     sideMode=mode; choiceGroup=std::move(group); choiceRows.clear();
-    if(mode==SideMode::options) sideItems=optionsFor(groupFor(sideOwnerRow),options);
+    if(mode==SideMode::options) {
+        sideItems=optionsFor(groupFor(sideOwnerRow),options);
+        showReset=groupModified(options,groupFor(sideOwnerRow));
+    }
     else {
         choiceRows.push_back(sideBackId);
         const auto values=optionChoices(choiceId);
@@ -913,6 +924,10 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
             look.mark = checked(id) ? menu::RowMark::check : menu::RowMark::none;
         }
 
+        if(&pane==&side && sideLocked() && id!=sideBackId && id<groupFirst) {
+            const auto* spec=optionSpec(static_cast<OptionId>(id));
+            look.disabled=!spec || (spec->editor!=EditorKind::text && spec->editor!=EditorKind::choice);
+        }
         const int saved=body ? SaveDC(dc) : 0;
         if(saved) IntersectClipRect(dc,viewport.left,viewport.top,viewport.right,viewport.bottom);
         menu::drawMenuRow(item, palette, pane.material && !printing, look, pane.font, opacity);
@@ -924,7 +939,12 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
 void choose(HWND w, int id) {
     if(id==firstPageId) { cyclePage(1); return; }
     if(id==sideBackId) { choiceBack(); return; }
+    if(w==side.hwnd && id==kResetOptionsRow) {
+        if(showReset && !sideLocked())SendMessageW(host,kResetTaskOptions,static_cast<WPARAM>(groupFor(sideOwnerRow)),0);
+        return;
+    }
     if(w==side.hwnd && id>=choiceFirst) {
+        if(sideLocked() && id<groupFirst)return;
         const auto* c=choice(id);
         if(!c) return;
         if(id>=groupFirst) changeChoiceView(SideMode::values,c->group);
@@ -956,6 +976,8 @@ void choose(HWND w, int id) {
     } else if (w == side.hwnd) {
         const auto* spec = optionSpec(static_cast<OptionId>(id));
         if (!spec || !spec->visibleInMenu()) return;
+        const bool locked=sideLocked();
+        if(locked && spec->editor!=EditorKind::text && spec->editor!=EditorKind::choice)return;
         if (spec->editor==EditorKind::command) {
             const HWND owner=host;
             hideTrayPanel();
@@ -966,14 +988,14 @@ void choose(HWND w, int id) {
             if(!values.empty()) changeChoiceView(values[0].group ? SideMode::groups : SideMode::values);
         } else if (spec->isToggle()) SendMessageW(host, kPanelOption, id, !checked(id));
         else {
-            if(spec->editor==EditorKind::text && SendMessageW(host,kPrepareTextField,id,0)) return;
+            if(spec->editor==EditorKind::text && !locked && SendMessageW(host,kPrepareTextField,id,0)) return;
             editingNumber = true;
             stopLeaveTimer();
             cancelHelp();
             syncMenuWatch();
             if(spec->editor==EditorKind::text) {
                 if(const auto* current=options.text(spec->id)) {
-                    const auto value=editOptionText(w,*spec,*current,collectionRuleError);
+                    const auto value=editOptionText(w,*spec,*current,collectionRuleError,locked);
                     if(value && IsWindow(host)) sendTextOption(host,w,spec->id,*value);
                 }
             } else {
@@ -1274,6 +1296,19 @@ void updateTrayPanel(const TaskSwitches& tasks, const wchar_t* title, bool fixed
     if (side.hwnd && sideMode==SideMode::options) {
         if(HWND button=GetDlgItem(side.hwnd,static_cast<int>(OptionId::LaunchGame)))
             SetWindowTextW(button,rowText(static_cast<int>(OptionId::LaunchGame)));
+        const bool resetNeeded=groupModified(options,groupFor(sideOwnerRow));
+        if(showReset!=resetNeeded) {
+            if(resetNeeded) {
+                if(!addRow(side.hwnd,kResetOptionsRow)) { closeSide(); return; }
+            } else {
+                HWND row=GetDlgItem(side.hwnd,kResetOptionsRow);
+                if(GetFocus()==row)SetFocus(GetDlgItem(side.hwnd,static_cast<int>(sideItems[0])));
+                if(helpRow==row)cancelHelp();
+                DestroyWindow(row);
+            }
+            showReset=resetNeeded;
+            sideRowsChanged=true;
+        }
         const auto next = optionsFor(groupFor(sideOwnerRow), options);
         if (!(next == sideItems)) {
             for (auto id : sideItems) {

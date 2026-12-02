@@ -5,6 +5,10 @@
 
 namespace lite {
 bool Gameplay::active() const { return session_ != Session::idle; }
+TaskGroup Gameplay::activeGroup() const {
+    if(session_==Session::combat)return TaskGroup::combat;
+    return session_==Session::idle ? TaskGroup::none : TaskGroup::minigame;
+}
 bool Gameplay::preciseTiming() const { return session_==Session::rhythm || session_==Session::jenga; }
 
 
@@ -128,6 +132,8 @@ GameplayStep Gameplay::step(HWND owner, ScreenReader& screen, GameKeys& keys, co
         if (!rhythmOnly && games.treasure && (session_ == Session::idle || session_ == Session::treasure)) {
             const auto& settings = games.treasureOptions;
             result.click = treasureStep(screen, treasure_, now, settings);
+            result.treasureEvent = treasure_.event;
+            if (treasure_.event == TreasureEvent::calibrated) result.calibratedBands = &treasure_.calibrated;
             setSession(keys, treasure_.active() ? Session::treasure : Session::idle);
             if (treasure_.active()) {
                 delay = settings.intervalMs;

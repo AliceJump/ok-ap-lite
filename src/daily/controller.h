@@ -9,6 +9,7 @@ struct ControllerTick { unsigned nextMs; bool finished{}, failed{}; };
 class Controller {
 public:
     int job() const { return session_ ? session_->job() : 0; }
+    int runningSubtask() const { return session_ ? session_->runningSubtask() : 0; }
     void start(int task);
     void stop(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr);
     void suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr);
@@ -17,9 +18,13 @@ public:
                            CollectionLanguage language, const TaskOptions& options, AccountStore& accounts,
                            combat::CharacterLibrary& library, std::uint64_t now);
     const std::wstring& status() const { return status_; }
+    const std::optional<notices::Round>& roundNotice() const { return round_; }
+    const std::wstring& reportIssue() const { return reportIssue_; }
 private:
     std::unique_ptr<Session> session_;
     std::wstring status_;
+    std::optional<notices::Round> round_;
+    std::wstring reportIssue_;
     WORD held_{};
     std::uint64_t releaseAt_{}, restoreAt_{}, next_{};
     bool clicked_{};
