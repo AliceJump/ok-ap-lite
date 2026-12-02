@@ -155,7 +155,19 @@ void verify() {
         client.right = 1280;
         client.bottom = 720;
         require(reader.bind(game, true) == BindResult::ready, "16:9 normal task refused");
-        require(bool(reader.read({1200, 400, 90, 30})), "normalized ROI on 16:9 failed");
+        const auto existing = reader.read({1200,400,90,30});
+        require(bool(existing), "normalized ROI on 16:9 failed");
+        const auto prior=existing.at(1205,405);
+        require(reader.snapshotPhysical([&](const Image& frame){
+            return frame.rect.w==1280 && frame.rect.h==720 &&
+                   frame.at(100,100)==expected(100+origin.x,100+origin.y);
+        }),"physical exception/diagnostic screenshot was resized");
+        require(existing.at(1205,405)==prior,"screenshot invalidated or overwrote the pending task's ROI");
+        bool saved=false;
+        change=DuringCopy::blur;
+        require(!reader.snapshotPhysical([&](const Image&){saved=true;return true;}) && !saved,
+                "capture-time focus loss reached the PNG writer");
+        foreground=game;
         change = DuringCopy::blur;
         require(!reader.read({0, 0, 1920, 1080}), "full screenshot leaked after focus changed");
         require(!reader.read({1200, 400, 90, 30}), "stale foreground accepted");

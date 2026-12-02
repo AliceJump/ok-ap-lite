@@ -1,4 +1,5 @@
 #include "tools.h"
+#include "../collection/ocr_fix.h"
 #include "capture.h"
 #include "local_files.h"
 #include <algorithm>
@@ -113,7 +114,7 @@ struct Run::State {
                 // The three upstream Alt paths use this literal OCR matcher. The same annotated
                 // icon also identifies builds that draw only a down arrow instead of text.
                 for (auto& hit : f.ocr({0, 0, 1920, 1080}))
-                    if (hit.text == L"account_switch") {
+                    if (ocrfix::literal(L"account_switch",hit.text)) {
                         point = daily::center(hit.box);
                         break;
                     }

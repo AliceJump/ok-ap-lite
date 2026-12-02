@@ -83,6 +83,27 @@ std::uint64_t RhythmSession::lastFrameMs() const {
 }
 void RhythmSession::reset() { state_.reset(); nextProbe_=0; }
 
+RhythmTick RhythmSession::pendingFrame(std::uint64_t nowMs,int inputDelayMs) {
+    if (!state_ || !state_->live) return {};
+    auto& s=*state_;
+    const double now=nowMs*.001, lead=std::clamp(inputDelayMs,0,150)*.001;
+    if(now-s.lastFrame>=.75) {
+        s.live=false;s.stalled=true;s.sent=s.wanted=s.waiting=0;s.player={};
+        s.deadline=infinity;s.pollAt=now+.1;
+        return {};
+    }
+    if (s.deadline<=s.horizon && now>=s.deadline && now<=s.horizon+.020) {
+        s.apply(s.player.update({},now,lead,now),now);
+        return s.schedule(now,lead);
+    }
+    // Only release known holds after the old capture's prediction horizon.
+    // Never invent a new note or refresh a stalled-capture heartbeat.
+    s.sent &= s.player.heldAt(now);
+    double next=std::min({now+.010,s.lastFrame+.75,s.player.nextRelease(now)});
+    if(s.deadline>now && s.deadline<=s.horizon)next=std::min(next,s.deadline);
+    return {true,s.sent,wakeIn(now,next)};
+}
+
 RhythmTick RhythmSession::step(Reader& reader,std::uint64_t nowMs,int delay,int captureWidth,int captureHeight) {
     if (nowMs<nextProbe_) return {false,0,static_cast<unsigned>(std::min<std::uint64_t>(nextProbe_-nowMs,100))};
     if (!state_) state_=std::make_unique<State>();

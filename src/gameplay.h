@@ -3,6 +3,7 @@
 #include "combat/combat.h"
 #include "debug_boxes.h"
 #include "game_keys.h"
+#include "game_screenshot.h"
 #include "rhythm.h"
 #include "jenga/jenga.h"
 #include "treasure.h"
@@ -23,12 +24,16 @@ public:
     void reset(GameKeys& keys);
     bool active() const;
     unsigned releaseDue(GameKeys& keys, std::uint64_t now);
+    unsigned pendingFrame(ScreenReader& screen, GameKeys& keys, const TaskOptions& options, std::uint64_t now);
+    std::vector<ScreenshotBox> screenshotBoxes() const;
     bool preciseTiming() const;
 private:
     enum class Session { idle, combat, jenga, rhythm, treasure };
     Session session_ = Session::idle;
     void setSession(GameKeys& keys, Session next);
     void releaseAction(GameKeys& keys);
+    unsigned applyDrop(ScreenReader& screen,GameKeys& keys,std::uint64_t now);
+    unsigned applyNotes(ScreenReader& screen,GameKeys& keys,RhythmTick tick);
     RhythmSession rhythm_;
     JengaState jenga_;
     std::optional<JengaDrop> drop_;

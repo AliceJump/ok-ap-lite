@@ -106,6 +106,16 @@ struct JengaSession {
     double observed{}, captured{}, inputLead{}, posted{};
     Clock::time_point captureEnd{};
 
+    std::optional<JengaDrop> claim(std::uint64_t now) {
+        if (!offer || stop || finished) return {};
+        if (now>offer->deadlineMs) {
+            offer.reset(); job=Job::cancel; wake.notify_one();
+        } else if (!delivered) {
+            delivered=true;return offer;
+        }
+        return {};
+    }
+
     void finish(JengaEvent reason, std::vector<std::uint32_t> stalled = {}) {
         std::lock_guard<std::mutex> hold(mutex);
         event = reason;
@@ -315,17 +325,7 @@ std::optional<JengaDrop> jengaStep(Reader& reader, JengaState& state, std::uint6
             state.stop();
             return {};
         }
-        if (session->offer) {
-            if (nowMs > session->offer->deadlineMs) {
-                session->offer.reset();
-                session->job = Job::cancel;
-                session->wake.notify_one();
-            } else if (!session->delivered) {
-                session->delivered = true;
-                return session->offer;
-            }
-            return {};
-        }
+        if (session->offer) return session->claim(nowMs);
         if (!session->ready) return {};
         session->ready = false;
     }
@@ -361,6 +361,12 @@ std::optional<JengaDrop> jengaStep(Reader& reader, JengaState& state, std::uint6
     return {};
 }
 
+std::optional<JengaDrop> pollJengaDrop(JengaState& state,std::uint64_t nowMs) {
+    if(!state.session_)return {};
+    auto& session=*state.session_;
+    std::lock_guard<std::mutex> lock(session.mutex);
+    return session.claim(nowMs);
+}
 bool jengaDropValid(const JengaState& state, std::uint64_t nowMs) {
     if (!state.session_) return false;
     auto& session = *state.session_;

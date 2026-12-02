@@ -40,6 +40,7 @@ class JengaState {
   private:
     friend std::optional<JengaDrop> jengaStep(Reader&, JengaState&, std::uint64_t, const JengaOptions&);
     friend bool jengaDropValid(const JengaState&, std::uint64_t);
+    friend std::optional<JengaDrop> pollJengaDrop(JengaState&,std::uint64_t);
     friend void jengaDropPosted(JengaState&, std::uint64_t);
     friend void jengaDropCancelled(JengaState&);
     void stop();
@@ -53,6 +54,7 @@ class JengaState {
 std::optional<JengaDrop> jengaStep(Reader& reader, JengaState& state, std::uint64_t nowMs,
                                    const JengaOptions& options = {});
 bool jengaDropValid(const JengaState& state, std::uint64_t nowMs);
+std::optional<JengaDrop> pollJengaDrop(JengaState& state,std::uint64_t nowMs);
 void jengaDropPosted(JengaState& state, std::uint64_t nowMs);
 void jengaDropCancelled(JengaState& state);
 

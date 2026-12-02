@@ -1,4 +1,5 @@
 #include "commission.h"
+#include "../collection/ocr_fix.h"
 #include "../combat/hud.h"
 #include "../text_button.h"
 #include "perceptual_hash.h"
@@ -116,7 +117,8 @@ Goal readObjective(Frame& frame) {
 } // namespace
 bool commissionStageMatches(const CommissionStage& stage, std::wstring_view input) {
     const auto hit = compact(input);
-    return hit == stage.name || hit == stage.japanese || (stage.name == View(L"千锤百炼") && hit == L"千鍾百錬");
+    if(ocrfix::literal(stage.name,hit) || ocrfix::literal(stage.japanese,hit))return true;
+    return stage.name==View(L"千锤百炼") && ocrfix::search(L"^千[錘鍾]百錬$",hit);
 }
 bool commissionPageFallback(Frame& frame, Page page) {
     if (page != Page::material && page != Page::boss && page != Page::equipment)

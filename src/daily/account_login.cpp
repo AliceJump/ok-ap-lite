@@ -1,4 +1,5 @@
 #include "account_login.h"
+#include "../collection/ocr_fix.h"
 #include <algorithm>
 #include <cwctype>
 
@@ -20,7 +21,7 @@ bool matches(std::wstring_view value, std::wstring_view user) {
     auto v = normalize(value), u = normalize(user);
     if (v.empty() || u.empty())
         return false;
-    if (v == u)
+    if (ocrfix::literal(u,v))
         return true;
     const auto first = v.find(L'*'), last = v.rfind(L'*');
     if (first != v.npos) {

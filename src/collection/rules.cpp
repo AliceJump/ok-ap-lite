@@ -1,4 +1,5 @@
 #include "rules.h"
+#include "ocr_fix.h"
 #include "resources.h"
 #define PCRE2_CODE_UNIT_WIDTH 16
 #include "vendor/pcre2.h"
@@ -262,21 +263,21 @@ struct Patterns {
             owner->freeCode(c);
     }
     Patterns(const Patterns&) = delete;
-    bool matches(const std::wstring& normal, const std::wstring& compact) const {
+    bool matches(const std::wstring& normal, const std::wstring& compact,bool onError=true) const {
         if (error)
-            return true;
+            return onError;
         if (codes.empty())
             return false;
         auto* results = owner->create(1, nullptr);
         if (!results)
-            return true;
+            return onError;
         bool blocked = false;
         for (auto* c : codes) {
             for (const auto* name : {&normal, &compact}) {
                 const int status = owner->match(c, reinterpret_cast<PCRE2_SPTR>(name->data()), name->size(), 0,
                                                 0, results, nullptr);
                 if (status != PCRE2_ERROR_NOMATCH) {
-                    blocked = true;
+                    blocked = status>=0 || onError;
                     break;
                 }
                 if (normal == compact)
@@ -341,6 +342,14 @@ std::wstring normalized(const std::wstring& input) {
 
 std::optional<std::wstring> collectionRuleError(const std::wstring& rules) {
     return Patterns(splitRules(rules)).error;
+}
+
+bool ocrfix::search(std::wstring_view expectedRegex,std::wstring_view recognized) {
+    const std::wstring original(expectedRegex),text(recognized);
+    auto transformed=ocrfix::regex(original);
+    auto compiled=cached(transformed,true);
+    if(compiled->error && transformed!=original)compiled=cached(original,true);
+    return compiled->matches(text,text,false);
 }
 
 namespace collection {

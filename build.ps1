@@ -65,7 +65,7 @@ function Get-TargetObject([string]$Relative) {
 }
 
 function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [switch]$Window, [switch]$VisionResource) {
-    $inputs = @($Files | ForEach-Object { Get-TargetObject $_ })
+    $inputs = @($Files | Select-Object -Unique | ForEach-Object { Get-TargetObject $_ })
     $binary = Join-Path $out "$Name.exe"
     $resourceScript = if ($Window) { $rc } elseif ($VisionResource) { $visionRc }
     if ($Zig) {
@@ -107,7 +107,7 @@ $realtimeFiles = @('src/realtime/wake.cpp','src/realtime/rhythm_guard.cpp')
 $windowCapture = @('src/device/backends.cpp','src/device/wgc.cpp','src/realtime/wake.cpp')
 $deviceFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'device') -Filter '*.cpp' -File |
     Sort-Object Name | ForEach-Object { 'src/device/' + $_.Name })
-$rulesFiles = @('src/collection/rules.cpp','src/collection/resources.cpp')
+$rulesFiles = @('src/collection/rules.cpp','src/collection/resources.cpp','src/collection/ocr_fix.cpp')
 $ocrFiles = $rulesFiles + @('src/collection/ocr.cpp','src/collection/ocr_model.cpp','src/collection/ocr_boxes.cpp')
 $dataFiles = @('src/local_files.cpp','src/native_png.cpp')
 $dailyCore = @('src/daily/home.cpp','src/daily/navigation.cpp','src/daily/claim.cpp','src/daily/commission.cpp')
@@ -147,10 +147,10 @@ try {
         & $pythonExe (Join-Path $root 'tests/jenga/test_jenga.py') (Join-Path $out 'okap-vision.dll')
         if ($LASTEXITCODE) { throw 'Jenga fixture replay failed.' }
         Build-Target 'collection_test' ($ocrFiles + @('src/pickup.cpp','src/templates.cpp','tests/collection_test.cpp')) @('gdi32','gdiplus','user32')
-        $dailyTests = $dailyCore + @('src/combat/hud.cpp','src/text_button.cpp')
+        $dailyTests = $dailyCore + $rulesFiles + @('src/combat/hud.cpp','src/text_button.cpp')
         Build-Target 'commission_test' ($dailyTests + 'tests/commission/commission_test.cpp') @('gdi32','gdiplus','user32')
         Build-Target 'claim_test' ($dailyTests + 'tests/claim/claim_test.cpp') @('gdi32','user32')
-        Build-Target 'runner_test' ($runnerFiles + $dataFiles + @('src/daily/accounts_window.cpp','src/text_button.cpp','src/combat/hud.cpp','tests/runner/runner_test.cpp')) @('gdiplus','gdi32','user32')
+        Build-Target 'runner_test' ($runnerFiles + $dataFiles + $rulesFiles + @('src/daily/accounts_window.cpp','src/text_button.cpp','src/combat/hud.cpp','tests/runner/runner_test.cpp')) @('gdiplus','gdi32','user32')
         Build-Target 'diagnostics_test' ($diagnosticFiles + $dailyTests + $dataFiles + $windowCapture +
             @('src/treasure_bands.cpp','src/capture.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/diagnostics/tools_test.cpp')) @('gdiplus','gdi32','user32')
         Build-Target 'uid_test' ($dataFiles+@('src/uid_patch.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/uid/uid_test.cpp')) @('gdi32','user32')

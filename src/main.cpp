@@ -7,6 +7,7 @@
 #include "daily/accounts_window.h"
 #include "daily/controller.h"
 #include "device/launcher.h"
+#include "device/manual_shot.h"
 #include "diagnostics/logs.h"
 #include "diagnostics/threads.h"
 #include "uid_overlay.h"
@@ -41,7 +42,7 @@ constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
-constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12;
 constexpr UINT kTrayId = 1;
 constexpr int kLockHotkey = 1, kPauseHotkey = 2, kScreenshotHotkey=3, kDumpHotkey=4;
 enum class LayerMode { off, locked, editing };
@@ -93,6 +94,7 @@ struct Overlay {
     GameOcr ocr;
     daily::Controller dailyRun;
     device::LaunchController launcher;
+    device::ManualScreenshot manual;
     std::unique_ptr<ScreenReader> launchCapture;
     VisionModule launchVision;
     HWND launchFocus{};
@@ -290,9 +292,8 @@ struct Overlay {
         if(binding==BindResult::capturePending) {
             // The device still owns this target and may be waiting for its next compositor frame.
             // Release due physical input without discarding the asynchronous capture session.
-            auto delay=gameplay.preciseTiming() ? 5u : 25u;
-            for(auto next:{gameplay.releaseDue(keys,now),dailyRun.releaseDue(keys,screen,now)})
-                if(next) delay=std::min(delay,next);
+            auto delay=gameplay.pendingFrame(screen,keys,options,now);
+            if(const auto due=dailyRun.releaseDue(keys,screen,now)) delay=std::min(delay,due);
             schedule(delay);
             return;
         }
@@ -979,7 +980,16 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (w == kLockHotkey && app.lockKeyReady)
                 changeLayer(app.layerMode==LayerMode::editing ? LayerMode::locked : LayerMode::editing);
             else if (w == kPauseHotkey && app.pauseKeyReady) togglePause();
-            else if(w==kScreenshotHotkey && app.debug) startJob(5,false);
+            else if(w==kScreenshotHotkey && app.debug && !app.manual.pending()) {
+                auto boxes=app.gameplay.screenshotBoxes();
+                if(app.star.inScene && app.options.star.drawDebug) {
+                    boxes.push_back({kStarRoi,"glow_roi",0,{45,120,255,255}});
+                    if(app.star.targetBox) boxes.push_back({*app.star.targetBox,"glow_target",0,{40,220,100,255}});
+                }
+                if(app.manual.begin(app.game,app.options.gameExecutable,app.options.captureMode,std::move(boxes)))
+                    SetTimer(hwnd,kManualTimer,100,nullptr);
+                else app.notify(app.manual.message());
+            }
             else if(w==kDumpHotkey && app.debug) app.notify(diagnostics::writeThreadDump(files::dataRoot()) ? L"线程诊断已保存" : L"线程诊断保存失败");
             return 0;
         case kPanelOverlay:
@@ -1068,6 +1078,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if (w == kScanTimer && app.interval && !app.precise.armed()) app.scan();
             else if(w==kUidTimer) refreshLayer(true);
             else if(w==kLaunchTimer) launchTick();
+            else if(w==kManualTimer && !app.manual.pending()) {
+                KillTimer(hwnd,kManualTimer); app.notify(app.manual.message());
+            }
             else if(w==kJobLimit) { KillTimer(hwnd,kJobLimit); stopJob(L"任务已到达计划时限",1); }
             else if(w==kNoticeTimer) { KillTimer(hwnd,kNoticeTimer); app.notice.clear(); app.updateControls(); }
             else if(w==kExportTimer && app.exporting.valid() &&
@@ -1097,6 +1110,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             return 0;
         case WM_DESTROY: {
+            KillTimer(hwnd,kManualTimer); app.manual.cancel();
             KillTimer(hwnd,kJobLimit); KillTimer(hwnd,kNoticeTimer); KillTimer(hwnd,kExportTimer);
             app.launcher.cancel(); clearLaunch();
             if(app.debug) { UnregisterHotKey(hwnd,kScreenshotHotkey); UnregisterHotKey(hwnd,kDumpHotkey); }

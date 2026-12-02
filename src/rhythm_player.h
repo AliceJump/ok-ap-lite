@@ -25,6 +25,8 @@ class Player {
 public:
     Input update(const std::vector<Note>& notes, double now, double leadSeconds, double capturedAt);
     double nextDeadline(double leadSeconds) const;
+    unsigned heldAt(double now) const;
+    double nextRelease(double now) const;
     double speed() const { return speed_; }
 private:
     struct Sample { double t, x; };

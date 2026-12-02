@@ -90,6 +90,17 @@ void Player::Track::observe(Note n, double at) {
     }
 }
 
+unsigned Player::heldAt(double now) const {
+    unsigned mask{};
+    for(const auto& hold:holds_) if(now<hold.releaseAt) mask|=hold.keys;
+    return mask;
+}
+double Player::nextRelease(double now) const {
+    double next=infinity;
+    for(const auto& hold:holds_)if(now<hold.releaseAt)next=std::min(next,hold.releaseAt);
+    return next;
+}
+
 double Player::nextDeadline(double lead) const {
     double next = infinity;
     for (const auto& track : tracks_) {

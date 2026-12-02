@@ -1,0 +1,6 @@
+{
+    // A custom pack replaces the bundled executor data.
+    nested: {"銀光閃閃": "银光闪闪", "x": "A", "B": "Z", "🔵":"🟣", "~":"a"},
+    ignored: [{"不": "應"}],
+    unequal: {"两个字": "一"},
+}
