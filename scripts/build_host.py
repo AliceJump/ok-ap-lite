@@ -62,7 +62,9 @@ def build(variant, build_dir, output, zig, work_dir):
         target = Path(tmp) / output.name
         rc = build_dir / "tray.rc"
         if zig:
-            link = [zig, "c++", "-target", "x86_64-windows-gnu", "-Oz", "-flto", "-s", "-static",
+            # Zig 0.14.1 full-LTO links can skip C++ catch/cleanup handlers when a suspended order resumes.
+            lto = "-flto" if starter else "-flto=thin"
+            link = [zig, "c++", "-target", "x86_64-windows-gnu", "-Oz", lto, "-s", "-static",
                     "-Wl,--gc-sections", "-luser32", "-lgdi32", "-limm32"]
             if starter:
                 link.extend(["-municode", "-Wl,--subsystem,windows"])
