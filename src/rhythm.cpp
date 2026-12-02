@@ -135,7 +135,7 @@ RhythmTick RhythmSession::step(Reader& reader,std::uint64_t nowMs,int delay,int 
         s.player={}; s.deadline=infinity; s.pollAt=now+.100;
         return {};
     }
-    s.live=true; s.lastFrame=now;
+    s.live=true; s.lastFrame=timed.captured;
     s.capturedMs = static_cast<std::uint64_t>(timed.captured * 1000);
     s.apply(s.player.update(notes,now,lead,timed.captured),now);
     s.horizon=now+std::clamp(now-entered+.010,.035,.250);

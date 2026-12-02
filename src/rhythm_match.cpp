@@ -61,7 +61,7 @@ int reflect101(int x, int size) {
 std::vector<float> highPass(const std::vector<unsigned char>& gray, int width, int height) {
     // GaussianBlur(float, sigma=4) uses a 33-tap separable Gaussian with
     // REFLECT_101 borders.
-    constexpr int radius = 16;
+    static constexpr int radius = 16;
     static const auto weights = [] {
         std::array<float, 2 * radius + 1> w{};
         double total = 0;

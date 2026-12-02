@@ -169,6 +169,7 @@ struct GameOverlay::View {
         return nullptr;
     }
     const wchar_t* subLabel(int id) const {
+        if(id==static_cast<int>(OptionId::LaunchGame) && commands.launchingGame)return L"取消启动";
         if (id == overlay::backId)
             return fields == overlay::Fields::values && !choiceGroup.empty() ? choiceGroup.c_str()
                                                                              : optionSpec(choiceField)->label;
@@ -299,6 +300,7 @@ struct GameOverlay::View {
             const std::wstring name = std::wstring(overlay::categories[current]) + L"，切换到" +
                                       overlay::categories[(current + 1) % 3];
             SetDlgItemTextW(window, overlay::categoryId, name.c_str());
+            if(expanded)for(auto id:items)SetDlgItemTextW(window,id,subLabel(id));
             for (const auto& task : entries) {
                 if (task.kind == overlay::Kind::daily) {
                     const auto label = std::wstring(task.name) + (checked(task.id) ? L"，停止" : L"");
@@ -1744,7 +1746,7 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
     if (!view_) return;
     auto& v = *view_;
     bool changed = v.paused != paused || v.lockKey != lockKeyAvailable || v.pauseKey != pauseKeyAvailable;
-    changed |= v.commands.runningOneTime != commands.runningOneTime;
+    changed |= v.commands.runningOneTime != commands.runningOneTime || v.commands.launchingGame!=commands.launchingGame;
     const bool hostPageChanged = commands.page != v.commands.page;
     const bool debugChanged = commands.debug != v.commands.debug;
     v.commands = commands;

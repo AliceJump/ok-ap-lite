@@ -147,6 +147,7 @@ void testConsecutiveFrames() {
     f.scene = true;
     require(!starLinkStep(f, state, 222, options) && starLinkStep(f, state, 223, options), "new scene needs a fresh streak");
     options.hitFrames = 1;
+    options.drawDebug = false;
     const auto reads = f.reads;
     require(!starLinkStep(f, state, 312, options) && f.reads == reads,
             "single-hit mode should skip target capture during cooldown");

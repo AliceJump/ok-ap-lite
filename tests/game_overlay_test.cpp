@@ -574,6 +574,13 @@ void testPages(Host& state, HWND panel) {
     require(state.lastManage == static_cast<int>(OptionId::GameExecutable), "game picker routing");
     select(OptionId::LaunchGame);
     require(state.lastManage == static_cast<int>(OptionId::LaunchGame), "launch/cancel routing");
+    state.commands.launchingGame=true;
+    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
+    wchar_t launchTitle[32]{};
+    GetWindowTextW(field(OptionId::LaunchGame),launchTitle,32);
+    require(std::wcscmp(launchTitle,L"取消启动")==0,"running launcher not reflected by the overlay action");
+    state.commands.launchingGame=false;
+    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
     require(!field(OptionId::UidAlgorithm), "disabled UID settings visible");
     select(OptionId::UidBlur);
     select(OptionId::UidAlgorithm);

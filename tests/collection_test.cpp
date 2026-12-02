@@ -1,5 +1,6 @@
 #include "pickup.h"
 #include "collection/rules.h"
+#include "collection/ocr_fix.h"
 
 #include <algorithm>
 #include <array>
@@ -107,6 +108,22 @@ void ruleTests() {
     collection::releaseRules();
     require(!GetModuleHandleW(L"libpcre2-16-0.dll"), "regex library stayed resident after releasing rules");
 }
+void confusionTests(const fs::path& dir) {
+    using ocrfix::literal;
+    require(literal(L"干員養成",L"干员养成") && literal(L"干員養成",L"干員养成") &&
+            !literal(L"干员养成",L"干員養成"),"directional bundled target confusion");
+    require(ocrfix::regex(L"^(員)[養x]\\員?$")==L"^([员員])[養养x]\\員?$","regex tokens / class expansion");
+    require(ocrfix::search(L"(?i)^A[養]$",L"a养") && !ocrfix::search(L"^[^養]$",L"养"),"regex flags or exclusions");
+    require(collection::acceptsName(L"干员养成",L"^干員養成$",CollectionLanguage::zhCN,false),
+            "a raw collection blacklist received target-only corrections");
+    ocrfix::reload(dir/"ocr_fix");
+    require(literal(L"银光闪闪",L"銀光閃閃") && literal(L"🟣",L"🔵"),"external Unicode JSON5 corrections");
+    require(literal(L"Y",L"B") && !literal(L"Z",L"B") && !literal(L"應",L"不") && !literal(L"真",L"漏"),
+            "file ordering, invalid file, or array override");
+    require(literal(L"AAAAAA",L"Axxxxx") && !literal(L"AAAAAA",L"xAAAAA"),"32-variant limit");
+    require(ocrfix::search(L"^[a-z]$",L"b"),"invalid transformed character range lost original regex");
+    ocrfix::reload();
+}
 void selectionTests(const fs::path& dir) {
     ImageFile ore(dir / "two_dust_ore.png"), tree(dir / "red_fruit.png"), pickup(dir / "ordinary-pickup.png"),
         sequence(dir / "dust_ore_transition.png");
@@ -198,6 +215,12 @@ void modelTests(const fs::path& dir) {
             throw std::runtime_error("native OCR real text/confidence");
         }
         const auto box = detected.lines[0].box;
+        if(item.first==&ore) {
+            ocrfix::reload(dir/"ocr_fix");
+            require(ocrfix::literal(L"塵石",detected.lines[0].text) && detected.lines[0].text==L"尘石",
+                    "independent recorded ore name did not match the configured OCR spelling");
+            ocrfix::reload();
+        }
         require(box.x >= name.x && box.y >= name.y && box.w > 25 && box.h > 16 &&
                     box.x + box.w <= name.x + name.w && box.y + box.h <= name.y + name.h,
                 "OCR returned invalid absolute bounding box");
@@ -234,6 +257,11 @@ void modelTests(const fs::path& dir) {
             throw std::runtime_error(std::string("incorrect localized OCR ") + example.file);
     }
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    ImageFile confusion(dir/"label-ocr-confusion.png");
+    auto original=await(service,{confusion.pixels.data(),confusion.w,{1200,525,confusion.w,confusion.h}});
+    require(original.status==OcrStatus::ready && original.lines.size()==1 &&
+            original.lines.front().text==L"干员养成" && original.lines.front().confidence>=.8 &&
+            ocrfix::literal(L"干員養成",original.lines.front().text),"recognition output was rewritten or target expansion failed");
     while (GetModuleHandleW(L"onnxruntime.dll") && std::chrono::steady_clock::now() < end)
         std::this_thread::sleep_for(30ms);
     require(!GetModuleHandleW(L"onnxruntime.dll"), "unused native model runtime remained mapped");
@@ -248,6 +276,7 @@ int main(int argc, char** argv) {
     int rc = 0;
     try {
         ruleTests();
+        confusionTests(argv[1]);
         selectionTests(argv[1]);
         modelTests(argv[1]);
         std::puts("Collection grid, multilingual rules and offline PP-OCRv6 recognition passed.");

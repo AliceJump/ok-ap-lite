@@ -17,7 +17,17 @@ public:
                  const DailyOptions& daily, const CommissionOptions& commission,
                  const ClaimOptions& claim, AccountStore& accounts, std::uint64_t now);
     void acknowledge(bool sent);
-    void suspend() { previous_.reset(); pendingSince_.reset(); bands_.hide(); }
+    std::uint64_t activeTime(std::uint64_t now) {
+        if (previous_ && !pendingSince_ && now >= *previous_) elapsed_ += now - *previous_;
+        previous_=now;
+        return elapsed_;
+    }
+    void suspend(std::uint64_t now) {
+        activeTime(now);
+        previous_.reset();
+        pendingSince_.reset();
+        bands_.hide();
+    }
     void cancel();
 private:
     int job_{};

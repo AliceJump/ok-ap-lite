@@ -1,6 +1,7 @@
 #pragma once
 
 #include "session.h"
+#include "fight.h"
 #include "gameplay.h"
 
 namespace lite::daily {
@@ -21,6 +22,7 @@ private:
     std::wstring status_;
     WORD held_{};
     std::uint64_t releaseAt_{}, restoreAt_{}, next_{};
-    bool clicked_{}, fighting_{};
+    bool clicked_{};
+    DelegatedFight fight_;
 };
 } // namespace lite::daily

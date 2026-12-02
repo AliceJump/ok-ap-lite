@@ -222,7 +222,7 @@ Tick Commission::step(Frame& frame, Navigation& nav, const CommissionOptions& op
             return wait(now, 1500, Action::key(0x70), L"切换至脚本战斗");
         auto& pixels = frame.pixels();
         if (combat::readTeam(pixels) && combat::battleVisible(pixels))
-            return wait(now, 60, Action::fight(), L"委托战斗");
+            return wait(now, 60, Action::fight(deadline_), L"委托战斗");
         switch (readObjective(frame)) {
         case Goal::investigate:
             return wait(now, 600, Action::key('W', 600), L"前往调查");

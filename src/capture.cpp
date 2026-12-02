@@ -207,8 +207,10 @@ bool ScreenReader::snapshotPhysical(const Snapshot& save) {
     void* bits{};
     if (!image.dc || !(image.bitmap=CreateDIBSection(image.dc,&info,DIB_RGB_COLORS,&bits,nullptr,0)) || !bits) return false;
     image.previous=SelectObject(image.dc,image.bitmap);
-    if (!image.previous || image.previous==HGDI_ERROR || GetForegroundWindow()!=game_ ||
-        !transfer(full,full,image.dc,static_cast<std::uint32_t*>(bits),full.w) || GetForegroundWindow()!=game_) return false;
+    if (!image.previous || image.previous==HGDI_ERROR || GetForegroundWindow()!=game_) return false;
+    const bool copied=transfer(full,full,image.dc,static_cast<std::uint32_t*>(bits),full.w);
+    backends_.releasePixels(); // A one-off 4K screenshot should not pin a full-size staging texture.
+    if (!copied || GetForegroundWindow()!=game_) return false;
     return save({static_cast<const std::uint32_t*>(bits),full.w,full});
 }
 
@@ -278,6 +280,7 @@ void ScreenReader::finishCursorMove() {
 }
 
 void ScreenReader::releasePixels() {
+    backends_.releasePixels();
     if (original_) SelectObject(memory_, original_);
     if (bitmap_) DeleteObject(bitmap_);
     bitmap_ = nullptr;

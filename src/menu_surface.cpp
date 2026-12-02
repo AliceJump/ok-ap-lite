@@ -312,24 +312,13 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
         trailingW = (w - splitW - trLeft) + static_cast<int>(std::lround(4.0f * scale));
     }
 
-    const int textLeft = look.flushLabel || (disabled && look.mark == RowMark::none)
+    const int textLeft = disabled && look.mark == RowMark::none
         ? static_cast<int>(std::lround(8.0f * scale))
         : static_cast<int>(std::lround(21.0f * scale));
     const int textRight = std::max(textLeft, w - (look.split || trailingW ? 0 : static_cast<int>(std::lround(8.0f * scale))) - trailingW - splitW);
     if (look.label && *look.label) {
-        if (look.centerLabel) canvas.text({0, 0, w, h}, look.label, font, ink,
-            DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-        else if (look.detail || look.labelLines > 1) {
-            const int detailH = look.detail ? static_cast<int>(std::lround(14*scale)) : 0;
-            const int labelH = static_cast<int>(std::lround(16*scale*look.labelLines));
-            const int top = std::max(0, (h - labelH - detailH) / 2);
-            canvas.text({textLeft,top,textRight,top + labelH},look.label,font,ink,
-                        DT_WORDBREAK | DT_NOPREFIX);
-            if (look.detail) canvas.text({textLeft,top + labelH,textRight,top + labelH + detailH},
-                look.detail,look.trailingFont ? look.trailingFont : font,
-                highlighted && p.highContrast ? ink : p.muted,DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-        } else canvas.text({textLeft, 0, textRight, h}, look.label, font, ink,
-            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        canvas.text({textLeft, 0, textRight, h}, look.label, font, ink,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
 
     if (look.split) {

@@ -186,9 +186,23 @@ void lifecycleTests(const fs::path& dir) {
     require(!stale.keys && !stale.active,"missed-capture watchdog");
     require(!session.step(scene,2200).active,"frozen chart restarted");
     scene.pixels[475*scene.w+515]^=0xffffff;
-    require(session.step(scene,2350).active,"changed chart stayed stalled");
+    require(session.step(scene,3500).active,"changed chart stayed stalled");
     session.reset();
-    require(!session.step(world,2400).keys,"reset retained keys");
+    require(!session.step(world,3600).keys,"reset retained keys");
+    struct Timestamped final:Reader {
+        explicit Timestamped(Frame& source):image(source){}
+        Image read(Rect r)override {++reads;return image.read(r);}
+        std::optional<double> captureTimeSeconds()const override{return time;}
+        Frame& image;double time=5.0;int reads{};
+    } stamped(scene);
+    require(session.step(stamped,5050).active && session.lastFrameMs()==5000,"WGC frame timestamp ignored");
+    const int reads=stamped.reads;
+    for(std::uint64_t now=5055;now<5750;now+=5) {
+        require(session.pendingFrame(now).active && session.lastFrameMs()==5000 && stamped.reads==reads,
+                "no-frame callback captured an image or renewed the timestamp");
+    }
+    auto expired=session.pendingFrame(5750);
+    require(!expired.active && !expired.keys && !session.lastFrameMs() && stamped.reads==reads,"pending frames failed to release a stalled session");
 }
 
 Note note(double head,Color color=C::blue,double length=0) {

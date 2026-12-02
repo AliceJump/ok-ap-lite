@@ -49,10 +49,6 @@ struct RowLook {
     bool selected{};
     float selectedAlpha{1.0f};
     bool keyboardFocus{}, disabled{};
-    bool centerLabel{};
-    bool flushLabel{};
-    unsigned labelLines{1};
-    const wchar_t* detail{};
     float markScale{1.0f}, markFill{1.0f};
     HFONT trailingFont{};
     COLORREF trailingColor{CLR_INVALID};

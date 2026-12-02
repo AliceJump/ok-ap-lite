@@ -29,10 +29,11 @@ struct Action {
     Point position{};
     int value{};
     unsigned holdMs = 10;
+    std::uint64_t activeDeadline{};
     static Action key(int vk, unsigned holdMs = 10) { return {Kind::key, {}, vk, holdMs}; }
     static Action click(Point p) { return {Kind::click, p, 0}; }
     static Action scroll(Point p, int notches) { return {Kind::scroll, p, notches}; }
-    static Action fight() { return {Kind::fight, {}, 0}; }
+    static Action fight(std::uint64_t deadline) { return {Kind::fight, {}, 0, 0, deadline}; }
 };
 
 enum class Status { running, done, failed };

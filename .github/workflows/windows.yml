@@ -25,5 +25,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: ok-ap-tray-windows-x64
-          path: build/ok-ap-tray.exe
+          path: |
+            build/ok-ap-tray.exe
+            build/THIRD_PARTY_NOTICES.zip
           if-no-files-found: error

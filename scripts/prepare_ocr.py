@@ -10,6 +10,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 from pack_ocr_resources import pack
+from collect_notices import collect
 
 PACKAGES = {
     "paddle-ko-rec.onnx": (
@@ -151,6 +152,7 @@ def stage_pack(output, cache, offline):
             if not (target.is_file() and digest(target) == digest(stage / dest)):
                 (stage / dest).replace(target)
     pack(output)
+    collect(output, output.parent / "THIRD_PARTY_NOTICES.zip")
     print(f"Verified and staged native OCR in {output}")
 
 

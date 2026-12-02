@@ -4,8 +4,7 @@ namespace lite::daily {
 Tick Session::advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language, const diagnostics::Options& debug,
                       const DailyOptions& daily, const CommissionOptions& commission,
                       const ClaimOptions& claim, AccountStore& accounts, std::uint64_t now) {
-    if (previous_ && !pendingSince_) elapsed_ += now - *previous_;
-    previous_=now;
+    activeTime(now);
     if (!vision_.load()) return {Status::failed,{},0,L"无法加载日常识别模块"};
     const auto image=screen.read({0,0,1920,1080});
     if (!image) return {Status::running,{},100,L"等候游戏画面"};

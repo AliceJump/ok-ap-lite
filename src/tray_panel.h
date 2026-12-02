@@ -18,7 +18,6 @@ inline constexpr UINT kPanelTrackingChanged = WM_APP + 15;
 inline constexpr UINT kPanelOverlay = WM_APP + 16, kPanelPause = WM_APP + 17;
 inline constexpr UINT kOpenCharacters = WM_APP + 18;
 inline constexpr UINT kRunOneTime = WM_APP + 19, kPanelPageChanged = WM_APP + 20, kManageSettings = WM_APP + 21;
-inline constexpr UINT kPanelTextOption = WM_APP + 22;
 inline constexpr ULONG_PTR textOptionTag = 0x4f4b0000u;
 inline bool sendTextOption(HWND owner, HWND sender, OptionId id, const std::wstring& value) {
     if (value.size() >= static_cast<std::size_t>(MAXDWORD)/sizeof(wchar_t)) return false;

@@ -1,4 +1,6 @@
 #include "daily/commission.h"
+#include "daily/fight.h"
+#include "collection/ocr_fix.h"
 #include "text_button.h"
 #include "../combat/frame.h"
 #include <cstdio>
@@ -115,7 +117,22 @@ void scriptFight(const fs::path& fixtures) {
     expect(a.action.kind == Kind::key && a.action.value == 'W' && a.action.holdMs == 600, "investigate movement");
     f.canvas.place(fixtures / "team-jp.png", 1, 0, 1768, 215);
     f.canvas.place(fixtures / "enemy_bar.png", 1, 0, 936, 440);
-    expect(task.step(f, nav, options, 3400).action.kind == Kind::fight, "real battle HUD dispatch");
+    auto battle=task.step(f, nav, options, 3400).action;
+    expect(battle.kind == Kind::fight && battle.activeDeadline > 3400 && battle.activeDeadline <= 483400,
+           "real battle HUD must dispatch with the commission deadline");
+    Commission timed=task;
+    DelegatedFight delegation;
+    delegation.begin(battle.activeDeadline);
+    bool held=false;
+    unsigned actions=0, releases=0;
+    struct CombatTick { bool exclusive; unsigned nextMs; };
+    auto step=[&] { ++actions; held=true; return CombatTick{true,60}; };
+    auto stop=[&] { if(held) ++releases; held=false; };
+    expect(delegation.poll(battle.activeDeadline-1,step,stop)==1 && held,"last combat tick must wake for the deadline");
+    expect(!delegation.poll(battle.activeDeadline,step,stop) && !held && releases==1 && actions==1,
+           "expired commission sent another attack or left a key held");
+    expect(timed.step(f,nav,options,battle.activeDeadline).status==Status::failed,
+           "commission resumed the same persistent combat HUD after its time limit");
     f.clear();
     f.automatic = 0;
     f.objective = L"Collect the reward";
@@ -124,7 +141,7 @@ void scriptFight(const fs::path& fixtures) {
     f.automatic = 1;
     expect(task.step(f, nav, options, 5300).action.kind == Kind::none, "wait for reward animation");
 }
-void stagesAndScroll() {
+void stagesAndScroll(const fs::path& fixtures) {
     expect(commissionStages.size() == 20, "all stages");
     for (auto& s : commissionStages) {
         expect(commissionStage(s.name) == &s && commissionStageMatches(s, s.japanese) &&
@@ -147,6 +164,12 @@ void stagesAndScroll() {
     f.listing = L"銀の輝き";
     out = c.step(f, n, opts, 1600);
     expect(out.action.kind == Kind::click, "select stage by OCR");
+    c.reset();n.reset();
+    ocrfix::reload(fixtures.parent_path().parent_path()/"collection"/"fixtures"/"ocr_fix");
+    f.listing=L"銀光閃閃";
+    out=c.step(f,n,opts,1700);
+    expect(out.action.kind==Kind::click && f.listing==L"銀光閃閃","custom OCR spelling did not reach the stage selection action");
+    ocrfix::reload();
     c.reset();
     n.reset();
     f.energy = L"??";
@@ -171,7 +194,7 @@ int main(int argc, char** argv) {
         replay(dir, "cn");
         replay(dir, "jp");
         scriptFight(dir.parent_path().parent_path() / "combat" / "fixtures");
-        stagesAndScroll();
+        stagesAndScroll(dir);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "commission regression: %s\n", e.what());
         rc = 1;

@@ -2,3 +2,4 @@
 *.png binary
 *.ico binary
 src/collection/vendor/** -whitespace
+third_party/notices/** -text -whitespace

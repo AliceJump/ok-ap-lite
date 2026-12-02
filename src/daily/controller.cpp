@@ -17,9 +17,10 @@ void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gamepla
     gameplay.reset(keys);
     keys.setExclusive(false);
     ocr.cancel();
-    session_->suspend();
+    session_->suspend(realtime::nowMs());
     held_=0;
-    clicked_=fighting_=false;
+    clicked_=false;
+    fight_.clear();
     releaseAt_=restoreAt_=next_=0;
 }
 void Controller::stop(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr) {
@@ -53,14 +54,15 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
     if (!session_) return {250,true};
     keys.setExclusive(true);
     if(const auto delay=releaseDue(keys,screen,now)) return {std::min(delay,250u)};
-    if (fighting_) {
+    const auto delegated=fight_.poll(session_->activeTime(now), [&] {
         TaskSwitches battle{};
         battle.combat=true;
-        const auto activity=gameplay.step(owner,screen,keys,battle,options,&library,now);
-        if (activity.exclusive) return {activity.nextMs};
-        fighting_=false;
+        return gameplay.step(owner,screen,keys,battle,options,&library,now);
+    }, [&] {
+        gameplay.reset(keys);
         keys.setExclusive(true);
-    }
+    });
+    if(delegated) return {*delegated};
     if (now<next_) return wait(next_);
     const auto tick=session_->advance(game,screen,ocr,language,options.debug,options.daily,options.commission,options.claim,accounts,now);
     if (tick.detail && *tick.detail) status_=std::wstring(L"ok-ap · ")+tick.detail;
@@ -85,11 +87,11 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
             else clicked_=sent=screen.press(a.position)==ClickResult::posted;
             break;
         case Action::Kind::scroll: sent=screen.scroll(a.position,a.value); break;
-        case Action::Kind::fight: fighting_=sent=true; break;
+        case Action::Kind::fight: fight_.begin(a.activeDeadline); sent=fight_.active(); break;
         default: break;
     }
     session_->acknowledge(sent);
     if (held_ || clicked_) { releaseAt_=realtime::nowMs()+a.holdMs; return wait(releaseAt_); }
-    return fighting_ ? ControllerTick{1} : wait(next_);
+    return fight_.active() ? ControllerTick{1} : wait(next_);
 }
 } // namespace lite::daily
