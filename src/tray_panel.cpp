@@ -2005,6 +2005,7 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
     if(languageChanged) {
         cancelHelp();
         for(auto* pane:{&root,&side,&choices,&branch}) if(pane->hwnd) {
+            createFont(*pane);
             for(int i=0;i<count(*pane);++i) {
                 const int id=idAt(*pane,i);
                 SetDlgItemTextW(pane->hwnd,id,rowText(id));
@@ -2073,6 +2074,7 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
         syncMenuWatch();
         if (!pinned && !inMenu(GetForegroundWindow())) checkAfterFocusTransfer();
     }
+    if((componentsChanged || languageChanged) && side.hwnd)refreshDetails();
     const bool rootWidthChanged = [&] {
         RECT r{};
         return root.hwnd && GetWindowRect(root.hwnd, &r) && (r.right - r.left) != measureWidth(root);
@@ -2086,7 +2088,6 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
         if (side.hwnd) place(side);
     }
     invalidate(root.hwnd);
-    if((componentsChanged || languageChanged) && side.hwnd)refreshDetails();
     if (side.hwnd) {
         if (sideRowsChanged || hadNote != (*note(side) != 0) || priorPinned != pinned || sideWidthChanged) place(side);
         invalidate(side.hwnd);

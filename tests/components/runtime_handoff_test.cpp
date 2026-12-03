@@ -89,15 +89,15 @@ std::wstring caption(HWND w) {
     post(w,WM_GETTEXT,std::size(text),reinterpret_cast<LPARAM>(text));
     return text;
 }
-void fits(HWND w, int allowance) {
+void fits(HWND w, int allowance, int uiLanguage) {
     const auto text=caption(w);
-    RECT rc{}, winRc{}; GetClientRect(w,&rc); GetWindowRect(GetParent(w),&winRc);
+    RECT rc{}; GetClientRect(w,&rc);
     HDC dc=GetDC(w);
     check(dc && !text.empty(),"translated control missing");
     // GDI handles belong to their creating process. Measure the actual compact
-    // menu font at the private window's DPI.
+    // menu font at the private window's DPI and active UI language.
     const int dpi = GetDpiForWindow(w);
-    const auto description = lite::trayMenuFont(dpi);
+    const auto description = lite::trayMenuFont(dpi, uiLanguage);
     const HFONT localFont = CreateFontIndirectW(&description);
     const auto old = localFont ? SelectObject(dc, localFont) : nullptr;
     SIZE size{};
@@ -106,11 +106,9 @@ void fits(HWND w, int allowance) {
     if (old && old != HGDI_ERROR) SelectObject(dc, old);
     if (localFont) DeleteObject(localFont);
     ReleaseDC(w, dc);
-    const bool cappedAtMax = (winRc.right - winRc.left) >= MulDiv(178, dpi, 96) &&
-                             rc.right >= MulDiv(168, dpi, 96);
-    if(!ok || (size.cx+MulDiv(allowance,dpi,96)>rc.right && !cappedAtMax)) {
-        std::fprintf(stderr,"control %d: glyph %ld px, width %ld px, popup %ld px, allowance %d DIP\n",
-                     GetDlgCtrlID(w),size.cx,rc.right,winRc.right-winRc.left,allowance);
+    if(!ok || size.cx+MulDiv(allowance,dpi,96)>rc.right) {
+        std::fprintf(stderr,"control %d: glyph %ld px, width %ld px, allowance %d DIP\n",
+                     GetDlgCtrlID(w),size.cx,rc.right,allowance);
         check(false,"translated control clipped");
     }
 }
@@ -137,12 +135,12 @@ void languages(Scenario& c,const Child& tray,HWND owner,HWND menu) {
     check(caption(GetDlgItem(menu,lite::firstDailyId))==L"Daily Run","English daily menu");
     post(GetDlgItem(menu,lite::firstPageId),BM_CLICK);
     check(caption(GetDlgItem(menu,lite::kCharactersRow))==L"Character Management","English management menu");
-    fits(GetDlgItem(menu, lite::kCharactersRow), 24);
+    fits(GetDlgItem(menu, lite::kCharactersRow), 24, 3);
     post(owner, lite::kOpenCharacters);
     auto side = details(tray, menu, partyCaptureRow);
     check(caption(GetDlgItem(side, partyCaptureRow)) == L"Capture party portraits",
           "English character actions");
-    fits(GetDlgItem(side, partyCaptureRow), 12);
+    fits(GetDlgItem(side, partyCaptureRow), 12, 3);
 
     post(owner,lite::kManageSettings,lite::kAccountsRow);
     side = details(tray, menu, newAccountRow);
@@ -159,13 +157,13 @@ void languages(Scenario& c,const Child& tray,HWND owner,HWND menu) {
     side = details(tray, menu, partyCaptureRow);
     check(caption(GetDlgItem(side, partyCaptureRow)) == L"パーティーの顔アイコンを撮影",
           "Japanese character actions");
-    fits(GetDlgItem(side, partyCaptureRow), 12);
+    fits(GetDlgItem(side, partyCaptureRow), 12, 4);
     select(6);
     check(caption(GetDlgItem(menu, lite::kCharactersRow)) == L"Gestión de personajes" &&
               caption(GetDlgItem(side, partyCaptureRow)) == L"Capturar retratos del equipo",
           "live Spanish compact menu and actions");
-    fits(GetDlgItem(menu, lite::kCharactersRow), 24);
-    fits(GetDlgItem(side, partyCaptureRow), 12);
+    fits(GetDlgItem(menu, lite::kCharactersRow), 24, 6);
+    fits(GetDlgItem(side, partyCaptureRow), 12, 6);
     select(0);
     check(caption(GetDlgItem(menu, lite::kCharactersRow)) == L"角色管理" &&
               caption(GetDlgItem(side, partyCaptureRow)) == L"截取队伍头像",
