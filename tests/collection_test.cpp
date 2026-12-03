@@ -227,7 +227,7 @@ void installModes(const fs::path& dir,const fs::path& sources){
     Frame frame;frame.paste(ImageFile(dir/"ordinary-pickup.png"));
     CollectionIssue issue{};CollectionOptions settings;
     require(canPickUp(frame,settings,ocr,CollectionLanguage::zhCN,&issue) && issue==CollectionIssue::none &&
-            !GetModuleHandleW(L"onnxruntime.dll"),"uninstalled starter image pickup");
+            !GetModuleHandleW(L"okap-ocr.dll"),"uninstalled starter image pickup");
     settings.filterNames=true;
     require(!canPickUp(frame,settings,ocr,CollectionLanguage::zhCN,&issue) && issue==CollectionIssue::missingRegex,
             "missing advanced-name package quietly fell back to icon pickup");
@@ -266,7 +266,7 @@ void modelTests(const fs::path& dir) {
     Frame frame;
     constexpr Rect name{1197, 550, 285, 40};
     GameOcr service;
-    require(!GetModuleHandleW(L"onnxruntime.dll"), "OCR DLL was already loaded at idle");
+    require(!GetModuleHandleW(L"okap-ocr.dll"), "OCR DLL was already loaded at idle");
     auto begin = std::chrono::steady_clock::now();
     frame.paste(ore);
     auto pending = service.read(frame.read(name), CollectionLanguage::zhCN);
@@ -333,9 +333,9 @@ void modelTests(const fs::path& dir) {
     require(original.status==OcrStatus::ready && original.lines.size()==1 &&
             original.lines.front().text==L"干员养成" && original.lines.front().confidence>=.8 &&
             ocrfix::literal(L"干員養成",original.lines.front().text),"recognition output was rewritten or target expansion failed");
-    while (GetModuleHandleW(L"onnxruntime.dll") && std::chrono::steady_clock::now() < end)
+    while (GetModuleHandleW(L"okap-ocr.dll") && std::chrono::steady_clock::now() < end)
         std::this_thread::sleep_for(30ms);
-    require(!GetModuleHandleW(L"onnxruntime.dll"), "unused native model runtime remained mapped");
+    require(!GetModuleHandleW(L"okap-ocr.dll"), "unused native model runtime remained mapped");
 }
 } // namespace
 

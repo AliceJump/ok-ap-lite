@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <dwmapi.h>
 #include <iterator>
 #include <new>
 #include <string>
@@ -99,7 +101,128 @@ struct Colors {
     bool highContrast, lightHud, lightCap;
 };
 
-Colors themeColors(const menu::Palette& sysPal, const theme::Config& cfg) {
+template <typename Proc>
+Proc loadProc(HMODULE lib, const char* name) {
+    auto address = lib ? GetProcAddress(lib, name) : nullptr;
+    Proc proc{};
+    static_assert(sizeof(proc) == sizeof(address));
+    std::memcpy(&proc, &address, sizeof(proc));
+    return proc;
+}
+
+bool isDefaultDesktop() {
+    wchar_t name[64]{};
+    DWORD needed{};
+    HDESK desk = GetThreadDesktop(GetCurrentThreadId());
+    return desk && GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name), &needed) &&
+           _wcsicmp(name, L"Default") == 0;
+}
+
+bool dwmCompositionActive() {
+    HMODULE lib = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!lib) return false;
+    BOOL enabled = FALSE;
+    auto check = loadProc<decltype(&DwmIsCompositionEnabled)>(lib, "DwmIsCompositionEnabled");
+    const bool ok = check && SUCCEEDED(check(&enabled)) && enabled;
+    FreeLibrary(lib);
+    return ok;
+}
+
+bool setWindowBlurPolicy(HWND hwnd, int accentState) {
+    HMODULE user = LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!user) return false;
+    struct AccentPolicy {
+        int accentState;
+        int accentFlags;
+        DWORD gradientColor;
+        int animationId;
+    };
+    struct WindowCompAttrData {
+        DWORD attrib;
+        void* pvData;
+        SIZE_T cbData;
+    };
+    using SetCompAttrFn = BOOL(WINAPI*)(HWND, WindowCompAttrData*);
+    auto setCompAttr = loadProc<SetCompAttrFn>(user, "SetWindowCompositionAttribute");
+    AccentPolicy acc{accentState, 0, 0, 0};
+    WindowCompAttrData data{19, &acc, sizeof(acc)};
+    const bool ok = setCompAttr && setCompAttr(hwnd, &data) != FALSE;
+    FreeLibrary(user);
+    return ok;
+}
+
+bool configureDwmBlur(HWND hwnd, bool enable, bool& outWin11Rounded) {
+    outWin11Rounded = false;
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dwm) return false;
+    auto extend = loadProc<decltype(&DwmExtendFrameIntoClientArea)>(dwm, "DwmExtendFrameIntoClientArea");
+    auto setAttr = loadProc<decltype(&DwmSetWindowAttribute)>(dwm, "DwmSetWindowAttribute");
+    auto enableBlurBehind = loadProc<decltype(&DwmEnableBlurBehindWindow)>(dwm, "DwmEnableBlurBehindWindow");
+    bool ok = false;
+    if (enable) {
+        MARGINS m{-1, -1, -1, -1};
+        if (extend && SUCCEEDED(extend(hwnd, &m)) && setWindowBlurPolicy(hwnd, 3 /* ACCENT_ENABLE_BLURBEHIND */)) {
+            if (setAttr) {
+                const int round = 2; // DWMWCP_ROUND
+                outWin11Rounded = SUCCEEDED(setAttr(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof(round)));
+                if (outWin11Rounded) {
+                    const DWORD noBorder = 0xFFFFFFFEu; // DWMWA_COLOR_NONE
+                    setAttr(hwnd, 34 /* DWMWA_BORDER_COLOR */, &noBorder, sizeof(noBorder));
+                }
+            }
+            ok = true;
+        } else {
+            m = {};
+            if (extend) extend(hwnd, &m);
+            setWindowBlurPolicy(hwnd, 0);
+        }
+    } else {
+        setWindowBlurPolicy(hwnd, 0);
+        MARGINS m{};
+        if (extend) extend(hwnd, &m);
+        if (enableBlurBehind) {
+            DWM_BLURBEHIND bb{};
+            bb.dwFlags = DWM_BB_ENABLE;
+            bb.fEnable = FALSE;
+            enableBlurBehind(hwnd, &bb);
+        }
+        if (setAttr) {
+            const int defCorner = 0;
+            setAttr(hwnd, 33, &defCorner, sizeof(defCorner));
+        }
+        SetWindowRgn(hwnd, nullptr, FALSE);
+        ok = true;
+    }
+    FreeLibrary(dwm);
+    return ok;
+}
+
+void resetLayeredMode(HWND hwnd) {
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_LAYERED) {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+    }
+}
+
+void applyWin10BlurRegion(HWND hwnd, int w, int h, float scale) {
+    SetWindowRgn(hwnd, nullptr, FALSE);
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dwm) return;
+    if (auto enableBlurBehind = loadProc<decltype(&DwmEnableBlurBehindWindow)>(dwm, "DwmEnableBlurBehindWindow")) {
+        const int r2 = std::max(2, static_cast<int>(std::lround(16.0f * scale)));
+        HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r2, r2);
+        DWM_BLURBEHIND bb{};
+        bb.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+        bb.fEnable = TRUE;
+        bb.hRgnBlur = rgn;
+        enableBlurBehind(hwnd, &bb);
+        if (rgn) SetWindowRgn(hwnd, rgn, FALSE);
+    }
+    FreeLibrary(dwm);
+}
+
+Colors themeColors(const menu::Palette& sysPal, const theme::Config& cfg, bool blurActive = false) {
     if (sysPal.highContrast) {
         const COLORREF win = GetSysColor(COLOR_WINDOW);
         const COLORREF text = GetSysColor(COLOR_WINDOWTEXT);
@@ -113,8 +236,7 @@ Colors themeColors(const menu::Palette& sysPal, const theme::Config& cfg) {
 
     const bool lightHud = cfg.hudTheme == theme::ModeOverride::light ||
                           (cfg.hudTheme == theme::ModeOverride::autoMode && sysPal.light);
-    const bool lightCap = cfg.capsuleTheme == theme::ModeOverride::light ||
-                          (cfg.capsuleTheme == theme::ModeOverride::autoMode && sysPal.light);
+    const bool lightCap = (cfg.capsuleTheme == theme::ModeOverride::light);
 
     auto pick = [](COLORREF ov, COLORREF fb) { return ov != CLR_INVALID ? ov : fb; };
     const auto& hudOv = lightHud ? cfg.light : cfg.dark;
@@ -163,7 +285,9 @@ Colors themeColors(const menu::Palette& sysPal, const theme::Config& cfg) {
 
     if (lightCap) {
         c.capsuleBg = pick(capOv.surface, RGB(244, 248, 254));
-        c.capsuleAlpha = 216;
+        c.capsuleAlpha = cfg.capsuleTintAlpha >= 0
+            ? static_cast<unsigned>(std::clamp(cfg.capsuleTintAlpha, 0, 255))
+            : (blurActive ? 68u : 176u);
         c.capInk = pick(capOv.ink, RGB(24, 36, 52));
         c.capMuted = pick(capOv.muted, RGB(92, 108, 128));
         c.capEdge = pick(capOv.edge, RGB(176, 190, 208));
@@ -172,11 +296,13 @@ Colors themeColors(const menu::Palette& sysPal, const theme::Config& cfg) {
         c.capError = pick(capOv.error, RGB(220, 38, 38));
         c.capAccent = pick(capOv.accent, RGB(37, 139, 230));
     } else {
-        c.capsuleBg = pick(capOv.surface, RGB(18, 22, 30));
-        c.capsuleAlpha = 172;
-        c.capInk = pick(capOv.ink, RGB(237, 242, 249));
-        c.capMuted = pick(capOv.muted, RGB(149, 164, 186));
-        c.capEdge = pick(capOv.edge, RGB(120, 134, 154));
+        c.capsuleBg = pick(capOv.surface, RGB(14, 18, 26));
+        c.capsuleAlpha = cfg.capsuleTintAlpha >= 0
+            ? static_cast<unsigned>(std::clamp(cfg.capsuleTintAlpha, 0, 255))
+            : (blurActive ? 56u : 164u);
+        c.capInk = pick(capOv.ink, RGB(244, 247, 252));
+        c.capMuted = pick(capOv.muted, RGB(166, 180, 200));
+        c.capEdge = pick(capOv.edge, RGB(148, 166, 190));
         c.capGreen = pick(capOv.ok, RGB(91, 214, 154));
         c.capAmber = pick(capOv.warn, RGB(242, 180, 90));
         c.capError = pick(capOv.error, RGB(248, 113, 113));
@@ -407,6 +533,59 @@ struct GameOverlay::View {
     bool idleDimmed{}, idleFading{};
     ULONGLONG idleFadeStart{};
     BYTE idleAlpha{255};
+    bool blurBehindActive{};
+    bool win11RoundCorners{};
+    BYTE appliedLayeredAlpha{255};
+    SIZE lastBlurRegionSize{};
+
+    void syncBlurMode() {
+        if (!window) return;
+        const auto& cfg = theme::current();
+        const auto sysPal = menu::palette();
+        const bool wantBlur = !editing && !highContrast && !sysPal.highContrast &&
+                              cfg.capsuleBlur && sysPal.transparency &&
+                              isDefaultDesktop() && dwmCompositionActive();
+        if (wantBlur == blurBehindActive) return;
+        if (wantBlur) {
+            resetLayeredMode(window);
+            appliedLayeredAlpha = idleAlpha;
+            SetLayeredWindowAttributes(window, 0, appliedLayeredAlpha, LWA_ALPHA);
+            bool win11 = false;
+            if (configureDwmBlur(window, true, win11)) {
+                blurBehindActive = true;
+                win11RoundCorners = win11;
+                lastBlurRegionSize = {};
+            } else {
+                resetLayeredMode(window);
+                blurBehindActive = false;
+                win11RoundCorners = false;
+            }
+        } else {
+            bool unused = false;
+            configureDwmBlur(window, false, unused);
+            resetLayeredMode(window);
+            blurBehindActive = false;
+            win11RoundCorners = false;
+            appliedLayeredAlpha = 255;
+            lastBlurRegionSize = {};
+        }
+    }
+
+    RECT capsuleBoundsNow(ULONGLONG now) const {
+        if (morphActive) {
+            const float t = clamp01(static_cast<float>(now - morphStart) / static_cast<float>(collapseMs));
+            const float back = easeOutBack(t);
+            const int fromW = morphFrom.right - morphFrom.left, fromH = morphFrom.bottom - morphFrom.top;
+            const int toW = targetShape.right - targetShape.left, toH = targetShape.bottom - targetShape.top;
+            const int sw = std::max(1, static_cast<int>(std::lround(fromW + (toW - fromW) * back)));
+            const int sh = std::max(1, static_cast<int>(std::lround(fromH + (toH - fromH) * back)));
+            return {targetShape.left, targetShape.top, targetShape.left + sw, targetShape.top + sh};
+        }
+        const int cw = curCapW > 0 ? curCapW : (targetShape.right - targetShape.left);
+        const int w = std::clamp(cw, 1, std::max<int>(1, work.right - work.left));
+        const int x = std::clamp<int>(targetShape.left, work.left, std::max<int>(work.left, work.right - w));
+        return {x, targetShape.top, x + w, targetShape.bottom};
+    }
 
     int px(int n) const { return MulDiv(n, dpi, 96); }
     RECT headerAction(int right, int top, int id) const {
@@ -791,10 +970,23 @@ struct GameOverlay::View {
             morphStart = GetTickCount64();
             morphActive = true;
         }
+        syncBlurMode();
         position(area, true);
-        if (!paint()) return false;
-        if (!SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE))
+        const bool cloaked = blurBehindActive && menu::cloak(window, true);
+        if (!paint()) {
+            if (cloaked) menu::cloak(window, false);
             return false;
+        }
+        if (!SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)) {
+            if (cloaked) menu::cloak(window, false);
+            return false;
+        }
+        if (blurBehindActive)
+            RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
+        if (cloaked) {
+            menu::flushComposition();
+            menu::cloak(window, false);
+        }
         const HWND fg = GetForegroundWindow();
         if (editing && (fg == game || fg == window) && SetForegroundWindow(window))
             SetFocus(GetDlgItem(window, entries.empty() ? overlay::categoryId : entries.front().id));
@@ -809,7 +1001,9 @@ struct GameOverlay::View {
         work = area;
         targetShape = computeTargetRect(area);
         RECT bounds = targetShape;
-        if (morphActive) {
+        if (!editing && blurBehindActive) {
+            bounds = capsuleBoundsNow(GetTickCount64());
+        } else if (morphActive) {
             UnionRect(&bounds, &morphFrom, &targetShape);
             bounds.right = std::min<LONG>(area.right, bounds.right + px(12));
             bounds.bottom = std::min<LONG>(area.bottom, bounds.bottom + px(12));
@@ -1245,24 +1439,29 @@ struct GameOverlay::View {
             return;
         }
         const auto style = job ? cfg.borderJob : cfg.borderRun;
-        c.strokeRound(shape, radius, 1.0f * s, col.capEdge, scA(col.lightCap ? 140u : 52u));
+        c.strokeRound(shape, radius, 1.0f * s, col.capEdge,
+                      scA(blurBehindActive ? 72u : (col.lightCap ? 140u : 52u)));
         if (!animationsAllowed(highContrast) || style == theme::BorderStyle::solid) {
             c.strokeRound(shape, radius, 1.3f * s, job ? col.capAccent : col.capGreen, scA(210));
             return;
         }
         const float u = static_cast<float>(borderPhase - std::floor(borderPhase));
         if (style == theme::BorderStyle::dualMarquee) {
-            const COLORREF violet = col.lightCap ? RGB(124, 58, 237) : RGB(167, 139, 250);
+            const COLORREF defaultViolet = col.lightCap ? RGB(124, 58, 237) : RGB(167, 139, 250);
+            const COLORREF head = cfg.jobHead != CLR_INVALID ? cfg.jobHead : col.capAccent;
+            const COLORREF tail = cfg.jobTail != CLR_INVALID ? cfg.jobTail : defaultViolet;
             paintComet(c, static_cast<float>(shape.left), static_cast<float>(shape.top),
                        static_cast<float>(shape.right), static_cast<float>(shape.bottom),
-                       radius, u, 0.24f, col.capAccent, violet, 1.7f * s, scA(235));
+                       radius, u, 0.24f, head, tail, 1.7f * s, scA(235));
             paintComet(c, static_cast<float>(shape.left), static_cast<float>(shape.top),
                        static_cast<float>(shape.right), static_cast<float>(shape.bottom),
-                       radius, u + 0.5f, 0.22f, violet, col.capAccent, 1.6f * s, scA(215));
+                       radius, u + 0.5f, 0.22f, tail, head, 1.6f * s, scA(215));
         } else {
+            const COLORREF head = cfg.marqueeHead != CLR_INVALID ? cfg.marqueeHead : col.capGreen;
+            const COLORREF tail = cfg.marqueeTail != CLR_INVALID ? cfg.marqueeTail : col.capAccent;
             paintComet(c, static_cast<float>(shape.left), static_cast<float>(shape.top),
                        static_cast<float>(shape.right), static_cast<float>(shape.bottom),
-                       radius, u, 0.28f, col.capGreen, col.capAccent, 1.7f * s, scA(235));
+                       radius, u, 0.28f, head, tail, 1.7f * s, scA(235));
         }
     }
 
@@ -1660,20 +1859,36 @@ struct GameOverlay::View {
     }
 
     bool paint() {
+        syncBlurMode();
+        const ULONGLONG now = GetTickCount64();
         RECT wr{};
         if (!GetWindowRect(window, &wr) || IsRectEmpty(&wr)) return false;
-        const int winW = wr.right - wr.left, winH = wr.bottom - wr.top;
+        if (!editing && blurBehindActive) {
+            const RECT capRect = capsuleBoundsNow(now);
+            if (!EqualRect(&wr, &capRect)) {
+                SetWindowPos(window, HWND_TOPMOST, capRect.left, capRect.top,
+                             std::max<int>(1, capRect.right - capRect.left),
+                             std::max<int>(1, capRect.bottom - capRect.top), SWP_NOACTIVATE | SWP_NOREDRAW);
+                wr = capRect;
+            }
+            const int cw = std::max<int>(1, wr.right - wr.left), ch = std::max<int>(1, wr.bottom - wr.top);
+            if (!win11RoundCorners && (lastBlurRegionSize.cx != cw || lastBlurRegionSize.cy != ch)) {
+                applyWin10BlurRegion(window, cw, ch, scale());
+                lastBlurRegionSize = {cw, ch};
+            }
+        }
+        const int winW = std::max<int>(1, wr.right - wr.left), winH = std::max<int>(1, wr.bottom - wr.top);
         HDC ref = GetDC(window);
         HDC dc = ref ? frame.begin(ref, winW, winH) : nullptr;
         if (ref) ReleaseDC(window, ref);
         if (!dc || !frame.pixels()) return false;
 
-        const auto now = GetTickCount64();
         const auto sysPal = menu::palette();
         const auto& cfg = theme::current();
-        const Colors col = themeColors(sysPal, cfg);
+        const Colors col = themeColors(sysPal, cfg, blurBehindActive);
         const menu::Palette hudPal = toMenuPalette(col, sysPal, cfg);
         const float s = scale();
+        const float capRadius = 8.0f * s;
         ui::Canvas c(dc, frame.pixels(), frame.width(), frame.height());
         c.setClip({0, 0, winW, winH});
         c.clear(0);
@@ -1687,16 +1902,20 @@ struct GameOverlay::View {
         if (morphActive) {
             const ULONGLONG dur = editing ? expandMs : collapseMs;
             const float t = clamp01(static_cast<float>(now - morphStart) / static_cast<float>(dur));
-            const float back = easeOutBack(t);
-            const int fromW = morphFrom.right - morphFrom.left, fromH = morphFrom.bottom - morphFrom.top;
-            const int toW = targetShape.right - targetShape.left, toH = targetShape.bottom - targetShape.top;
-            const int sx = targetShape.left - wr.left;
-            const int sy = targetShape.top - wr.top;
-            const int sw = std::clamp<int>(static_cast<int>(std::lround(fromW + (toW - fromW) * back)), 1, std::max(1, winW - sx));
-            const int sh = std::clamp<int>(static_cast<int>(std::lround(fromH + (toH - fromH) * back)), 1, std::max(1, winH - sy));
-            shape = {sx, sy, sx + sw, sy + sh};
-            const float fromR = editing ? 12.0f * s : 8.0f * s;
-            const float toR = editing ? 8.0f * s : 12.0f * s;
+            if (!editing && blurBehindActive) {
+                shape = {0, 0, winW, winH};
+            } else {
+                const float back = easeOutBack(t);
+                const int fromW = morphFrom.right - morphFrom.left, fromH = morphFrom.bottom - morphFrom.top;
+                const int toW = targetShape.right - targetShape.left, toH = targetShape.bottom - targetShape.top;
+                const int sx = targetShape.left - wr.left;
+                const int sy = targetShape.top - wr.top;
+                const int sw = std::clamp<int>(static_cast<int>(std::lround(fromW + (toW - fromW) * back)), 1, std::max(1, winW - sx));
+                const int sh = std::clamp<int>(static_cast<int>(std::lround(fromH + (toH - fromH) * back)), 1, std::max(1, winH - sy));
+                shape = {sx, sy, sx + sw, sy + sh};
+            }
+            const float fromR = editing ? capRadius : 8.0f * s;
+            const float toR = editing ? 8.0f * s : capRadius;
             radius = fromR + (toR - fromR) * t;
             const unsigned fromBg = editing ? col.capsuleAlpha : col.panelAlpha;
             const unsigned toBg = editing ? col.panelAlpha : col.capsuleAlpha;
@@ -1710,11 +1929,11 @@ struct GameOverlay::View {
             }
         } else {
             shape = {0, 0, winW, winH};
-            if (!editing && capWidthAnim) {
+            if (!editing && capWidthAnim && !blurBehindActive) {
                 const int cw = std::clamp<int>(curCapW, 1, std::max<int>(1, winW));
                 shape.right = cw;
             }
-            radius = editing ? 8.0f * s : 12.0f * s;
+            radius = editing ? 8.0f * s : capRadius;
             bgAlpha = editing ? col.panelAlpha : col.capsuleAlpha;
             capAlpha = editing ? 0 : 255;
             panAlpha = editing ? 255 : 0;
@@ -1742,9 +1961,19 @@ struct GameOverlay::View {
         }
 
         GdiFlush();
+        const BYTE globalAlpha = editing ? 255 : idleAlpha;
+        if (blurBehindActive) {
+            if (appliedLayeredAlpha != globalAlpha) {
+                SetLayeredWindowAttributes(window, 0, globalAlpha, LWA_ALPHA);
+                appliedLayeredAlpha = globalAlpha;
+            }
+            if (IsWindowVisible(window)) {
+                RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
+            }
+            return true;
+        }
         POINT dst{wr.left, wr.top}, src{};
         SIZE size{winW, winH};
-        const BYTE globalAlpha = editing ? 255 : idleAlpha;
         BLENDFUNCTION blend{AC_SRC_OVER, 0, globalAlpha, AC_SRC_ALPHA};
         return UpdateLayeredWindow(window, nullptr, &dst, &size, dc, &src, 0, &blend, ULW_ALPHA) != FALSE;
     }
@@ -2060,7 +2289,12 @@ struct GameOverlay::View {
             break;
         case WM_PAINT: {
             PAINTSTRUCT ps{};
-            BeginPaint(w, &ps);
+            HDC hdc = BeginPaint(w, &ps);
+            if (self->blurBehindActive && hdc) {
+                RECT r{};
+                GetClientRect(w, &r);
+                self->frame.present(hdc, r.right, r.bottom);
+            }
             EndPaint(w, &ps);
             return 0;
         }
@@ -2146,7 +2380,9 @@ struct GameOverlay::View {
         }
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
+        case WM_DWMCOMPOSITIONCHANGED:
             self->highContrast = menu::palette().highContrast;
+            self->syncBlurMode();
             self->invalidate();
             return 0;
         case WM_NCDESTROY:
@@ -2194,10 +2430,16 @@ bool GameOverlay::resumeTextEdit(OptionId id) {
 void GameOverlay::setStatus(const wchar_t* title) {
     const wchar_t* value = title ? std::wcsstr(title, L" · ") : nullptr;
     value = value ? value + 3 : L"";
-    if (!std::wcscmp(value, L"已连接") || !std::wcscmp(value, L"等待游戏") || std::wcsstr(value, L"编辑") ||
-        std::wcsstr(value, L"已暂停")) value = L"";
-    else if (std::wcsstr(value, L"16:9")) value = L"需 16:9";
-    else if (std::wcsstr(value, L"管理员")) value = L"需管理员权限";
+    if (!std::wcscmp(value, L"已连接") || !std::wcscmp(value, L"等待游戏") || !std::wcscmp(value, L"等待画面") ||
+        std::wcsstr(value, L"编辑") || std::wcsstr(value, L"已暂停")) {
+        value = L"";
+    } else if (std::wcsstr(value, L"16:9")) {
+        value = L"需 16:9";
+    } else if (std::wcsstr(value, L"管理员")) {
+        value = L"需管理员权限";
+    } else if (!menu::isErrorStatusText(value)) {
+        value = L"";
+    }
     if (status_ == value) return;
     status_ = value;
     if (view_ && view_->window) view_->refreshStatus(*value != 0);

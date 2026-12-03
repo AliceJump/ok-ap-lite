@@ -1,14 +1,18 @@
 #include "ocr_model.h"
+#include "engine/okap_ocr.h"
 #include "ocr_boxes.h"
 #include "resources.h"
-#include "vendor/onnxruntime_c_api.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace lite::collection {
 namespace {
@@ -21,8 +25,7 @@ std::wstring wide(const std::string& utf8) {
     if (!n)
         throw std::runtime_error("Invalid UTF-8 in OCR dictionary");
     std::wstring out(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), out.data(),
-                        n);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
     return out;
 }
 Pixel interpolate(Image im, double x, double y) {
@@ -41,137 +44,92 @@ Pixel interpolate(Image im, double x, double y) {
     }
     return result;
 }
-struct Tensor {
-    const OrtApi* api;
-    OrtValue* value{};
-    std::vector<int64_t> shape;
-    float* data{};
-    explicit Tensor(const OrtApi* api) : api(api) {}
-    Tensor(const Tensor&) = delete;
-    Tensor(Tensor&& other) noexcept
-        : api(other.api), value(other.value), shape(std::move(other.shape)), data(other.data) {
-        other.value = nullptr;
-    }
-    ~Tensor() {
-        if (value)
-            api->ReleaseValue(value);
-    }
-};
 struct Request {
     const std::atomic<std::uint64_t>& generation;
     std::uint64_t id;
-    bool stopped() const { return generation.load(std::memory_order_acquire) != id; }
+    const std::atomic<bool>& terminate;
+    bool stopped() const {
+        return terminate.load(std::memory_order_acquire) || generation.load(std::memory_order_acquire) != id;
+    }
+};
+struct ResultView {
+    const float* data{};
+    std::int64_t dims[8]{};
+    int rank{};
 };
 } // namespace
 
 struct OcrModel::State {
     bool korean;
     Library runtime;
-    explicit State(bool useKorean) : korean(useKorean), runtime(L"onnxruntime.dll", useKorean) {}
-    const OrtApi* api{};
-    OrtEnv* env{};
-    OrtSessionOptions* options{};
-    OrtSession* detection{};
-    OrtSession* recognition{};
-    OrtMemoryInfo* memory{};
-    OrtRunOptions* control{};
-    std::array<std::string, 2> inputNames, outputNames;
+    explicit State(bool useKorean) : korean(useKorean), runtime(L"okap-ocr.dll", useKorean) {}
+    decltype(&okap_ocr_free) freeFn{};
+    decltype(&okap_ocr_run) runFn{};
+    OkapOcrModel* detection{};
+    OkapOcrModel* recognition{};
     std::mutex controlLock;
-    std::vector<std::wstring> dict;
-    void check(OrtStatus* status) const {
-        if (status) {
-            std::string reason = api->GetErrorMessage(status);
-            api->ReleaseStatus(status);
-            throw std::runtime_error(reason);
-        }
+    std::atomic<bool> terminate{};
+    std::wstring dictChars;
+    std::vector<std::uint32_t> dictOffsets;
+
+    std::size_t dictClasses() const { return dictOffsets.empty() ? 0 : dictOffsets.size() - 1; }
+    void appendGlyph(const std::wstring& s) {
+        dictChars.append(s);
+        dictOffsets.push_back(static_cast<std::uint32_t>(dictChars.size()));
     }
+
     void open() {
-        auto get = runtime.function<decltype(&OrtGetApiBase)>("OrtGetApiBase");
-        if (!get || !(api = get()->GetApi(ORT_API_VERSION)))
+        auto abi = runtime.function<decltype(&okap_ocr_abi)>("okap_ocr_abi");
+        auto load = runtime.function<decltype(&okap_ocr_load)>("okap_ocr_load");
+        freeFn = runtime.function<decltype(&okap_ocr_free)>("okap_ocr_free");
+        runFn = runtime.function<decltype(&okap_ocr_run)>("okap_ocr_run");
+        if (!abi || !load || !freeFn || !runFn || abi() != 1)
             throw std::runtime_error("Native OCR runtime unavailable");
-        check(api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "ok-ap-lite", &env));
-        check(api->DisableTelemetryEvents(env));
-        check(api->CreateSessionOptions(&options));
-        check(api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_EXTENDED));
-        check(api->SetIntraOpNumThreads(options, 2));
-        check(api->SetInterOpNumThreads(options, 1));
-        check(api->AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"));
-        check(api->DisableCpuMemArena(options));
-        check(api->DisableMemPattern(options));
+        char err[256]{};
         const auto& folder = runtime.modelDirectory();
-        check(api->CreateSession(env, (runtime.directory() / L"det.onnx").c_str(), options, &detection));
-        check(api->CreateSession(env, (folder / (korean ? L"rec-ko.onnx" : L"rec.onnx")).c_str(), options,
-                                 &recognition));
-        OrtAllocator* allocator{};
-        check(api->GetAllocatorWithDefaultOptions(&allocator));
-        const std::array<OrtSession*, 2> sessions{detection, recognition};
-        for (std::size_t i = 0; i < sessions.size(); ++i) {
-            char* name{};
-            check(api->SessionGetInputName(sessions[i], 0, allocator, &name));
-            inputNames[i] = name;
-            allocator->Free(allocator, name);
-            check(api->SessionGetOutputName(sessions[i], 0, allocator, &name));
-            outputNames[i] = name;
-            allocator->Free(allocator, name);
-        }
-        check(api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory));
-        check(api->CreateRunOptions(&control));
+        detection = load((runtime.directory() / L"det.oknn").c_str(), err, static_cast<unsigned>(sizeof(err)));
+        if (!detection)
+            throw std::runtime_error(err[0] ? err : "Failed to load det.oknn");
+        recognition = load((folder / (korean ? L"rec-ko.oknn" : L"rec.oknn")).c_str(), err,
+                           static_cast<unsigned>(sizeof(err)));
+        if (!recognition)
+            throw std::runtime_error(err[0] ? err : "Failed to load recognition model");
+
         std::ifstream chars(folder / (korean ? L"ko-dict.txt" : L"ppocrv6_dict.txt"), std::ios::binary);
         if (!chars)
             throw std::runtime_error("OCR dictionary missing");
-        dict.emplace_back();
+        dictOffsets.push_back(0);
+        appendGlyph({});
         std::string row;
         while (std::getline(chars, row)) {
             if (!row.empty() && row.back() == '\r')
                 row.pop_back();
-            dict.push_back(wide(row));
+            appendGlyph(wide(row));
         }
-        dict.emplace_back(L" ");
-        if (dict.size() < 3)
+        appendGlyph(L" ");
+        if (dictClasses() < 3)
             throw std::runtime_error("Empty OCR dictionary");
     }
     ~State() {
-        if (!api)
-            return;
-        if (control)
-            api->ReleaseRunOptions(control);
-        if (memory)
-            api->ReleaseMemoryInfo(memory);
-        if (recognition)
-            api->ReleaseSession(recognition);
-        if (detection)
-            api->ReleaseSession(detection);
-        if (options)
-            api->ReleaseSessionOptions(options);
-        if (env)
-            api->ReleaseEnv(env);
-    }
-    Tensor run(OrtSession* session, std::vector<float>& input, int w, int h, const Request& request) {
-        const int64_t dims[]{1, 3, h, w};
-        Tensor source(api), out(api);
-        if (request.stopped()) return out;
-        check(api->CreateTensorWithDataAsOrtValue(memory, input.data(), input.size() * sizeof(float), dims, 4,
-                                                  ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &source.value));
-        const auto index = session == detection ? 0u : 1u;
-        const char* inName = inputNames[index].c_str();
-        const char* outName = outputNames[index].c_str();
-        const OrtValue* in = source.value;
-        auto* status = api->Run(session, control, &inName, &in, 1, &outName, 1, &out.value);
-        if (request.stopped()) {
-            if (status) api->ReleaseStatus(status);
-            return Tensor(api);
+        if (freeFn) {
+            if (recognition)
+                freeFn(recognition);
+            if (detection)
+                freeFn(detection);
         }
-        check(status);
-        OrtTensorTypeAndShapeInfo* infoRaw{};
-        check(api->GetTensorTypeAndShape(out.value, &infoRaw));
-        std::unique_ptr<OrtTensorTypeAndShapeInfo, decltype(api->ReleaseTensorTypeAndShapeInfo)> info(
-            infoRaw, api->ReleaseTensorTypeAndShapeInfo);
-        size_t count{};
-        check(api->GetDimensionsCount(info.get(), &count));
-        out.shape.resize(count);
-        check(api->GetDimensions(info.get(), out.shape.data(), count));
-        check(api->GetTensorMutableData(out.value, reinterpret_cast<void**>(&out.data)));
-        return out;
+    }
+    bool run(OkapOcrModel* model, const std::vector<float>& input, int w, int h, const Request& request,
+             ResultView& out) {
+        if (request.stopped())
+            return false;
+        char err[256]{};
+        const int rc = runFn(model, input.data(), 1, 3, h, w, &terminate, &out.data, out.dims, &out.rank, err,
+                             static_cast<unsigned>(sizeof(err)));
+        if (rc == 0 || request.stopped())
+            return false;
+        if (rc < 0)
+            throw std::runtime_error(err[0] ? err : "Native OCR execution error");
+        return true;
     }
     std::vector<TextBox> boxes(Image source, const Request& request) {
         const int sw = source.rect.w, sh = source.rect.h;
@@ -181,7 +139,8 @@ struct OcrModel::State {
         std::vector<float> image(3 * w * h);
         constexpr double means[]{.485, .456, .406}, deviations[]{.229, .224, .225};
         for (int y = 0; y < h; ++y) {
-            if (request.stopped()) return {};
+            if (request.stopped())
+                return {};
             for (int x = 0; x < w; ++x) {
                 auto pixel = interpolate(source, (x + .5) * sw / w - .5, (y + .5) * sh / h - .5);
                 for (int c = 0; c < 3; ++c)
@@ -189,12 +148,13 @@ struct OcrModel::State {
                         static_cast<float>((((pixel >> (8 * c)) & 255) / 255. - means[c]) / deviations[c]);
             }
         }
-        auto out = run(detection, image, w, h, request);
-        if (!out.value) return {};
-        if (out.shape.size() != 4 || out.shape[0] != 1 || out.shape[1] != 1 || out.shape[2] < 1 ||
-            out.shape[3] < 1 || out.shape[2] > 4096 || out.shape[3] > 4096)
+        ResultView out;
+        if (!run(detection, image, w, h, request, out))
+            return {};
+        if (out.rank != 4 || out.dims[0] != 1 || out.dims[1] != 1 || out.dims[2] < 1 || out.dims[3] < 1 ||
+            out.dims[2] > 4096 || out.dims[3] > 4096)
             throw std::runtime_error("Unexpected OCR detector output shape");
-        return textBoxes(out.data, static_cast<int>(out.shape[3]), static_cast<int>(out.shape[2]), sw, sh);
+        return textBoxes(out.data, static_cast<int>(out.dims[3]), static_cast<int>(out.dims[2]), sw, sh);
     }
     OcrLine readLine(Image source, const TextBox& box, const Request& request) {
         const auto& p = box.corners;
@@ -209,10 +169,9 @@ struct OcrModel::State {
             return {};
         std::vector<float> image(3 * w * h);
         for (int y = 0; y < h; ++y) {
-            if (request.stopped()) return {};
+            if (request.stopped())
+                return {};
             for (int x = 0; x < actualW; ++x) {
-                // Rectify the rotated DB rectangle before CTC recognition. A
-                // vertical crop is rotated counter-clockwise, as in PaddleOCR.
                 const double u = vertical ? 1. - (y + .5) / h : (x + .5) / actualW;
                 const double v = vertical ? (x + .5) / actualW : (y + .5) / h;
                 auto blend = [&](double a, double b, double c, double d) {
@@ -224,20 +183,22 @@ struct OcrModel::State {
                     image[(c * h + y) * w + x] = static_cast<float>(((px >> (c * 8)) & 255) / 127.5 - 1);
             }
         }
-        auto out = run(recognition, image, w, h, request);
-        if (!out.value) return {};
-        if (out.shape.size() != 3 || out.shape[0] != 1 || out.shape[1] <= 0 ||
-            out.shape[2] != static_cast<int64_t>(dict.size()))
+        ResultView out;
+        if (!run(recognition, image, w, h, request, out))
+            return {};
+        const auto classes = dictClasses();
+        if (out.rank != 3 || out.dims[0] != 1 || out.dims[1] <= 0 ||
+            out.dims[2] != static_cast<int64_t>(classes))
             throw std::runtime_error("OCR dictionary/model mismatch");
-        const auto classes = static_cast<std::size_t>(out.shape[2]);
         OcrLine line{L"", 0, box.bounds};
         std::size_t previous = 0, characters = 0;
-        for (int64_t t = 0; t < out.shape[1]; ++t) {
+        for (int64_t t = 0; t < out.dims[1]; ++t) {
             const auto* begin = out.data + t * classes;
             const auto* best = std::max_element(begin, begin + classes);
             const auto id = static_cast<std::size_t>(best - begin);
             if (id && id != previous) {
-                line.text += dict[id];
+                const auto off = dictOffsets[id], end = dictOffsets[id + 1];
+                line.text.append(dictChars.data() + off, end - off);
                 line.confidence += *best;
                 ++characters;
             }
@@ -260,20 +221,18 @@ bool OcrModel::supports(CollectionLanguage language) const {
 void OcrModel::cancel() {
     auto& s = *state_;
     std::lock_guard<std::mutex> guard(s.controlLock);
-    if (s.control) {
-        if (auto* status = s.api->RunOptionsSetTerminate(s.control))
-            s.api->ReleaseStatus(status);
-    }
+    s.terminate.store(true, std::memory_order_release);
 }
 OcrResult OcrModel::recognize(Image source, double scale, const std::atomic<std::uint64_t>& generation,
                               std::uint64_t job) {
     auto& s = *state_;
-    const Request request{generation, job};
     {
         std::lock_guard<std::mutex> guard(s.controlLock);
-        if (request.stopped()) return {OcrStatus::pending, {}};
-        s.check(s.api->RunOptionsUnsetTerminate(s.control));
+        if (generation.load(std::memory_order_acquire) != job)
+            return {OcrStatus::pending, {}};
+        s.terminate.store(false, std::memory_order_release);
     }
+    const Request request{generation, job, s.terminate};
     if (!source || !std::isfinite(scale) || scale <= 0 || source.stride < source.rect.w ||
         source.rect.w < 1 || source.rect.h < 1 || scale * std::max(source.rect.w, source.rect.h) > 16384)
         return {};
@@ -285,7 +244,8 @@ OcrResult OcrModel::recognize(Image source, double scale, const std::atomic<std:
         const int h = std::max(1, static_cast<int>(std::nearbyint(original.h * scale)));
         resized.resize(static_cast<std::size_t>(w) * h);
         for (int y = 0; y < h; ++y) {
-            if (request.stopped()) return {OcrStatus::pending, {}};
+            if (request.stopped())
+                return {OcrStatus::pending, {}};
             for (int x = 0; x < w; ++x)
                 resized[y * w + x] =
                     interpolate(source, (x + .5) * original.w / w - .5, (y + .5) * original.h / h - .5);
@@ -295,7 +255,8 @@ OcrResult OcrModel::recognize(Image source, double scale, const std::atomic<std:
     auto boxes = s.boxes(source, request);
     OcrResult result{OcrStatus::ready, {}};
     for (const auto& box : boxes) {
-        if (request.stopped()) return {OcrStatus::pending, {}};
+        if (request.stopped())
+            return {OcrStatus::pending, {}};
         auto line = s.readLine(source, box, request);
         if (line.text.empty() || line.confidence < .5)
             continue;
@@ -305,7 +266,8 @@ OcrResult OcrModel::recognize(Image source, double scale, const std::atomic<std:
                     static_cast<int>(std::nearbyint(line.box.h / scale))};
         result.lines.push_back(std::move(line));
     }
-    if (request.stopped()) return {OcrStatus::pending, {}};
+    if (request.stopped())
+        return {OcrStatus::pending, {}};
     return result;
 }
 } // namespace lite::collection

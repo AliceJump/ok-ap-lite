@@ -20,6 +20,7 @@ public:
                            CollectionLanguage language, const TaskOptions& options, AccountStore& accounts,
                            combat::CharacterLibrary& library, std::uint64_t now);
     const std::wstring& status() const { return status_; }
+    void clearStatus() { status_.clear(); }
     const std::optional<notices::Round>& roundNotice() const { return round_; }
     const std::wstring& reportIssue() const { return reportIssue_; }
 private:

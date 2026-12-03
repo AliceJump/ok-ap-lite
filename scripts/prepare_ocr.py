@@ -4,29 +4,20 @@ import argparse
 import hashlib
 import json
 import shutil
-import subprocess
+import tarfile
 import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
-from export_ocr_components import export_components
 from collect_notices import collect
+from compile_ocr_models import compile_model, compiler_signature
+from export_ocr_components import export_components
 
 PACKAGES = {
     "paddle-ko-rec.onnx": (
         "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/5c6f574b8e2230adf4287b33e736d71b9fabd28e/inference.onnx",
         "92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08",
         {"": "rec-ko.onnx"},
-    ),
-    "onnxruntime-1.20.1.nupkg": (
-        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.20.1/microsoft.ml.onnxruntime.1.20.1.nupkg",
-        "9c32108e9a1c78b090a95c2a219f244dd5f067d4caf68fb0f967103f3f20839c",
-        {
-            "runtimes/win-x64/native/onnxruntime.dll": "onnxruntime.dll",
-            "runtimes/win-x64/native/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll",
-            "LICENSE": "licenses/onnxruntime-LICENSE.txt",
-            "ThirdPartyNotices.txt": "licenses/onnxruntime-ThirdPartyNotices.txt",
-        },
     ),
     "onnxocr-ppocrv6-0.0.1.whl": (
         "https://files.pythonhosted.org/packages/9a/a5/a1afd12a25901a7a6f47c88e21b8e490790ad08705f56988eff86f2afeee/onnxocr_ppocrv6-0.0.1-py3-none-any.whl",
@@ -39,19 +30,12 @@ PACKAGES = {
             "onnxocr_ppocrv6-0.0.1.dist-info/licenses/LICENSE": "licenses/ppocrv6-LICENSE.txt",
         },
     ),
-    "Microsoft.VC143.CRT.x64.14.44.35211.vsix": (
-        "https://download.visualstudio.microsoft.com/download/pr/45d3b8dd-bced-4b37-9974-142f748d710c/4aaf54db0bfc9435f7c3660e1a00237a4b556042bfeea64bde44c2e0194e6ee5/Microsoft.VC.14.44.17.14.CRT.Redist.X64.base.vsix",
-        "4aaf54db0bfc9435f7c3660e1a00237a4b556042bfeea64bde44c2e0194e6ee5",
-        {"Contents/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/" + name: name
-         for name in ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")},
-    ),
-    "pcre2-10.49-2.pkg.tar.zst": (
-        "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-pcre2-10.49-2-any.pkg.tar.zst",
-        "44ca7a873b71f1e6ce2b7b671d60bc067249009bd6c732733caa822153ebc4f9",
+    "pcre2-10.49.tar.bz2": (
+        "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2",
+        "53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384",
         {
-            "ucrt64/bin/libpcre2-16-0.dll": "libpcre2-16-0.dll",
-            "ucrt64/share/licenses/pcre2/COPYING": "licenses/pcre2-COPYING.txt",
-            "ucrt64/share/licenses/pcre2/LICENCE.md": "licenses/pcre2-LICENCE.md",
+            "pcre2-10.49/COPYING": "licenses/pcre2-COPYING.txt",
+            "pcre2-10.49/LICENCE.md": "licenses/pcre2-LICENCE.md",
         },
     ),
 }
@@ -81,15 +65,37 @@ def obtain(cache, name, url, checksum, offline):
     return path
 
 
-def stage_pack(output, cache, offline):
+def stage_pack(output, cache, engines_dir, offline):
     cache.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     paths = {name: obtain(cache, name, url, checksum, offline)
              for name, (url, checksum, _) in PACKAGES.items()}
+    existing_manifest = {}
+    manifest_file = output / "manifest.json"
+    if manifest_file.is_file():
+        try:
+            existing_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            existing_manifest = {}
+    sig = compiler_signature()
+
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp)
+        raw_hashes = {}
         files = {}
         for name, (url, checksum, entries) in PACKAGES.items():
+            if name.endswith(".tar.bz2"):
+                with tarfile.open(paths[name], "r:bz2") as archive:
+                    for member, dest in entries.items():
+                        target = stage / dest
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        extracted = archive.extractfile(member)
+                        if not extracted:
+                            raise SystemExit(f"Missing {member} in {name}")
+                        with extracted, target.open("wb") as out:
+                            shutil.copyfileobj(extracted, out)
+                        files[dest] = digest(target)
+                continue
             for member, dest in entries.items():
                 target = stage / dest
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -97,17 +103,44 @@ def stage_pack(output, cache, offline):
                     if not member:
                         with paths[name].open("rb") as src:
                             shutil.copyfileobj(src, out)
-                    elif name.endswith(".tar.zst"):
-                        subprocess.run(["tar.exe", "-xOf", str(paths[name]), member], check=True, stdout=out)
                     else:
                         with zipfile.ZipFile(paths[name]) as archive, archive.open(member) as src:
                             shutil.copyfileobj(src, out)
-                files[dest] = digest(target)
+                h = digest(target)
+                if dest.endswith(".onnx"):
+                    raw_hashes[dest] = h
+                else:
+                    files[dest] = h
+
         model = json.loads((stage / "licenses/ppocrv6-models.json").read_text(encoding="utf-8"))
-        if (files["det.onnx"] != model["assets"]["det"]["sha256"] or
-            files["rec.onnx"] != model["assets"]["rec"]["sha256"] or
+        if (raw_hashes["det.onnx"] != model["assets"]["det"]["sha256"] or
+            raw_hashes["rec.onnx"] != model["assets"]["rec"]["sha256"] or
             files["ppocrv6_dict.txt"] != model["dictionary_sha256"]):
             raise SystemExit("Bundled PaddleOCR model files differ from their published manifest.")
+
+        # Compile det.onnx / rec.onnx / rec-ko.onnx into compact native .oknn graphs,
+        # reusing unchanged artifacts in output when compiler and source match.
+        cached_oknn = existing_manifest.get("compiled_from", {}) if existing_manifest.get("compiler_sha256") == sig else {}
+        for src_name, dst_name in (("det.onnx", "det.oknn"), ("rec.onnx", "rec.oknn"), ("rec-ko.onnx", "rec-ko.oknn")):
+            staged_src = stage / src_name
+            staged_dst = stage / dst_name
+            cached_dst = output / dst_name
+            meta = cached_oknn.get(dst_name)
+            if meta and meta.get("source_sha256") == raw_hashes[src_name] and cached_dst.is_file() and digest(cached_dst) == meta.get("sha256"):
+                shutil.copyfile(cached_dst, staged_dst)
+            else:
+                compile_model(staged_src, staged_dst)
+            staged_src.unlink()
+            files[dst_name] = digest(staged_dst)
+
+        for binary in ("okap-ocr.dll", "libpcre2-16-0.dll"):
+            src_bin = engines_dir / binary
+            if not src_bin.is_file():
+                raise SystemExit(f"Built native text engine missing: {src_bin}")
+            dst_bin = stage / binary
+            shutil.copyfile(src_bin, dst_bin)
+            files[binary] = digest(dst_bin)
+
         # The default 18,708-character v6 dictionary contains no Hangul.
         # Keep the publisher's Korean v5 recognition head separate so that
         # selecting any of the other five game languages doesn't load it.
@@ -128,24 +161,21 @@ def stage_pack(output, cache, offline):
         )
         (stage / "licenses/Korean-OCR.txt").write_text(ko_notice, encoding="utf-8")
         files["licenses/Korean-OCR.txt"] = digest(stage / "licenses/Korean-OCR.txt")
-        credits = (
-            "Microsoft VC143 CRT x64 14.44.35211. Copyright Microsoft Corporation.\n"
-            "App-local components from the Microsoft Visual Studio 2022 x64 CRT Redist package.\n"
-            "Original runtime license: Microsoft-VC-runtime-license.docx\n"
-            "Official terms: https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/\n"
-            "Source: https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx\n"
-            "Distributable code list: https://learn.microsoft.com/visualstudio/releases/2022/redistribution\n"
-        )
-        terms = Path(__file__).resolve().parents[1] / "src/collection/vendor/Microsoft-VC-runtime-license.docx"
-        terms_hash = "f1e3d56ceb2ad68aae0711b910375009e651ac5530fa0760f0dea6e81e54fae1"
-        if digest(terms) != terms_hash:
-            raise SystemExit("Microsoft VC runtime license differs from the original redistribution document.")
-        shutil.copyfile(terms, stage / "licenses/Microsoft-VC-runtime-license.docx")
-        files["licenses/Microsoft-VC-runtime-license.docx"] = terms_hash
-        (stage / "licenses/Microsoft-CRT.txt").write_text(credits, encoding="utf-8")
-        files["licenses/Microsoft-CRT.txt"] = digest(stage / "licenses/Microsoft-CRT.txt")
-        manifest = {"sources": {n: {"url": v[0], "sha256": v[1]} for n, v in PACKAGES.items()}, "files": files}
+
+        manifest = {
+            "sources": {n: {"url": v[0], "sha256": v[1]} for n, v in PACKAGES.items()},
+            "compiler_sha256": sig,
+            "compiled_from": {
+                dst_name: {"source_sha256": raw_hashes[src_name], "sha256": files[dst_name]}
+                for src_name, dst_name in (("det.onnx", "det.oknn"), ("rec.onnx", "rec.oknn"), ("rec-ko.onnx", "rec-ko.oknn"))
+            },
+            "files": files,
+        }
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        expected = {*files, "manifest.json"}
+        for old in output.rglob("*"):
+            if old.is_file() and old.relative_to(output).as_posix() not in expected:
+                old.unlink()
         for dest in [*files, "manifest.json"]:
             target = output / dest
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -160,6 +190,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="Destination beside the EXE, normally build/ocr")
     parser.add_argument("--cache", type=Path, required=True, help="Directory for verified redistributable archives")
+    parser.add_argument("--engines", type=Path, help="Directory containing built okap-ocr.dll and libpcre2-16-0.dll")
     parser.add_argument("--offline", action="store_true", help="Require all pinned payloads in --cache")
     args = parser.parse_args()
-    stage_pack(args.output.resolve(), args.cache.resolve(), args.offline)
+    out = args.output.resolve()
+    engines = args.engines.resolve() if args.engines else (out.parent / "text-engines")
+    stage_pack(out, args.cache.resolve(), engines, args.offline)

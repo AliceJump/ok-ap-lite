@@ -81,16 +81,11 @@ def stage(areas, languages, build):
             region = new / directory.name
             region.mkdir()
             shutil.copy2(directory / "map.json", region / "map.json")
-        build_reference_banks(build / "okap-map.dll", areas[0][0].parent, new)
+        build_reference_banks(build / "okap-vision.dll", areas[0][0].parent, new)
         (new / "lang").mkdir()
         for name in ("map_ui.json", "map_names.json"):
             shutil.copy2(languages / name, new / "lang" / name)
-        shutil.copy2(build / "okap-map.dll", new / "okap-map.dll")
         shutil.copy2(ROOT / "LICENSE", new / "LICENSE.txt")
-        shutil.copytree(ROOT / "src/jenga/vision/licenses", new / "licenses")
-        shutil.copy2(ROOT / "src/map/vision/licenses/OpenCV-map-module-notices.txt", new / "licenses")
-        for notice in (ROOT / "third_party/notices").glob("OpenCV-*.txt"):
-            shutil.copy2(notice, new / "licenses" / notice.name)
         previous = scratch / "previous"
         if dest.exists():
             os.replace(dest, previous)

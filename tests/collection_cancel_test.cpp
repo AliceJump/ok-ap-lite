@@ -17,9 +17,9 @@ void cancelDuringStartup(Image picture) {
     GameOcr service;
     check(service.read(picture, CollectionLanguage::zhCN).status == OcrStatus::pending, "cold request did not start");
     const auto deadline = std::chrono::steady_clock::now() + 15s;
-    while (!GetModuleHandleW(L"onnxruntime.dll") && std::chrono::steady_clock::now() < deadline)
+    while (!GetModuleHandleW(L"okap-ocr.dll") && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(1ms);
-    check(GetModuleHandleW(L"onnxruntime.dll") != nullptr, "installed ONNX runtime did not load");
+    check(GetModuleHandleW(L"okap-ocr.dll") != nullptr, "installed OCR engine did not load");
     service.cancel();
     // Destruction joins the worker, including session construction already in flight.
 }
@@ -62,9 +62,9 @@ int main() {
         std::vector<std::uint32_t> pixels(width * height, 0x303030);
         const lite::Image picture{pixels.data(), width, {0, 0, width, height}};
         cancelDuringStartup(picture);
-        check(!GetModuleHandleW(L"onnxruntime.dll"), "startup cancellation left the model loaded after joining");
+        check(!GetModuleHandleW(L"okap-ocr.dll"), "startup cancellation left the model loaded after joining");
         cancelDuringRecognition(picture);
-        check(!GetModuleHandleW(L"onnxruntime.dll"), "the last model did not release its DLL");
+        check(!GetModuleHandleW(L"okap-ocr.dll"), "the last model did not release its DLL");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "Release OCR cancellation: %s\n", error.what());
         return 1;

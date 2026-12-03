@@ -26,6 +26,13 @@ set(OPENCV_ENABLE_NONFREE OFF CACHE BOOL "" FORCE)
 set(OPENCV_SKIP_PYTHON_LOADER ON CACHE BOOL "" FORCE)
 set(OPENCV_DNN_OPENCL OFF CACHE BOOL "" FORCE)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(BUILD_ZLIB ON CACHE BOOL "" FORCE)
+
+if(MINGW OR CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    add_compile_options(-Oz -ffunction-sections -fdata-sections)
+elseif(MSVC)
+    add_compile_options(/Gy /Gw)
+endif()
 
 add_subdirectory("${OKAP_OPENCV_SOURCE}" opencv EXCLUDE_FROM_ALL)
 set(root "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
@@ -34,20 +41,25 @@ add_library(okap_vision SHARED version.cpp)
 file(GLOB feature_sources CONFIGURE_DEPENDS
     "${root}/src/jenga/vision/*_plugin.cpp"
     "${root}/src/daily/*_plugin.cpp")
-target_sources(okap_vision PRIVATE ${feature_sources})
+target_sources(okap_vision PRIVATE ${feature_sources}
+    "${root}/src/map/vision/registration.cpp"
+    "${root}/src/map/vision/arrow.cpp")
 target_compile_features(okap_vision PRIVATE cxx_std_17)
-target_compile_definitions(okap_vision PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_definitions(okap_vision PRIVATE OKAP_BUILD_MAP NOMINMAX WIN32_LEAN_AND_MEAN)
 target_include_directories(okap_vision PRIVATE
     "${root}/src" "${OKAP_GENERATED_INCLUDE}"
+    "${OKAP_OPENCV_SOURCE}/3rdparty/zlib" "${CMAKE_BINARY_DIR}/opencv/3rdparty/zlib"
     "${OKAP_OPENCV_SOURCE}/modules/core/include" "${OKAP_OPENCV_SOURCE}/modules/imgproc/include"
     "${OKAP_OPENCV_SOURCE}/modules/photo/include"
+    "${OKAP_OPENCV_SOURCE}/modules/features2d/include" "${OKAP_OPENCV_SOURCE}/modules/flann/include"
+    "${OKAP_OPENCV_SOURCE}/modules/calib3d/include"
     "${CMAKE_BINARY_DIR}" "${CMAKE_BINARY_DIR}/opencv")
-target_link_libraries(okap_vision PRIVATE opencv_photo opencv_imgproc opencv_core)
+target_link_libraries(okap_vision PRIVATE opencv_calib3d opencv_features2d opencv_flann opencv_photo opencv_imgproc opencv_core zlib)
 if(MINGW)
     target_link_options(okap_vision PRIVATE -static-libgcc -static-libstdc++ -Wl,--gc-sections -s)
+elseif(MSVC)
+    target_link_options(okap_vision PRIVATE /OPT:REF,ICF)
 endif()
 set_target_properties(okap_vision PROPERTIES PREFIX "" OUTPUT_NAME "okap-vision"
     RUNTIME_OUTPUT_DIRECTORY "${OKAP_OUTPUT_DIRECTORY}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OKAP_OUTPUT_DIRECTORY}")
-
-add_subdirectory("${root}/src/map/vision" "${CMAKE_CURRENT_BINARY_DIR}/map")

@@ -86,7 +86,11 @@ $productionInputs | Select-Object -Unique | Set-Content -LiteralPath (Join-Path 
 & $pythonExe (Join-Path $root 'scripts/prepare_map_assets.py') --build $out
 if ($LASTEXITCODE) { throw 'Preparing map data failed.' }
 if (!$OcrCache) { $OcrCache = Join-Path $out 'ocr-downloads' }
-& $pythonExe (Join-Path $root 'scripts/prepare_ocr.py') --output (Join-Path $out 'ocr') --cache $OcrCache
+$engineArgs = @('--build-dir', $out, '--cache', $OcrCache)
+if ($Zig) { $engineArgs += @('--zig', $Zig) }
+& $pythonExe (Join-Path $root 'scripts/build_text_engines.py') @engineArgs
+if ($LASTEXITCODE) { throw 'Building the native OCR and regex engines failed.' }
+& $pythonExe (Join-Path $root 'scripts/prepare_ocr.py') --output (Join-Path $out 'ocr') --cache $OcrCache --engines (Join-Path $out 'text-engines')
 if ($LASTEXITCODE) { throw 'Preparing the OCR resources failed.' }
 & $pythonExe (Join-Path $root 'scripts/build_ui_locales.py') --output (Join-Path $out 'component-input/ui-locales')
 if ($LASTEXITCODE) { throw 'Building optional UI languages failed.' }
@@ -182,7 +186,7 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
         elseif ($Name -eq 'templates_test') { & $binary (Join-Path $root 'tests/fixtures') }
         elseif ($Name -in @('orders_task_test','orders_vision_test','orders_session_test')) { & $binary (Join-Path $root 'tests/orders/fixtures') }
         elseif ($Name -eq 'home_harvest_test') { & $binary (Join-Path $root 'tests/home/fixtures') }
-        elseif ($Name -eq 'map_vision_test') { & $binary (Join-Path $out 'okap-map.dll') (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
+        elseif ($Name -eq 'map_vision_test') { & $binary (Join-Path $out 'okap-vision.dll') (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
         elseif ($Name -eq 'map_teleport_test') { & $binary (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
         elseif ($Name -eq 'rhythm_test') { & $binary (Join-Path $root 'tests/rhythm/fixtures') }
         elseif ($Name -in @('combat_hud_test','combat_test','character_flyout_test')) { & $binary (Join-Path $root 'tests/combat/fixtures') }
@@ -241,7 +245,7 @@ try {
         $mapDataTests = $rulesFiles + @('src/daily/json.cpp','src/diagnostics/templates/project.cpp','src/diagnostics/templates/image.cpp')
         Build-Target 'map_gesture_test' @('src/daily/gesture.cpp','tests/map/gesture_test.cpp') @()
         Build-Target 'map_vision_test' ($mapDataTests + @('src/map/catalog.cpp','tests/map/vision_test.cpp')) @('user32','gdi32')
-        Build-Target 'map_teleport_test' ($mapFiles + $dailyTests + $mapDataTests + 'tests/map/teleport_test.cpp') @('user32','gdi32','gdiplus')
+        Build-Target 'map_teleport_test' ($mapFiles + $dailyTests + $mapDataTests + @('src/jenga/vision_module.cpp','tests/map/teleport_test.cpp')) @('user32','gdi32','gdiplus')
         Build-Target 'home_harvest_test' ($dailyTests + $frameTests + $runnerFiles + 'tests/home/harvest_test.cpp') @('user32','gdi32','gdiplus')
         Build-Target 'orders_planner_test' @('src/orders/planner.cpp','tests/orders/planner_test.cpp') @()
         Build-Target 'orders_workflow_test' ($orderPlan + 'tests/orders/workflow_test.cpp') @()

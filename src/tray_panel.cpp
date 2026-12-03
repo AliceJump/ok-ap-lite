@@ -1884,9 +1884,12 @@ void parseStatus(const wchar_t* title) {
     } else if (std::wcsstr(message, L"管理员")) {
         lstrcpynW(status, L"需管理员权限", static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::warn;
-    } else {
+    } else if (menu::isErrorStatusText(message)) {
         lstrcpynW(status, message, static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::warn;
+    } else {
+        lstrcpynW(status, message, static_cast<int>(std::size(status)));
+        statusTone = commands.runningOneTime != 0 ? menu::StatusTone::accent : menu::StatusTone::muted;
     }
 }
 

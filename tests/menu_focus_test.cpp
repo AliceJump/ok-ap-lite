@@ -466,7 +466,37 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
                 "different global lamp states (idle/active/paused/error) rendered identically");
         statuses.push_back(std::move(shown));
     }
+    const auto& greenLamp = statuses[1];
+    const int headerW = head.right - head.left;
+    auto hasRedInLeftLamp = [&](const std::vector<DWORD>& buf) {
+        const int maxX = std::max(1, headerW / 3);
+        const int rows = headerW > 0 ? static_cast<int>(buf.size()) / headerW : 0;
+        int redPx = 0;
+        for (int y = 0; y < rows; ++y) {
+            for (int x = 0; x < maxX; ++x) {
+                const DWORD c = buf[static_cast<std::size_t>(y) * headerW + x];
+                const int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                if (r > g + 50 && r > b + 50) ++redPx;
+            }
+        }
+        return redPx >= 6;
+    };
+    state.tasks.dialogs = true;
+    state.commands.paused = false;
+    state.commands.settingsSaveFailed = false;
+    state.commands.runningOneTime = 2;
+    updateTrayPanel(state.tasks, L"ok-ap · 等待日常任务", state.pinned, state.options, state.commands);
+    require(!hasRedInLeftLamp(statusPixels(root, header)), "active daily progress lit red error lamp");
+    state.commands.runningOneTime = 0;
+    for (const auto* okStatus : {L"ok-ap · 家园每日已完成", L"ok-ap · 诊断日志已导出", L"ok-ap · 已连接"}) {
+        updateTrayPanel(state.tasks, okStatus, state.pinned, state.options, state.commands);
+        require(statusPixels(root, header) == greenLamp, "non-error completion or notice changed green lamp to red");
+    }
+    updateTrayPanel(state.tasks, L"ok-ap · 请设为 16:9 窗口", state.pinned, state.options, state.commands);
+    const auto warnHeader = statusPixels(root, header);
+    require(warnHeader != greenLamp && hasRedInLeftLamp(warnHeader), "genuine 16:9 warning did not light red lamp");
     state.tasks = {};
+    state.commands.runningOneTime = 0;
     state.commands.paused = false;
     state.commands.settingsSaveFailed = false;
     refreshHost(state);

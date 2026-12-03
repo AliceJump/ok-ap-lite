@@ -5,9 +5,27 @@ import json
 import os
 import struct
 import tempfile
+import zlib
 from pathlib import Path
 
 from PIL import Image
+
+
+def encode_reference(area_id, width, height, count, xy, descriptors):
+    if not 12 <= count <= 65536 or len(xy) != count * 8 or len(descriptors) != count * 128:
+        raise ValueError("Invalid SIFT reference dimensions")
+    fields = struct.pack("<IIII", area_id, width, height, count)
+    # Bin positions have different distributions. Keep all bits from each bin,
+    # grouping corresponding bytes from four cells before lossless DEFLATE.
+    stream = zlib.compressobj(9)
+    chunks = [stream.compress(xy)]
+    for lane in range(32):
+        chunks.append(stream.compress(descriptors[lane::32]))
+    chunks.append(stream.flush())
+    packed = b"".join(chunks)
+    if len(packed) >= len(xy) + len(descriptors):
+        return b"OKAPSFT1" + fields + xy + descriptors
+    return b"OKAPSFT2" + fields + packed
 
 
 def build(dll: Path, maps: Path, output: Path) -> list[Path]:
@@ -40,10 +58,9 @@ def build(dll: Path, maps: Path, output: Path) -> list[Path]:
         def emit(_, xy, descriptors, count):
             if parts or not 12 <= count <= 65536:
                 return 0
-            parts.extend((
-                struct.pack("<8sIIII", b"OKAPSFT1", area_id, atlas_w, atlas_h, count),
-                ctypes.string_at(xy, count * 2 * 4),
-                ctypes.string_at(descriptors, count * 128),
+            parts.append(encode_reference(
+                area_id, atlas_w, atlas_h, count,
+                ctypes.string_at(xy, count * 2 * 4), ctypes.string_at(descriptors, count * 128),
             ))
             return 1
 

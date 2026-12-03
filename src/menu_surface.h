@@ -8,7 +8,9 @@
 #endif
 #include <windows.h>
 #include <cstdint>
+#include <cwctype>
 #include <memory>
+#include <string_view>
 
 namespace lite::ui { class Dib; class Canvas; }
 
@@ -78,6 +80,35 @@ struct RotaryState {
 };
 
 enum class StatusTone { muted, warn, accent, connected };
+
+inline bool isErrorStatusText(std::wstring_view text) {
+    if (text.empty()) return false;
+    static constexpr std::wstring_view zhErrors[] = {
+        L"失败", L"错误", L"异常", L"超时", L"时限", L"不可用", L"无法", L"16:9", L"管理员",
+        L"校验", L"未找到", L"缺少", L"不存在", L"无效", L"不支持", L"未保存", L"冲突", L"占用"
+    };
+    for (const auto kw : zhErrors) {
+        if (text.find(kw) != std::wstring_view::npos) return true;
+    }
+    auto containsAsciiI = [&](std::wstring_view needle) {
+        if (needle.size() > text.size()) return false;
+        for (std::size_t i = 0; i + needle.size() <= text.size(); ++i) {
+            bool match = true;
+            for (std::size_t j = 0; j < needle.size(); ++j) {
+                if (std::towlower(text[i + j]) != needle[j]) { match = false; break; }
+            }
+            if (match) return true;
+        }
+        return false;
+    };
+    static constexpr std::wstring_view enErrors[] = {
+        L"fail", L"error", L"timeout", L"unavailable", L"admin", L"invalid"
+    };
+    for (const auto kw : enErrors) {
+        if (containsAsciiI(kw)) return true;
+    }
+    return false;
+}
 
 void drawCategoryIcon(HDC dc, const RECT& bounds, HWND window, const Palette& colors, bool material,
                       int page, bool hot, bool focused, float opacity=1.f);

@@ -126,6 +126,20 @@ void run(const fs::path& dll, const fs::path& data, const fs::path& fixtures) {
         const auto path = components::installedFile(components::PackId::maps,
                                                     fs::path(std::to_wstring(area.id)) / "reference.sift");
         check(readReferenceBank(path, bank), "read the installed precompiled descriptors");
+        if (bank.size() > 24 && !std::memcmp(bank.data(), "OKAPSFT2", 8)) {
+            auto invalid = bank;
+            invalid.back() ^= 1;
+            check(!plugin.reference(plugin.context, area.id, area.width, area.height, invalid.data(),
+                                    unsigned(invalid.size())),
+                  "reject a corrupt compressed index before registering its area");
+            invalid = bank;
+            invalid.push_back(0);
+            check(!plugin.reference(plugin.context, area.id, area.width, area.height, invalid.data(),
+                                    unsigned(invalid.size())) &&
+                      !plugin.reference(plugin.context, area.id, area.width, area.height, bank.data(),
+                                        unsigned(bank.size() - 1)),
+                  "reject trailing or truncated compressed data");
+        }
         check(plugin.reference(plugin.context, area.id, area.width, area.height, bank.data(),
                                unsigned(bank.size())) == 1,
               "supply compiled reference");
@@ -175,7 +189,7 @@ void run(const fs::path& dll, const fs::path& data, const fs::path& fixtures) {
 } // namespace
 int main(int argc, char** argv) {
     try {
-        check(argc == 4, "map_vision_test <okap-map.dll> <assets/map> <map-fixtures>");
+        check(argc == 4, "map_vision_test <okap-vision.dll> <assets/map> <map-fixtures>");
         run(argv[1], argv[2], argv[3]);
         std::puts("Registered four atlases; live CN clamped/centered, resized, missing/duplicate arrow, yaw and "
                   "spawn regressions passed.");

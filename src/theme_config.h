@@ -39,10 +39,16 @@ struct Config {
 
     int idleFadeMs{4000};
     int idleAlpha{140};
+    bool capsuleBlur{true};
+    int capsuleTintAlpha{-1};
     BorderStyle borderRun{BorderStyle::marquee};
     BorderStyle borderJob{BorderStyle::dualMarquee};
     BorderStyle borderError{BorderStyle::pulse};
     float marqueeSpeed{0.34f};
+    COLORREF marqueeHead{CLR_INVALID};
+    COLORREF marqueeTail{CLR_INVALID};
+    COLORREF jobHead{CLR_INVALID};
+    COLORREF jobTail{CLR_INVALID};
 
     SceneKind runScene{SceneKind::clouds};
     SceneKind jobScene{SceneKind::fireflies};
@@ -62,5 +68,9 @@ struct Config {
 // Returns cached configuration from %LOCALAPPDATA%\ok-ap-lite\theme.ini
 // (and optional themes/<pack>/theme.ini), reloading only on file change.
 const Config& current();
+
+// Non-destructively writes default theme.ini and built-in theme packs
+// (sakura, neon, pearl) if missing under %LOCALAPPDATA%\ok-ap-lite.
+void ensureDefaults();
 
 } // namespace lite::theme

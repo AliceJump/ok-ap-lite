@@ -23,4 +23,5 @@ bool saveOverlayPreferences(const OverlayPreferences& prefs);
 bool saveStarOptions(const StarOptions& options);
 bool saveTaskSwitches(const TaskSwitches& tasks);
 bool saveTrayPinned(bool pinned);
+void ensureSettingsGuide();
 } // namespace lite

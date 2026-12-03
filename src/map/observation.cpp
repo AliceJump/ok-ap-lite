@@ -1,6 +1,7 @@
 #include "observation.h"
 #include "../components/catalog_internal.h"
 #include "../components/verified_file.h"
+#include "../jenga/vision_module.h"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -82,8 +83,7 @@ class Backend {
   public:
     ~Backend() {
         releaseIndexes();
-        if (module_)
-            FreeLibrary(module_);
+        vision_.reset();
         for (auto handle : pins_)
             CloseHandle(handle);
     }
@@ -122,7 +122,7 @@ class Backend {
             pins_.push_back(handle);
             return true;
         };
-        if (!pin(L"okap-map.dll") || !pin(L"lang/map_names.json") || !pin(L"lang/map_ui.json"))
+        if (!pin(L"lang/map_names.json") || !pin(L"lang/map_ui.json"))
             return false;
         std::vector<std::wstring> folders;
         for (const auto& member : description->members) {
@@ -135,18 +135,16 @@ class Backend {
         }
         if (folders.empty() || !catalog_.load(root_, folders))
             return false;
-        const auto dll = components::installedFile(id, L"okap-map.dll");
-        if (dll.empty())
+        if (!vision_.load())
             return false;
-        module_ = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        const auto abi = symbol<decltype(&okap_map_abi)>("okap_map_abi");
+        const auto abi = vision_.symbol<decltype(&okap_map_abi)>("okap_map_abi");
         if (!abi || abi() != 2)
             return false;
-        create_ = symbol<decltype(create_)>("okap_map_create");
-        destroy_ = symbol<decltype(destroy_)>("okap_map_destroy");
-        reference_ = symbol<decltype(reference_)>("okap_map_reference");
-        view_ = symbol<decltype(view_)>("okap_map_view");
-        arrow_ = symbol<decltype(arrow_)>("okap_map_arrow");
+        create_ = vision_.symbol<decltype(create_)>("okap_map_create");
+        destroy_ = vision_.symbol<decltype(destroy_)>("okap_map_destroy");
+        reference_ = vision_.symbol<decltype(reference_)>("okap_map_reference");
+        view_ = vision_.symbol<decltype(view_)>("okap_map_view");
+        arrow_ = vision_.symbol<decltype(arrow_)>("okap_map_arrow");
         return create_ && destroy_ && reference_ && view_ && arrow_;
     }
     bool scan(const Input& input, std::atomic<bool>& stop, Scan& result, std::optional<Marker>& marker) {
@@ -190,18 +188,11 @@ class Backend {
     }
 
   private:
-    template <class T> T symbol(const char* name) {
-        T fn{};
-        auto addr = module_ ? GetProcAddress(module_, name) : nullptr;
-        static_assert(sizeof(fn) == sizeof(addr));
-        std::memcpy(&fn, &addr, sizeof(fn));
-        return fn;
-    }
     components::Lease lease_;
     fs::path root_;
     Catalog catalog_;
     std::vector<HANDLE> pins_;
-    HMODULE module_{};
+    VisionModule vision_;
     void* context_{};
     decltype(&okap_map_create) create_{};
     decltype(&okap_map_destroy) destroy_{};

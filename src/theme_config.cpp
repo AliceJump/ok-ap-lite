@@ -162,10 +162,18 @@ void mergeIniFile(const fs::path& file, Config& cfg, std::wstring& imageFile) {
 
     readInt(file, L"Capsule", L"IdleFadeMs", 500, 60000, cfg.idleFadeMs);
     readInt(file, L"Capsule", L"IdleAlpha", 40, 255, cfg.idleAlpha);
+    int blur = cfg.capsuleBlur ? 1 : 0;
+    readInt(file, L"Capsule", L"BlurBehind", 0, 1, blur);
+    cfg.capsuleBlur = blur != 0;
+    readInt(file, L"Capsule", L"TintAlpha", 0, 255, cfg.capsuleTintAlpha);
     readBorder(file, L"BorderRun", cfg.borderRun);
     readBorder(file, L"BorderJob", cfg.borderJob);
     readBorder(file, L"BorderError", cfg.borderError);
     readFloat(file, L"Capsule", L"MarqueeSpeed", 0.05f, 2.0f, cfg.marqueeSpeed);
+    readColor(file, L"Capsule", L"MarqueeHead", cfg.marqueeHead);
+    readColor(file, L"Capsule", L"MarqueeTail", cfg.marqueeTail);
+    readColor(file, L"Capsule", L"JobHead", cfg.jobHead);
+    readColor(file, L"Capsule", L"JobTail", cfg.jobTail);
 
     readScene(file, L"RunScene", cfg.runScene);
     readScene(file, L"JobScene", cfg.jobScene);
@@ -196,7 +204,7 @@ const Config& current() {
     fs::path packIni;
     if (curMain.exists) {
         auto candidate = iniString(mainIni, L"General", L"ThemePack");
-        if (safeRelativeName(candidate)) {
+        if (!eq(candidate, L"default") && safeRelativeName(candidate)) {
             pack = candidate;
             packIni = root / L"themes" / pack / L"theme.ini";
         }
@@ -242,6 +250,239 @@ const Config& current() {
     packStamp = curPack;
     imgStamp = curImg;
     return cached;
+}
+
+namespace {
+
+bool writeIniIfMissing(const fs::path& file, std::wstring_view content) {
+    if (file.empty() || stampOf(file).exists) return true;
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    if (ec) return false;
+
+    std::wstring text;
+    text.reserve(content.size() + 64);
+    for (std::size_t i = 0; i < content.size(); ++i) {
+        if (content[i] == L'\n' && (i == 0 || content[i - 1] != L'\r')) text.push_back(L'\r');
+        text.push_back(content[i]);
+    }
+
+    const fs::path tmp = file.wstring() + L".tmp";
+    HANDLE hf = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) return false;
+    const WORD bom = 0xFEFF;
+    DWORD written{};
+    bool ok = WriteFile(hf, &bom, sizeof(bom), &written, nullptr) != FALSE && written == sizeof(bom);
+    if (ok && !text.empty()) {
+        const DWORD bytes = static_cast<DWORD>(text.size() * sizeof(wchar_t));
+        ok = WriteFile(hf, text.data(), bytes, &written, nullptr) != FALSE && written == bytes;
+    }
+    if (ok) ok = FlushFileBuffers(hf) != FALSE;
+    CloseHandle(hf);
+    if (!ok || stampOf(file).exists) {
+        DeleteFileW(tmp.c_str());
+        return ok;
+    }
+    if (!MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp.c_str());
+        return stampOf(file).exists;
+    }
+    return true;
+}
+
+constexpr wchar_t kDefaultThemeIni[] = LR"(; ok-ap-lite 主题与动效配置文件（保存后热加载，无需重启）
+; 内置主题包位于 %LOCALAPPDATA%\ok-ap-lite\themes\<名称>\theme.ini：
+;   default = 星原晴空（默认） | sakura = 樱落暮色 | neon = 极夜霓虹 | pearl = 珍珠浅色
+; 下方带 ";" 前缀的行表示跟随主题包或内置默认值；去掉行首 ";" 即可单独覆盖对应参数。
+
+[General]
+ThemePack=default
+; HudTheme=auto          ; auto | dark | light（编辑浮层深浅模式）
+; CapsuleTheme=auto      ; auto | dark | light（游戏内胶囊深浅模式）
+
+[Layout]
+; MaxMenuWidth=180       ; 面板最大宽度 (110-360 px)
+; MinMenuWidth=114       ; 面板最小宽度 (96-240 px)
+; ShowSqueezedBadge=1    ; 标题被省略时在左侧显示感叹号提示 (0/1)
+
+[Header]
+; Mode=ring              ; ring（三态圆环转盘）| step（直接点击切换）
+; HoverDelayMs=80        ; 顶栏悬停展开延迟 (0-600 ms)
+; AutoCenterMs=240       ; 指向左右翼自动居中延迟 (80-1200 ms)
+; TransitionMs=400       ; 转盘与页面过渡时长 (0-1000 ms)
+
+[Capsule]
+; IdleFadeMs=4000        ; 无变化自动淡化等待 (500-60000 ms)
+; IdleAlpha=140          ; 淡化后整体不透明度 (40-255，140 ≈ 55%)
+; BlurBehind=1           ; 直接模糊胶囊背后的实时游戏画面 (0/1)
+; TintAlpha=56           ; 毛玻璃底基薄雾浓度 (0-255，越小越通透)
+; BorderRun=marquee      ; 常驻边框：marquee | dual_marquee | pulse | solid
+; BorderJob=dual_marquee ; 日常边框：dual_marquee | marquee | pulse | solid
+; BorderError=pulse      ; 异常边框：pulse | marquee | dual_marquee | solid
+; MarqueeSpeed=0.34      ; 跑马灯速度 (0.05-2.00)
+; MarqueeHead=#38D399    ; 常驻流光头部颜色 (#RRGGBB)
+; MarqueeTail=#4DA3FF    ; 常驻流光尾部颜色 (#RRGGBB)
+; JobHead=#4DA3FF        ; 日常双流星主色 (#RRGGBB)
+; JobTail=#A78BFA        ; 日常双流星辅色 (#RRGGBB)
+
+[CapsuleScene]
+; RunScene=clouds        ; 常驻内景：clouds | fireflies | silk | custom | none
+; JobScene=fireflies     ; 日常内景：fireflies | clouds | silk | custom | none
+; IdleScene=silk         ; 待机内景：silk | clouds | fireflies | custom | none
+; BackdropImage=         ; 相对路径 PNG 底图（支持 themes\<主题名>\ 下的相对路径）
+; ParticleCount=4        ; 粒子/光点数量 (0-16)
+; ParticleColor=#FFFFFF  ; 粒子着色 (#RRGGBB)
+; ParticleSpeed=1.0      ; 动效速率倍率 (0.1-3.0)
+
+[Palette.Dark]
+; Surface=#181C24
+; Ink=#F2F5FA
+; Hover=#252C38
+; Edge=#343E4F
+; Muted=#8F9BB0
+; Accent=#3FA9F5
+; Ok=#38D399
+; Warn=#FBBF24
+; Error=#F87171
+; Idle=#6B7280
+
+[Palette.Light]
+; Surface=#F7F9FC
+; Ink=#1E2530
+; Hover=#E9EFF7
+; Edge=#D4DDE9
+; Muted=#6B778C
+; Accent=#258BE6
+; Ok=#10B981
+; Warn=#D97706
+; Error=#DC2626
+; Idle=#94A3B8
+)";
+
+constexpr wchar_t kSakuraThemeIni[] = LR"(; 内置主题包：樱落暮色 (sakura)
+[Capsule]
+MarqueeHead=#FFAFCD
+MarqueeTail=#F5C682
+JobHead=#FF9EC4
+JobTail=#B491FF
+MarqueeSpeed=0.30
+
+[CapsuleScene]
+RunScene=clouds
+JobScene=fireflies
+IdleScene=silk
+ParticleCount=6
+ParticleColor=#FFD7E8
+ParticleSpeed=0.90
+
+[Palette.Dark]
+Surface=#1C131B
+Ink=#FDF2F7
+Hover=#2C1F2B
+Edge=#463044
+Muted=#B89BAE
+Accent=#F48FB1
+Ok=#34D399
+Warn=#FBBF24
+Error=#FB7185
+Idle=#7C6574
+
+[Palette.Light]
+Surface=#FFF5F8
+Ink=#2E1B24
+Hover=#FDE7EE
+Edge=#F3CCD9
+Muted=#8C6776
+Accent=#D84B7E
+Ok=#10B981
+Warn=#D97706
+Error=#E11D48
+Idle=#B598A6
+)";
+
+constexpr wchar_t kNeonThemeIni[] = LR"(; 内置主题包：极夜霓虹 (neon)
+[Capsule]
+MarqueeHead=#38F8E2
+MarqueeTail=#A855F7
+JobHead=#38F8E2
+JobTail=#F472B6
+MarqueeSpeed=0.50
+
+[CapsuleScene]
+RunScene=silk
+JobScene=fireflies
+IdleScene=silk
+ParticleCount=6
+ParticleColor=#AFFFFF
+ParticleSpeed=1.25
+
+[Palette.Dark]
+Surface=#0E0F1A
+Ink=#EFF9FF
+Hover=#182038
+Edge=#283457
+Muted=#86A2C4
+Accent=#22D3EE
+Ok=#34D399
+Warn=#F59E0B
+Error=#F43F5E
+Idle=#64748B
+
+[Palette.Light]
+Surface=#F0F9FF
+Ink=#0F172A
+Hover=#E0F2FE
+Edge=#BAE6FD
+Muted=#475569
+Accent=#0891B2
+Ok=#059669
+Warn=#D97706
+Error=#E11D48
+Idle=#94A3B8
+)";
+
+constexpr wchar_t kPearlThemeIni[] = LR"(; 内置主题包：珍珠浅色 (pearl)
+[General]
+HudTheme=light
+CapsuleTheme=auto
+
+[Capsule]
+MarqueeHead=#10B981
+MarqueeTail=#258BE6
+JobHead=#258BE6
+JobTail=#7C3AED
+MarqueeSpeed=0.32
+
+[CapsuleScene]
+RunScene=clouds
+JobScene=fireflies
+IdleScene=silk
+ParticleCount=4
+ParticleColor=#93C5FD
+ParticleSpeed=0.95
+
+[Palette.Light]
+Surface=#F8FAFD
+Ink=#18202C
+Hover=#EAF0F8
+Edge=#CFD9E6
+Muted=#64748B
+Accent=#258BE6
+Ok=#10B981
+Warn=#D97706
+Error=#DC2626
+Idle=#94A3B8
+)";
+
+} // namespace
+
+void ensureDefaults() {
+    const fs::path root = files::dataRoot();
+    if (root.empty()) return;
+    writeIniIfMissing(root / L"theme.ini", kDefaultThemeIni);
+    writeIniIfMissing(root / L"themes" / L"sakura" / L"theme.ini", kSakuraThemeIni);
+    writeIniIfMissing(root / L"themes" / L"neon" / L"theme.ini", kNeonThemeIni);
+    writeIniIfMissing(root / L"themes" / L"pearl" / L"theme.ini", kPearlThemeIni);
 }
 
 } // namespace lite::theme

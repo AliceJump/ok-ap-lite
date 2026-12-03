@@ -39,6 +39,7 @@
 #include "game_overlay.h"
 #include "pickup.h"
 #include "settings_store.h"
+#include "theme_config.h"
 #include "star_link.h"
 #include "tray_panel.h"
 #include "tray_details.h"
@@ -491,15 +492,21 @@ struct Overlay {
             const auto result=dailyRun.advance(window,game,screen,keys,gameplay,ocr,language,options,accountStore(),characterLibrary(),now);
             if(const auto& round=dailyRun.roundNotice())publishBusiness(business.round(jobSerial,*round));
             if(!dailyRun.reportIssue().empty())publishBusiness(business.report(jobSerial,dailyRun.reportIssue()));
-            if (prior!=dailyRun.status() || result.finished) updateControls();
+            if (prior!=dailyRun.status() && !result.finished) updateControls();
             if (result.finished) {
-                publishBusiness(business.finish(jobSerial,job,result.failed,dailyRun.status()));
+                const std::wstring finalStatus = dailyRun.status();
+                dailyRun.clearStatus();
+                publishBusiness(business.finish(jobSerial,job,result.failed,finalStatus));
                 lastSerial=jobSerial; lastJobExit=result.failed ? 1 : 0;
                 KillTimer(window,kJobLimit);
                 if(exitAfterJob) exitCode=lastJobExit;
                 detach();
                 if (exitAfterJob) PostMessageW(window,WM_CLOSE,0,0);
-                else refresh();
+                else {
+                    refresh();
+                    if (result.failed && finalStatus.size() > 8) notify(finalStatus.substr(8));
+                    else updateControls();
+                }
             } else schedule(result.nextMs);
             return;
         }
@@ -1807,6 +1814,10 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
         const int code=forwardJob(existing,startup);
         if(code==5)writeCommandResult(L"尚未安装所需组件。请使用 --list-components 或打开「管理 → 功能组件」。\r\n",true,startup.headless);
         return code;
+    }
+    if (!app.headless && !app.requestedJob && !app.onlyTrigger) {
+        lite::theme::ensureDefaults();
+        lite::ensureSettingsGuide();
     }
     WNDCLASSW windowClass{};
     windowClass.lpfnWndProc = windowProc;

@@ -72,7 +72,7 @@ if ($Zig) {
 }
 & $cmake @options
 if ($LASTEXITCODE) { throw 'Native vision CMake configuration failed.' }
-& $cmake --build $build --config Release --target okap_vision okap_map --parallel $Jobs
+& $cmake --build $build --config Release --target okap_vision --parallel $Jobs
 if ($LASTEXITCODE) { throw 'Native vision build failed.' }
 $dll = Join-Path $out 'okap-vision.dll'
 $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -90,5 +90,6 @@ Copy-Item -LiteralPath $dll -Destination (Join-Path $package 'okap-vision.dll') 
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $package 'LICENSE.txt') -Force
 Get-ChildItem -File -LiteralPath (Join-Path $root 'src/jenga/vision/licenses') -Filter '*.txt' |
     Copy-Item -Destination $notices -Force
+Copy-Item -LiteralPath (Join-Path $root 'src/map/vision/licenses/OpenCV-map-module-notices.txt') -Destination $notices -Force
 Get-ChildItem -File -LiteralPath (Join-Path $root 'third_party/notices') -Filter 'OpenCV-*.txt' |
     Copy-Item -Destination $notices -Force

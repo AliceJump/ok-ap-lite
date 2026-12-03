@@ -12,15 +12,11 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OCR_DOCS = {
-    "licenses/onnxruntime-LICENSE.txt": "licenses/onnxruntime/LICENSE",
-    "licenses/onnxruntime-ThirdPartyNotices.txt": "licenses/onnxruntime/ThirdPartyNotices.txt",
     "licenses/ppocrv6-LICENSE.txt": "licenses/paddleocr/LICENSE",
     "licenses/ppocrv6-models.json": "licenses/paddleocr/ppocrv6-models.json",
     "licenses/Korean-OCR.txt": "licenses/paddleocr/Korean-OCR.txt",
     "licenses/pcre2-COPYING.txt": "licenses/pcre2/COPYING",
     "licenses/pcre2-LICENCE.md": "licenses/pcre2/LICENCE.md",
-    "licenses/Microsoft-CRT.txt": "licenses/microsoft/Microsoft-CRT.txt",
-    "licenses/Microsoft-VC-runtime-license.docx": "licenses/microsoft/Microsoft-VC-runtime-license.docx",
 }
 SOURCE_DOCS = {
     "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
@@ -68,10 +64,7 @@ def collect(ocr_dir, output):
         copies[dst] = data
     # Keep relative links in the source notice useful when reading it offline.
     source_paths = {**SOURCE_DOCS,
-        "src/collection/vendor/onnxruntime-LICENSE.txt": OCR_DOCS["licenses/onnxruntime-LICENSE.txt"],
         "src/collection/vendor/pcre2-LICENCE.md": OCR_DOCS["licenses/pcre2-LICENCE.md"],
-        "src/collection/vendor/Microsoft-VC-runtime-license.docx": OCR_DOCS["licenses/Microsoft-VC-runtime-license.docx"],
-        "third_party/notices/onnxruntime-ThirdPartyNotices.txt": OCR_DOCS["licenses/onnxruntime-ThirdPartyNotices.txt"],
         "third_party/notices/PaddleOCR-Apache-2.0.txt": OCR_DOCS["licenses/ppocrv6-LICENSE.txt"],
         "third_party/notices/pcre2-COPYING.txt": OCR_DOCS["licenses/pcre2-COPYING.txt"],
         "third_party/notices/toolchains": "licenses/optional-zig-toolchain",
@@ -90,7 +83,8 @@ def collect(ocr_dir, output):
         "task_source": f"https://github.com/longer-sausage/ok-ap/tree/{UPSTREAM}",
         "opencv": {"source": f"https://codeload.github.com/opencv/opencv/tar.gz/{OPENCV}",
                    "sha256": "8f00b42869ab2836be36090f6631ae4c38ba59171e22a69a8e0f92f8ef1771d4",
-                   "modules": ["core", "imgproc", "photo"], "bundled_zlib": "1.3.1", "softfloat": "3c"},
+                   "modules": ["core", "imgproc", "photo", "flann", "features2d", "calib3d"],
+                   "bundled_zlib": "1.3.1", "softfloat": "3c"},
         "recognition_packages": manifest["sources"],
         "recognition_payload_hashes": manifest["files"],
         "upstream_framework_reference": {

@@ -10,14 +10,9 @@ from pack_ocr_resources import write_if_changed
 
 COMMON_NOTICE = "licenses/ppocrv6-LICENSE.txt"
 RECIPE = {
-    "ocr-core": (
-        "onnxruntime.dll", "onnxruntime_providers_shared.dll", "msvcp140.dll", "msvcp140_1.dll",
-        "vcruntime140.dll", "vcruntime140_1.dll", "det.onnx", COMMON_NOTICE, "licenses/ppocrv6-models.json",
-        "licenses/onnxruntime-LICENSE.txt", "licenses/onnxruntime-ThirdPartyNotices.txt",
-        "licenses/Microsoft-CRT.txt", "licenses/Microsoft-VC-runtime-license.docx",
-    ),
-    "ocr-main": ("rec.onnx", "ppocrv6_dict.txt", COMMON_NOTICE, "licenses/ppocrv6-models.json"),
-    "ocr-ko": ("rec-ko.onnx", "ko-dict.txt", COMMON_NOTICE, "licenses/Korean-OCR.txt"),
+    "ocr-core": ("okap-ocr.dll", "det.oknn", COMMON_NOTICE, "licenses/ppocrv6-models.json"),
+    "ocr-main": ("rec.oknn", "ppocrv6_dict.txt", COMMON_NOTICE, "licenses/ppocrv6-models.json"),
+    "ocr-ko": ("rec-ko.oknn", "ko-dict.txt", COMMON_NOTICE, "licenses/Korean-OCR.txt"),
     "ocr-regex": ("libpcre2-16-0.dll", "licenses/pcre2-COPYING.txt", "licenses/pcre2-LICENCE.md"),
 }
 IDS = {"ocr-core": "ocrCore", "ocr-main": "ocrMain", "ocr-ko": "ocrKo", "ocr-regex": "ocrRegex"}

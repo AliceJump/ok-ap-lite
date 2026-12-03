@@ -652,6 +652,70 @@ public:
                 lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(found.end), std::move(replacement));
         }
     }
+    bool empty() const { return lines.empty(); }
+    bool hasTopGuide() const {
+        for (std::size_t i = 0; i < lines.size() && i < 6; ++i) {
+            if (lines[i].find(L"高级参数") != std::wstring::npos) return true;
+        }
+        return false;
+    }
+    void ensureTopGuide() {
+        if (hasTopGuide()) return;
+        static constexpr wchar_t kGuide[] = L"; ok-ap-lite 配置文件 — 取消行首分号 (;) 即可启用并修改未在极简界面中显示的高级参数";
+        lines.insert(lines.begin(), kGuide);
+        if (lines.size() > 1 && !lines[1].empty())
+            lines.insert(lines.begin() + 1, std::wstring{});
+    }
+    bool ensureCommentedGuide(std::wstring_view section, const wchar_t* key, const std::wstring& defaultValue,
+                              const wchar_t* label, const wchar_t* description) {
+        const auto found = locate(section, key);
+        if (found.entry != lines.size()) return false;
+        const std::size_t keyLen = std::wcslen(key);
+        if (found.hasSection) {
+            bool inSec = false;
+            for (std::size_t i = 0; i < found.end && i < lines.size(); ++i) {
+                auto line = trim(lines[i]);
+                if (!inSec) {
+                    if (!line.empty() && line.front() == L'[' && line.back() == L']' &&
+                        equalName(trim(line.substr(1, line.size() - 2)), section))
+                        inSec = true;
+                    continue;
+                }
+                if (line.empty()) continue;
+                if (line.front() == L';' || line.front() == L'#') {
+                    auto inner = trim(line.substr(1));
+                    while (!inner.empty() && (inner.front() == L';' || inner.front() == L'#'))
+                        inner = trim(inner.substr(1));
+                    if (inner.size() > keyLen && equalName(inner.substr(0, keyLen), key)) {
+                        auto rest = trim(inner.substr(keyLen));
+                        if (!rest.empty() && rest.front() == L'=') return false;
+                    }
+                }
+            }
+        }
+        std::wstring entry = L"; ";
+        entry += key;
+        entry += L"=";
+        entry += defaultValue;
+        if (label && *label) {
+            entry += L" ; ";
+            entry += label;
+            if (description && *description) {
+                entry += L"：";
+                entry += description;
+            }
+        }
+        if (!found.hasSection) {
+            if (!lines.empty() && !lines.back().empty()) lines.emplace_back();
+            lines.push_back(L"[" + std::wstring(section) + L"]");
+            lines.push_back(std::move(entry));
+        } else {
+            std::size_t insertPos = found.end;
+            while (insertPos > 0 && trim(lines[insertPos - 1]).empty()) --insertPos;
+            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insertPos), std::move(entry));
+        }
+        return true;
+    }
     std::wstring serialize() const {
         std::wstring out = L"\uFEFF";
         for (const auto& line : lines) {
@@ -928,6 +992,30 @@ bool saveAppSettings(const AppSettings& settings) {
     if (!guard)
         return false;
     return writeSettingsIni(settings.options, settings.tasks, settings.pinned);
+}
+
+void ensureSettingsGuide() {
+    const auto folder = appFolder(true);
+    if (folder.empty()) return;
+    FileLock guard(L"settings.ini");
+    if (!guard) return;
+    SettingsDocument doc(folder + L"\\settings.ini");
+    if (!doc.readable) return;
+    const bool hadGuide = doc.hasTopGuide();
+    doc.ensureTopGuide();
+    bool changed = !hadGuide;
+    const TaskOptions defaults;
+    for (const auto& specs : sections) {
+        const auto* section = specs.name;
+        for (const auto& spec : specs) {
+            if (!spec.hidden || !*spec.key || spec.key[0] == L'_') continue;
+            const auto value = optionValue(defaults, spec);
+            if (!value) continue;
+            if (doc.ensureCommentedGuide(section, spec.key, *value, spec.label, spec.description))
+                changed = true;
+        }
+    }
+    if (changed) saveIni(L"settings.ini", doc.serialize());
 }
 
 OverlayPreferences loadOverlayPreferences() {

@@ -3,7 +3,9 @@
 #include <opencv2/features2d.hpp>
 #include <opencv2/flann/miniflann.hpp>
 #include <opencv2/imgproc.hpp>
+#include <zlib.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -21,6 +23,67 @@ struct Reference {
     std::vector<cv::Point2f> points;
     cv::Ptr<cv::flann::Index> index;
 };
+// Inflate straight into the index. Only the current lane fragment is scattered
+// from scratch, so loading a second full decoded reference is unnecessary.
+class ReferenceInflater {
+  public:
+    ReferenceInflater(const unsigned char* data, unsigned size) {
+        stream_.next_in = const_cast<Bytef*>(data);
+        stream_.avail_in = size;
+        opened_ = inflateInit(&stream_) == Z_OK;
+    }
+    ~ReferenceInflater() {
+        if (opened_)
+            inflateEnd(&stream_);
+    }
+    ReferenceInflater(const ReferenceInflater&) = delete;
+    bool read(unsigned char* output, unsigned size) {
+        if (!opened_ || status_ == Z_STREAM_END)
+            return false;
+        stream_.next_out = output;
+        stream_.avail_out = size;
+        while (stream_.avail_out && status_ != Z_STREAM_END) {
+            status_ = inflate(&stream_, Z_NO_FLUSH);
+            if (status_ != Z_OK && status_ != Z_STREAM_END)
+                return false;
+        }
+        return stream_.avail_out == 0;
+    }
+    bool finished() {
+        if (status_ != Z_STREAM_END) {
+            Bytef extra{};
+            stream_.next_out = &extra;
+            stream_.avail_out = 1;
+            if (inflate(&stream_, Z_FINISH) != Z_STREAM_END || !stream_.avail_out)
+                return false;
+        }
+        return stream_.avail_in == 0;
+    }
+
+  private:
+    z_stream stream_{};
+    bool opened_{};
+    int status_ = Z_OK;
+};
+bool unpackReference(Reference& ref, const unsigned char* data, unsigned size, unsigned points) {
+    ReferenceInflater stream(data, size);
+    if (!stream.read(reinterpret_cast<unsigned char*>(ref.points.data()), points * sizeof(cv::Point2f)))
+        return false;
+    constexpr unsigned lanes = 32;
+    const unsigned perLane = points * (128 / lanes);
+    std::array<unsigned char, 4096> scratch;
+    for (unsigned lane = 0; lane < lanes; ++lane) {
+        for (unsigned i = 0; i < perLane;) {
+            const unsigned n = std::min<unsigned>(static_cast<unsigned>(scratch.size()), perLane - i);
+            if (!stream.read(scratch.data(), n))
+                return false;
+            for (unsigned j = 0; j < n; ++j)
+                ref.packed.data[(i + j) * lanes + lane] = scratch[j];
+            i += n;
+        }
+    }
+    return stream.finished();
+}
 struct Atlas {
     std::map<int, Reference> references;
     bool (*cancelled)(void*){};
@@ -197,28 +260,39 @@ int okap_map_compile_reference(const unsigned char* gray, int w, int h, int atla
     }
 }
 int okap_map_reference(void* state, int id, int width, int height, const unsigned char* bank, unsigned bytes) {
-    if (!state || !bank || id <= 0 || width <= 0 || height <= 0 || bytes < 24 || std::memcmp(bank, "OKAPSFT1", 8))
+    if (!state || !bank || id <= 0 || width <= 0 || height <= 0 || bytes <= 24)
         return 0;
-    static_assert(sizeof(float) == 4);
+    const bool compressed = std::memcmp(bank, "OKAPSFT2", 8) == 0;
+    if (!compressed && std::memcmp(bank, "OKAPSFT1", 8))
+        return 0;
+    static_assert(sizeof(float) == 4 && sizeof(cv::Point2f) == 8);
     std::uint32_t fields[4];
     std::memcpy(fields, bank + 8, sizeof(fields));
     const auto n = fields[3];
     if (fields[0] != static_cast<unsigned>(id) || fields[1] != static_cast<unsigned>(width) ||
-        fields[2] != static_cast<unsigned>(height) || n < 12 || n > 65536 || bytes != 24 + n * (8 + 128))
+        fields[2] != static_cast<unsigned>(height) || n < 12 || n > 65536)
+        return 0;
+    const unsigned rawSize = 24 + n * (8 + 128);
+    if ((compressed && bytes >= rawSize) || (!compressed && bytes != rawSize))
+        return 0;
+    if (static_cast<Atlas*>(state)->references.count(id))
         return 0;
     try {
         Reference ref;
         ref.id = id;
-        ref.points.reserve(n);
-        for (unsigned i = 0; i < n; ++i) {
-            float p[2];
-            std::memcpy(p, bank + 24 + i * 8, 8);
-            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || p[0] < 0 || p[1] < 0 || p[0] > width ||
-                p[1] > height)
+        ref.points.resize(n);
+        ref.packed.create(int(n), 128, CV_8U);
+        if (compressed) {
+            if (!unpackReference(ref, bank + 24, bytes - 24, n))
                 return 0;
-            ref.points.emplace_back(p[0], p[1]);
+        } else {
+            std::memcpy(ref.points.data(), bank + 24, n * 8);
+            std::memcpy(ref.packed.data, bank + 24 + n * 8, n * 128);
         }
-        ref.packed = cv::Mat(int(n), 128, CV_8U, const_cast<unsigned char*>(bank + 24 + n * 8)).clone();
+        for (const auto& point : ref.points)
+            if (!std::isfinite(point.x) || !std::isfinite(point.y) || point.x < 0 || point.y < 0 ||
+                point.x > width || point.y > height)
+                return 0;
         return static_cast<Atlas*>(state)->references.emplace(id, std::move(ref)).second;
     } catch (...) {
         return 0;

@@ -3,6 +3,7 @@
 #include "tray_details.h"
 #include "i18n/text.h"
 #include "settings_store.h"
+#include "theme_config.h"
 
 #include <cstdlib>
 #include <clocale>
@@ -996,8 +997,112 @@ void testLightHudAndThemeIni(Host& state, HWND owner, HWND game, const PrivatePr
     }
     require(leftDotRed == 0, "locked capsule drew an inner red dot despite zero-dot rule");
     state.overlay.setPositionSaveFailed(false);
+
+    // Even when HudTheme=light (or desktop light mode), CapsuleTheme=auto must use a dark smoked base, not white.
+    WritePrivateProfileStringW(L"General", L"CapsuleTheme", L"auto", themeIni.c_str());
+    WritePrivateProfileStringW(L"Capsule", L"BlurBehind", L"0", themeIni.c_str());
+    WritePrivateProfileStringW(L"Capsule", L"TintAlpha", L"90", themeIni.c_str());
+    const auto& blurCfg = theme::current();
+    require(!blurCfg.capsuleBlur && blurCfg.capsuleTintAlpha == 90, "theme.ini BlurBehind/TintAlpha parsing failed");
+    state.overlay.hide();
+    require(state.overlay.show(owner, game, false, state.tasks, state.options, false, true, true, state.commands),
+            "auto-theme capsule did not open");
+    settle(240);
+    {
+        HWND autoHud = FindWindowW(L"OkApGameHud", nullptr);
+        int aw{}, ah{};
+        const auto autoPx = windowPixels(autoHud, aw, ah);
+        const int pxX = std::clamp<int>(MulDiv(8, dpi, 96), 0, aw - 1);
+        const int pxY = std::clamp<int>(MulDiv(4, dpi, 96), 0, ah - 1);
+        const std::uint32_t c = autoPx[static_cast<std::size_t>(pxY) * aw + pxX];
+        const int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        require(r < 90 && g < 90 && b < 100, "CapsuleTheme=auto still rendered a bright white capsule base");
+    }
+
     state.overlay.hide();
     DeleteFileW(themeIni.c_str());
+}
+
+void testDailyStatusAndConfigBootstrap(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
+    state.overlay.hide();
+    state.tasks = {};
+    state.tasks.dialogs = true;
+    state.commands.runningOneTime = 0;
+    state.overlay.setPositionSaveFailed(false);
+    state.overlay.setSettingsSaveFailed(false);
+    state.overlay.setStatus(L"ok-ap · 已连接");
+    require(state.overlay.show(owner, game, true, state.tasks, state.options, false, true, true, state.commands),
+            "editor failed to open for daily status test");
+    settle(160);
+    HWND panel = state.overlay.editorWindow();
+    const auto greenHdr = headerPixels(panel);
+
+    state.overlay.setStatus(L"ok-ap · 请设为 16:9 窗口");
+    settle(120);
+    const auto errHdr = headerPixels(panel);
+    require(errHdr != greenHdr, "16:9 warning did not change HUD header lamp");
+
+    for (const auto* okStatus : {L"ok-ap · 等待日常任务", L"ok-ap · 家园每日已完成",
+                                 L"ok-ap · 等待画面", L"ok-ap · 诊断日志已导出"}) {
+        state.overlay.setStatus(okStatus);
+        settle(80);
+        require(headerPixels(panel) == greenHdr, "non-error daily status or notice lit HUD error state");
+    }
+    state.overlay.setStatus(L"ok-ap · 已连接");
+    state.overlay.hide();
+
+    theme::ensureDefaults();
+    ensureSettingsGuide();
+    const auto folder = profile.root + L"\\ok-ap-lite";
+    const auto themeIni = folder + L"\\theme.ini";
+    const auto sakuraIni = folder + L"\\themes\\sakura\\theme.ini";
+    const auto neonIni = folder + L"\\themes\\neon\\theme.ini";
+    const auto pearlIni = folder + L"\\themes\\pearl\\theme.ini";
+    const auto settingsIni = folder + L"\\settings.ini";
+    for (const auto& f : {themeIni, sakuraIni, neonIni, pearlIni, settingsIni}) {
+        require(GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES, "config bootstrap file missing");
+    }
+
+    wchar_t buf[64]{};
+    GetPrivateProfileStringW(L"Minigame", L"InputDelayMs", L"", buf, 64, settingsIni.c_str());
+    require(buf[0] == L'\0', "commented settings guide leaked as an active default");
+
+    {
+        HANDLE sf = CreateFileW(settingsIni.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        require(sf != INVALID_HANDLE_VALUE, "cannot read settings.ini guide");
+        DWORD sz = GetFileSize(sf, nullptr), got{};
+        std::vector<unsigned char> bytes(sz);
+        require(ReadFile(sf, bytes.data(), sz, &got, nullptr) && got == sz && sz >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE,
+                "invalid settings.ini encoding");
+        CloseHandle(sf);
+        std::wstring text(reinterpret_cast<const wchar_t*>(bytes.data() + 2), (bytes.size() - 2) / sizeof(wchar_t));
+        for (const auto* key : {L"; SprintIntervalMs=", L"; SwitchIntervalMs=", L"; InputDelayMs=", L"; TreasureDebug=",
+                                L"; SystemNotifications=", L"; ExitWhenGameExits=", L"; StartStopKey=", L"; TriggerIntervalMs=",
+                                L"; LaunchDX11=", L"; UidAlgorithm=", L"; UidIntervalMs=", L"; OpenReport=",
+                                L"; ScreenshotDelayMs=", L"; NavigateTimeoutMs=", L"; NavigateSettleMs="}) {
+            require(text.find(key) != std::wstring::npos, "missing commented config-only parameter in settings.ini");
+        }
+    }
+
+    require(WritePrivateProfileStringW(L"General", L"ThemePack", L"sakura", themeIni.c_str()) != FALSE,
+            "could not activate sakura theme pack");
+    theme::ensureDefaults();
+    GetPrivateProfileStringW(L"General", L"ThemePack", L"", buf, 64, themeIni.c_str());
+    require(std::wcscmp(buf, L"sakura") == 0, "ensureDefaults overwrote custom theme.ini");
+    const auto& cfg = theme::current();
+    require(cfg.themePack == L"sakura" && cfg.marqueeHead == RGB(255, 175, 205) &&
+            cfg.dark.accent == RGB(244, 143, 177), "sakura theme pack did not load");
+
+    DeleteFileW(sakuraIni.c_str());
+    DeleteFileW(neonIni.c_str());
+    DeleteFileW(pearlIni.c_str());
+    RemoveDirectoryW((folder + L"\\themes\\sakura").c_str());
+    RemoveDirectoryW((folder + L"\\themes\\neon").c_str());
+    RemoveDirectoryW((folder + L"\\themes\\pearl").c_str());
+    RemoveDirectoryW((folder + L"\\themes").c_str());
+    DeleteFileW(themeIni.c_str());
+    DeleteFileW(settingsIni.c_str());
+    (void)theme::current();
 }
 
 void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
@@ -1185,6 +1290,7 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     testLocalizedHud(state,owner,game);
     testHudAndPinnedTray(state, owner, game);
     testLightHudAndThemeIni(state, owner, game, profile);
+    testDailyStatusAndConfigBootstrap(state, owner, game, profile);
     ShowWindow(game, SW_HIDE);
     require(!state.overlay.show(owner, game, false, state.tasks, state.options, false, true, true,
                                 state.commands) &&
