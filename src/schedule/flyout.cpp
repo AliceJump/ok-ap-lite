@@ -30,10 +30,13 @@ bool decimal(std::wstring_view value,int maximum,int& result) {
     result=n;return true;
 }
 bool readClock(std::wstring_view text,Timing& t) {
-    const auto colon=text.find(L':');
-    if(colon<1 || colon>2 || text.size()!=colon+3)return false;
+    std::wstring normalized(text);
+    for (auto& ch : normalized) if (ch == L'：') ch = L':';
+    const std::wstring_view view(normalized);
+    const auto colon=view.find(L':');
+    if(colon<1 || colon>2 || view.size()!=colon+3)return false;
     int h{},m{};
-    if(!decimal(text.substr(0,colon),23,h) || !decimal(text.substr(colon+1),59,m))return false;
+    if(!decimal(view.substr(0,colon),23,h) || !decimal(view.substr(colon+1),59,m))return false;
     t.hour=h;t.minute=m;return true;
 }
 }

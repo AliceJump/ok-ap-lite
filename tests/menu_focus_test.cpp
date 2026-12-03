@@ -255,11 +255,11 @@ void testHoverHelp(HWND host, TestHost& state) {
         RECT rootBox{}, subBox{};
         GetWindowRect(root, &rootBox);
         GetWindowRect(sub, &subBox);
-        const int minW = MulDiv(96, dpi, 96);
-        const int ceilingW = MulDiv(145, dpi, 96);
-        require(rootBox.right - rootBox.left >= minW && rootBox.right - rootBox.left < ceilingW &&
-                subBox.right - subBox.left >= minW && subBox.right - subBox.left < ceilingW,
-                "auto-fit tray panels did not shrink below compact ceiling");
+        const int minW = MulDiv(114, dpi, 96);
+        const int ceilingW = MulDiv(180, dpi, 96);
+        require(rootBox.right - rootBox.left >= minW && rootBox.right - rootBox.left <= ceilingW &&
+                subBox.right - subBox.left >= minW && subBox.right - subBox.left <= ceilingW,
+                "tray panels exceeded v0.2.0 [114, 180] dip bounds");
     }
 
     for (auto option : visibleStarOptions) {
@@ -343,24 +343,26 @@ void testTaskSubmenus(HWND host, TestHost& state) {
     HWND root = trayPanelWindow();
     SendDlgItemMessageW(root, 204, WM_KEYDOWN, VK_RIGHT, 0);
     HWND sub = visibleSubmenu();
-    require(sub && rowsIn(sub) == 3, "sprint settings missing");
-    SendDlgItemMessageW(sub, static_cast<int>(OptionId::SprintInterval), BM_CLICK, 0, 0);
+    require(sub && rowsIn(sub) == 1 && !GetDlgItem(sub, static_cast<int>(OptionId::SprintInterval)) &&
+                !GetDlgItem(sub, static_cast<int>(OptionId::SwitchInterval)),
+            "sprint submenu should only show visible character count");
+    SendDlgItemMessageW(sub, static_cast<int>(OptionId::SprintCharacters), BM_CLICK, 0, 0);
     auto edit=GetDlgItem(sub,editRow);
     require(edit && GetFocus()==edit && !FindWindowW(L"#32770",nullptr),"numeric field not edited in place");
-    SetWindowTextW(edit,L"200");SendMessageW(edit,WM_KEYDOWN,VK_UP,0);
-    require(GetDlgItemInt(sub,editRow,nullptr,FALSE)==210,"numeric step not applied");
+    SetWindowTextW(edit,L"2");SendMessageW(edit,WM_KEYDOWN,VK_UP,0);
+    require(GetDlgItemInt(sub,editRow,nullptr,FALSE)==3,"numeric step not applied");
     SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);
-    require(!GetDlgItem(sub,editRow) && state.options.sprint.sprintIntervalMs == 210, "numeric editor lost the adjustment");
+    require(!GetDlgItem(sub,editRow) && state.options.sprint.characterCount == 3, "numeric editor lost the adjustment");
     SendDlgItemMessageW(root, 205, WM_KEYDOWN, VK_RIGHT, 0);
     sub = visibleSubmenu();
     require(sub && rowsIn(sub) == 3 && GetDlgItem(sub,static_cast<int>(OptionId::Jenga)) &&
             !GetDlgItem(sub,static_cast<int>(OptionId::InputDelay)) &&
-            !GetDlgItem(sub,static_cast<int>(OptionId::TreasureDebug)), "disabled minigames exposed child settings");
+            !GetDlgItem(sub,static_cast<int>(OptionId::TreasureDebug)), "hidden minigame settings leaked");
     SendDlgItemMessageW(sub, static_cast<int>(OptionId::Rhythm), BM_CLICK, 0, 0);
-    require(state.options.minigames.rhythm && GetDlgItem(sub, static_cast<int>(OptionId::InputDelay)) &&
-            !GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)), "rhythm setting dependencies incorrect");
+    require(state.options.minigames.rhythm && !GetDlgItem(sub, static_cast<int>(OptionId::InputDelay)) &&
+            !GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)), "INI-only rhythm option leaked");
     SendDlgItemMessageW(sub, static_cast<int>(OptionId::Treasure), BM_CLICK, 0, 0);
-    require(GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)) != nullptr, "treasure debug setting missing");
+    require(!GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)), "INI-only treasure debug option leaked");
     state.options = {};
     refreshHost(state);
     hideTrayPanel();
@@ -378,13 +380,12 @@ RECT windowBounds(HWND window) {
     return r;
 }
 
-// Capture only this private flyout's owner-drawn status text. Excluding the
-// category icon lets the test detect whether normal states were silently hidden.
-std::vector<DWORD> statusPixels(HWND root, HWND category) {
-    RECT client{}, icon = windowBounds(category);
+// Capture the full Rotary Ring header (which embeds the single top-left status lamp).
+std::vector<DWORD> statusPixels(HWND root, HWND header) {
+    RECT client{}, hdr = windowBounds(header);
     GetClientRect(root, &client);
-    MapWindowPoints(nullptr, root, reinterpret_cast<POINT*>(&icon), 2);
-    require(icon.left > 4 && icon.bottom > icon.top, "status has no room before its category icon");
+    MapWindowPoints(nullptr, root, reinterpret_cast<POINT*>(&hdr), 2);
+    require(hdr.right > hdr.left && hdr.bottom > hdr.top, "empty rotary header bounds");
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
     auto& h = info.bmiHeader;
@@ -401,9 +402,9 @@ std::vector<DWORD> statusPixels(HWND root, HWND category) {
     SendMessageW(root, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
     GdiFlush();
     std::vector<DWORD> result;
-    for (LONG y = icon.top; y < icon.bottom; ++y) {
+    for (LONG y = hdr.top; y < hdr.bottom; ++y) {
         const auto* line = static_cast<const DWORD*>(pixels) + y * client.right;
-        result.insert(result.end(), line + 2, line + icon.left);
+        result.insert(result.end(), line + hdr.left, line + hdr.right);
     }
     SelectObject(dc, old);
     DeleteObject(bitmap);
@@ -432,9 +433,9 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
             require(GetDlgItem(root, ids[i]) == footer[i] && IsWindowVisible(footer[i]),
                     "permanent footer row replaced or hidden");
             auto r = windowBounds(footer[i]);
-            require(r.right >= top.right - 2 && r.left < top.left && r.top >= top.bottom &&
+            require(r.right == top.right && r.left == top.left && r.top >= top.bottom &&
                         (!i || r.top == prior.bottom),
-                    "footer commands not stacked at full width in original order");
+                    "footer commands not aligned with full-width rotary header");
             prior = r;
         }
     };
@@ -448,21 +449,26 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     permanent();
     const auto task = windowBounds(requiredRow(root, 201)), head = windowBounds(header);
     const auto dpi = GetDpiForWindow(root);
-    require(textOf(header).find(L"常驻") != std::wstring::npos && head.left > task.left + MulDiv(30, dpi, 96) &&
-                head.right >= task.right - MulDiv(8, dpi, 96) && head.bottom <= task.top &&
-                head.right - head.left >= MulDiv(17, dpi, 96) && head.right - head.left <= MulDiv(29, dpi, 96) &&
-                head.bottom - head.top >= MulDiv(17, dpi, 96) && head.bottom - head.top <= MulDiv(29, dpi, 96),
-            "category icon is not a compact target at the right of the status line");
+    require(textOf(header).find(L"常驻") != std::wstring::npos && head.left == task.left &&
+                head.right == task.right && head.bottom <= task.top &&
+                head.bottom - head.top >= MulDiv(18, dpi, 96) && head.bottom - head.top <= MulDiv(28, dpi, 96),
+            "rotary header is not aligned across full top width above tasks");
     std::vector<std::vector<DWORD>> statuses;
-    for (const wchar_t* title : {L"ok-ap", L"ok-ap · 已连接", L"ok-ap · 等待游戏", L"ok-ap · 全部任务已暂停"}) {
-        updateTrayPanel(state.tasks, title, state.pinned, state.options, state.commands);
+    for (int step = 0; step < 4; ++step) {
+        state.tasks.dialogs = (step == 1);
+        state.commands.paused = (step == 2);
+        state.commands.settingsSaveFailed = (step == 3);
+        updateTrayPanel(state.tasks, L"ok-ap", state.pinned, state.options, state.commands);
         const auto area = windowBounds(header);
-        require(EqualRect(&head, &area), "changing status moved the category icon");
+        require(EqualRect(&head, &area), "changing lamp state moved the rotary header");
         auto shown = statusPixels(root, header);
         require(std::find(statuses.begin(), statuses.end(), shown) == statuses.end(),
-                "different statuses rendered identically");
+                "different global lamp states (idle/active/paused/error) rendered identically");
         statuses.push_back(std::move(shown));
     }
+    state.tasks = {};
+    state.commands.paused = false;
+    state.commands.settingsSaveFailed = false;
     refreshHost(state);
     SendDlgItemMessageW(root, 203, WM_KEYDOWN, VK_RIGHT, 0);
     HWND side = visibleSubmenu();
@@ -695,20 +701,25 @@ void testHoverCascadeAndInline(HWND host,TestHost& state) {
     require(options && GetDlgItem(options,int(OptionId::Green)) && GetFocus()==initialFocus,"whole-row hover took focus or failed to expand");
     hover(root,204);
     require(visibleSubmenu()==options && !GetDlgItem(options,int(OptionId::Green)) &&
-             GetDlgItem(options,int(OptionId::SprintInterval)),"sibling hover replaced or flashed its option window");
-    auto number=requiredRow(options,int(OptionId::SprintInterval));
+             !GetDlgItem(options,int(OptionId::SprintInterval)) &&
+             GetDlgItem(options,int(OptionId::SprintCharacters)),"sibling hover replaced or flashed its option window");
+    auto number=requiredRow(options,int(OptionId::SprintCharacters));
     SendMessageW(number,BM_CLICK,0,0);
     HWND edit=requiredRow(options,editRow);
-    auto initial=state.options.sprint.sprintIntervalMs;
+    auto initial=state.options.sprint.characterCount;
     SetWindowTextW(edit,L"bad");SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);
-    require(IsWindow(edit) && state.options.sprint.sprintIntervalMs==initial,"invalid number committed");
+    require(IsWindow(edit) && state.options.sprint.characterCount==initial,"invalid number committed");
     SendMessageW(edit,WM_KEYDOWN,VK_ESCAPE,0);
-    require(!IsWindow(edit) && state.options.sprint.sprintIntervalMs==initial,"Escape did not cancel in place");
-    SendMessageW(number,BM_CLICK,0,0);edit=requiredRow(options,editRow);SetWindowTextW(edit,L"220");
+    require(!IsWindow(edit) && state.options.sprint.characterCount==initial,"Escape did not cancel in place");
+    SendMessageW(number,BM_CLICK,0,0);edit=requiredRow(options,editRow);SetWindowTextW(edit,L"3");
     SetFocus(number);dispatchFor(35);
-    require(!IsWindow(edit) && state.options.sprint.sprintIntervalMs==220,"focus loss did not commit in place");
+    require(!IsWindow(edit) && state.options.sprint.characterCount==3,"focus loss did not commit in place");
     hover(root,203);
+    const RECT sideBeforeMultiline = windowBounds(options);
     auto rule=requiredRow(options,int(OptionId::PickupRules));SendMessageW(rule,BM_CLICK,0,0);edit=requiredRow(options,editRow);
+    const RECT sideDuringMultiline = windowBounds(options);
+    require(sideDuringMultiline.bottom - sideDuringMultiline.top > sideBeforeMultiline.bottom - sideBeforeMultiline.top,
+            "multiline card did not expand row height");
     SetWindowTextW(edit,L"鉱石\r\n晨花");
     SendMessageW(edit,WM_IME_STARTCOMPOSITION,0,0);SendMessageW(edit,WM_KEYDOWN,VK_RETURN,0);
     require(IsWindow(edit) && !state.textChanges,"IME conversion Enter prematurely submitted");

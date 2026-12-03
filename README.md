@@ -2,18 +2,18 @@
 
 《蓝色星原：旅谣》的 Windows x64 原生托盘助手。首次运行时任务默认关闭。
 
-| v0.2.0 下载 | 使用方式 |
+| v0.3.0 下载 | 使用方式 |
 | --- | --- |
-| [最简版 · 单个 EXE](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.2.0/ok-ap-tray.exe) | 双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。需要更多功能时，在「管理 → 功能组件」中安装。 |
-| [完整版 · 离线 ZIP](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.2.0/ok-ap-lite-v0.2.0-full-windows-x64.zip) | 完整解压到可写目录，双击里面的 `ok-ap-tray.exe`。八个组件均已就绪，包括高级任务、视觉和地图定位、各语种 OCR、名称匹配和界面语言。 |
+| [最简版 · 单个 EXE](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.3.0/ok-ap-tray.exe) | 双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。需要更多功能时，在「管理 → 功能组件」中安装。 |
+| [完整版 · 离线 ZIP](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.3.0/ok-ap-lite-v0.3.0-full-windows-x64.zip) | 完整解压到可写目录，双击里面的 `ok-ap-tray.exe`。八个组件均已就绪，包括高级任务、视觉和地图定位、各语种 OCR、名称匹配和界面语言。 |
 
-两个版本使用同一个托盘程序，按任务实际需要加载组件。每个桌面运行一个助手，切换版本时先从托盘退出当前实例。缺少组件的任务和选项显示为灰色。[发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
+两个版本使用同一个托盘程序，按任务实际需要加载组件。每个桌面运行一个助手，切换版本时先从托盘退出当前实例。缺少组件的任务和选项显示为灰色。[实机演示视频（1080p60）](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.3.0/ok-ap-lite-v0.3.0-showcase.mp4) · [界面预览图](docs/menu.png) · [发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
 
 ## 开始使用
 
 1. 双击 `ok-ap-tray.exe` 后，助手会静默驻留在 Windows 通知区域。需要菜单时，左键或右键点托盘里的助手图标。
-2. 点顶部状态行右侧的小图标，依次切换「常驻」「日常」「管理」。在「常驻」点任务名启停，点或悬停在任务行的箭头上，选项会在右侧弹出。鼠标悬停可查看说明。
-3. 在「日常」点任务名会立即开始一次任务，再点正在执行的同一项可停止。三个类别底部都有暂停或继续、浮层、固定和退出四项操作。固定后可拖动托盘面板，未固定时点到外部即可收起。
+2. 顶部为转盘式分类顶栏与唯一全局状态指示灯（绿灯常驻运行、蓝灯执行日常、橙灯暂停、红灯异常、灰灯待机）：悬停展开「常驻」「日常」「管理」三态圆环，指向左右翼自动居中、或使用点击 / 滚轮 / 快捷键快速切换。菜单宽上限默认紧凑为 180 px，右列数值优先完整显示；左标题被省略时将在左侧小槽附着 `!` 徽标，悬停即浮出完整标题与说明。在「常驻」点任务名启停，悬停任务行或在箭头列点击将在旁侧平滑级联展开二级菜单。
+3. 在「日常」点任务名会立即开始一次任务，运行中的条目右侧以绿点标识，再点同一项可停止；定时日常激活时在管理行右侧以闹钟小图标提示，出错项与对应分类圆点则直接亮红灯定位。三个类别底部都有暂停/继续、浮层（开浮层/解锁/关浮层）、固定和退出四项操作。固定后可拖动托盘面板，未固定时点到外部即可收起。
 
 「管理 → 通用设置」可选择游戏程序并启动，可选用 DX11。支持的游戏程序名为 `AzurPromilia.exe` 和 `AzurPromiliaJP.exe`。常规识别使用 16:9 游戏客户区，音游另有游戏区域定位。自动输入要求游戏在前台。游戏使用管理员权限时，助手也需使用相应权限。
 
@@ -66,11 +66,15 @@
 
 ## 游戏内状态条
 
-游戏在前台时，默认在左侧显示半透明状态条，列出已开启任务或当前状态。锁定时鼠标可穿透，无变化 4 秒后淡化。切出游戏或最小化时自动收起。远程桌面或游戏串流要看到状态条，请采集游戏所在的整个显示器。
+游戏在前台时，默认在左侧显示极简半透明状态胶囊，展示已开启任务或当前执行任务（内部不冗余放置圆点与状态文字），无变化 4 秒后联动淡化。切出游戏或最小化时自动收起。远程桌面或游戏串流要看到状态条，请采集游戏所在的整个显示器。
+
+- **姿态联动边框**：常驻巡航呈现绿蓝单跑马灯流光，日常执行中呈现双流星对称环绕；异常时整圈红边闪烁并直接用红字高亮出错任务名；暂停呈现静态暖橙边，待机呈现静态灰边。
+- **状态联动内景**：默认根据状态自动切换流云星光（巡航）、星轨流萤（日常）、极简微光丝带（待机）；暂停时轻柔定格当前内景与暖橙蒙层，也可通过配置文件替换任意主题与背景图。
+- **双色协调编辑浮层**：按系统深/浅主题自动切换暗夜质感或珍珠柔光半透明面板，配备与托盘同源的两段式顶栏（标题 + 唯一状态灯 + 转盘分类栏）。
 
 | 操作 | 方法 |
 | --- | --- |
-| 锁定或解锁 | `Ctrl + Alt + F10`。解锁后可在浮层选择任务、切换类别和调整选项。按 Esc 或点锁定按钮可收起。 |
+| 锁定或解锁 | `Ctrl + Alt + F10`。解锁后可在浮层选择任务、经顶栏转盘切换类别和级联调整选项。按 Esc 或点锁定按钮可收起。 |
 | 移动或关闭 | 解锁后拖动面板顶栏，松开时保存相对游戏窗口的位置。点顶栏关闭按钮可隐藏，之后可从托盘重新打开。 |
 | 暂停或继续 | `Ctrl + Alt + F11`。保留任务勾选。继续后，锁定或关闭编辑面板并切回游戏即可恢复自动操作。 |
 
@@ -115,11 +119,20 @@ Windows PowerShell 示例。
 | 位置 | 内容 |
 | --- | --- |
 | `settings.ini`、`menu.ini`、`overlay.ini` | 任务、识别与启动设置，托盘类别，以及浮层的开关与位置。 |
+| `theme.ini`、`themes\<主题名>\theme.ini` | 纯配置驱动的外观、动效与主题包入口：支持热加载面板上下限宽、转盘延迟、`HudTheme`/`CapsuleTheme`、`IdleFadeMs`/`IdleAlpha`、边框跑马灯样式、内景粒子与 `BackdropImage` PNG 滚动底图及自定义深浅色板。 |
 | `char` | 角色头像 PNG 和按 UUID 管理的 `bindings.json`。 |
 | `configs\account_scoped_overrides.json` | 账号顺序、稳定标识和独立设置。 |
 | `reports\ok-ap-lite\一键日常` | 本地日常汇总，可配置执行后自动打开。 |
 | `screenshots`、`logs` | 手动或异常截图、检测框信息、点击日志和调试记录。 |
 | `components` | 最简版按需安装的组件、模型及许可。完整版从解压目录内带有 `.ok-ap-portable` 标记的 `components` 子目录加载和管理组件。 |
+
+为保持极简菜单结构，15 项低频微调参数保留在 `settings.ini` 中手动微调（各任务二级菜单「恢复默认」仍会一并还原）：
+
+- `[Sprint]`：`SprintIntervalMs`、`SwitchIntervalMs`
+- `[Minigame]`：`InputDelayMs`、`TreasureDebug`
+- `[General]`：`SystemNotifications`、`ExitWhenGameExits`、`StartStopKey`、`TriggerIntervalMs`、`LaunchDX11`、`UidAlgorithm`、`UidIntervalMs`
+- `[Daily]`：`OpenReport`
+- `[Debug]`：`ScreenshotDelayMs`、`NavigateTimeoutMs`、`NavigateSettleMs`
 
 ## 从源码构建
 

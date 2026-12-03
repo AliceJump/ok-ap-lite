@@ -12,8 +12,9 @@ public:
     HoverTip(const HoverTip&) = delete;
     HoverTip& operator=(const HoverTip&) = delete;
 
-    bool show(HWND row, POINT cursor, const wchar_t* text, const Palette& colors, bool fadeIn = true);
-    void moveTo(POINT cursor);
+    bool show(HWND row, POINT cursor, const wchar_t* text, const Palette& colors, bool fadeIn = true,
+              const RECT* excludeRect = nullptr);
+    void moveTo(POINT cursor, const RECT* excludeRect = nullptr);
     void hide();
     HWND window() const { return hwnd_; }
 

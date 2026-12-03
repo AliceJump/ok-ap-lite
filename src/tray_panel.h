@@ -54,6 +54,7 @@ struct PanelCommands {
     CollectionLanguage componentLanguage=CollectionLanguage::zhCN;
     int busyComponent=-1;
     const std::wstring& (*componentFeedback)(int component){};
+    bool scheduleActive{};
 };
 
 struct TaskEntry {
@@ -76,12 +77,24 @@ inline constexpr TaskEntry trayTasks[]{
 
 enum class MenuDensity { compact, touch };
 
-inline LOGFONTW trayMenuFont(int dpi) {
+inline LOGFONTW trayMenuFont(int dpi, int uiLanguage = 0) {
     LOGFONTW font{};
     font.lfHeight = -MulDiv(12, dpi, 96);
     font.lfQuality = CLEARTYPE_QUALITY;
     font.lfCharSet = DEFAULT_CHARSET;
-    lstrcpynW(font.lfFaceName, L"Microsoft YaHei UI", LF_FACESIZE);
+    int lang = uiLanguage;
+    if (lang == 1) {
+        const LANGID sys = PRIMARYLANGID(GetUserDefaultUILanguage());
+        if (sys == LANG_JAPANESE) lang = 4;
+        else if (sys == LANG_KOREAN) lang = 5;
+        else if (sys == LANG_ENGLISH || sys == LANG_SPANISH) lang = 3;
+        else lang = 0;
+    }
+    const wchar_t* face = L"Microsoft YaHei UI";
+    if (lang == 4) face = L"Yu Gothic UI";
+    else if (lang == 5) face = L"Malgun Gothic";
+    else if (lang == 3 || lang == 6) face = L"Segoe UI";
+    lstrcpynW(font.lfFaceName, face, LF_FACESIZE);
     return font;
 }
 

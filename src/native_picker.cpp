@@ -191,6 +191,7 @@ bool dispatch(const wchar_t* tail, int& code) {
 #else
     if (!tail || wcsncmp(tail, prefix, std::size(prefix) - 1))
         return false;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     code = 2;
     tail += std::size(prefix) - 1;
     HANDLE mapping{}, parent{};
@@ -260,6 +261,7 @@ HRESULT choose(HWND owner, Kind kind, const wchar_t* title, std::wstring& path) 
     PROCESS_INFORMATION pi{};
     if (!::lite::owned::start(self,args,handles,pi))
         return lastError();
+    AllowSetForegroundWindow(pi.dwProcessId);
     mapping.close();
     parent.close();
     Handle process{pi.hProcess}, thread{pi.hThread};

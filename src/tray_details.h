@@ -10,6 +10,7 @@ struct TrayDetailRow {
     TrayRowKind kind=TrayRowKind::action;
     std::wstring label, value, help;
     bool checked{}, disabled{}, hasImage{}, multiline{};
+    std::uint8_t badge{};
 };
 // Live provider owned by the host. Its stable IDs start at 4000. Text fields
 // use value verbatim. For a commit failure, return false and set error.

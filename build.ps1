@@ -71,7 +71,7 @@ $orderView = @('src/orders/observation.cpp','src/orders/image.cpp','src/orders/n
 $orderPlan = @('src/orders/planner.cpp','src/orders/workflow.cpp')
 $orderFiles = $orderView + $orderPlan + @('src/orders/workshop.cpp','src/orders/screen.cpp','src/orders/channel.cpp','src/orders/task.cpp')
 $mapFiles = @('src/map/catalog.cpp','src/map/labels.cpp','src/map/observation.cpp','src/map/teleport.cpp')
-$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp',
+$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/theme_config.cpp',
         'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/account_flyout.cpp','src/schedule/flyout.cpp','src/combat/character_flyout.cpp',
         'src/management/bridge.cpp','src/management/provider.cpp','src/maintenance.cpp',
@@ -109,7 +109,20 @@ $packArgs = @('--input',(Join-Path $out 'component-input'),'--output',$packages,
 if ($ReleaseTag) { $packArgs += @('--tag',$ReleaseTag) }
 & $pythonExe (Join-Path $root 'scripts/pack_components.py') @packArgs
 if ($LASTEXITCODE) { throw 'Preparing on-demand components failed.' }
-@('1 ICON "tray.ico"','1150 RCDATA "include/components.bin"') |
+$manifestPath = Join-Path $out 'ok-ap.manifest'
+$manifestXml = @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+  <asmv3:application>
+    <asmv3:windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+    </asmv3:windowsSettings>
+  </asmv3:application>
+</assembly>
+'@
+[System.IO.File]::WriteAllText($manifestPath, $manifestXml, [System.Text.UTF8Encoding]::new($false))
+@('1 ICON "tray.ico"','1 24 "ok-ap.manifest"','1150 RCDATA "include/components.bin"') |
     Set-Content -LiteralPath $rc -Encoding ascii
 $catalogRc = Join-Path $out 'catalog.rc'
 '1150 RCDATA "include/components.bin"' | Set-Content -LiteralPath $catalogRc -Encoding ascii
@@ -202,11 +215,11 @@ try {
         Build-Target 'upstream_picker_test' ($importTestFiles + 'tests/import/picker_test.cpp') @('user32','gdi32')
         Build-Target 'settings_feedback_test' (@('tests/settings_feedback_test.cpp') + $runtimeFiles) @('user32','gdi32','imm32')
         Build-Target 'game_overlay_test' (@('src/game_overlay.cpp','src/tray_panel.cpp','src/menu_motion.cpp','src/menu_outside.cpp',
-            'src/components/features.cpp','src/menu_surface.cpp','src/ui_canvas.cpp',
+            'src/components/features.cpp','src/menu_surface.cpp','src/ui_canvas.cpp','src/theme_config.cpp','src/native_png.cpp',
             'src/settings_store.cpp', 'src/option_editor.cpp', 'src/menu_tip.cpp','tests/game_overlay_test.cpp') + $rulesFiles) @('user32','gdi32')
-        Build-Target 'menu_frame_test' @('src/menu_surface.cpp', 'src/ui_canvas.cpp', 'tests/menu_frame_test.cpp') @('user32','gdi32')
-        Build-Target 'menu_tip_test' @('src/menu_surface.cpp', 'src/ui_canvas.cpp', 'tests/menu_tip_test.cpp') @('user32','gdi32')
-        Build-Target 'menu_focus_test' (@('src/tray_panel.cpp', 'src/menu_motion.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp',
+        Build-Target 'menu_frame_test' @('src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/theme_config.cpp', 'src/local_files.cpp', 'src/native_png.cpp', 'tests/menu_frame_test.cpp') @('user32','gdi32')
+        Build-Target 'menu_tip_test' @('src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/theme_config.cpp', 'src/local_files.cpp', 'src/native_png.cpp', 'tests/menu_tip_test.cpp') @('user32','gdi32')
+        Build-Target 'menu_focus_test' (@('src/tray_panel.cpp', 'src/menu_motion.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/theme_config.cpp', 'src/native_png.cpp',
             'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/settings_store.cpp', 'src/option_editor.cpp', 'tests/menu_focus_test.cpp') + $rulesFiles + $packageManager) @('user32','gdi32')
         Build-Target 'templates_test' (@('src/templates.cpp','src/pickup.cpp','tests/templates_test.cpp') + $rulesFiles) @('gdi32','gdiplus')
         Build-Target 'game_keys_test' (@('src/game_keys.cpp','tests/game_keys_test.cpp') + $realtimeFiles) @('user32')
@@ -250,7 +263,7 @@ try {
         Build-Target 'account_flyout_test' ($packageManager+@('src/settings_store.cpp','src/daily/json.cpp','src/daily/accounts.cpp',
             'src/daily/account_flyout.cpp','tests/runner/account_flyout_test.cpp')) @('user32','gdi32')
         Build-Target 'account_popup_test' ($rulesFiles + $packageManager + @('src/tray_panel.cpp','src/menu_motion.cpp','src/menu_surface.cpp',
-            'src/ui_canvas.cpp','src/menu_outside.cpp','src/menu_tip.cpp','src/settings_store.cpp','src/option_editor.cpp',
+            'src/ui_canvas.cpp','src/theme_config.cpp','src/native_png.cpp','src/menu_outside.cpp','src/menu_tip.cpp','src/settings_store.cpp','src/option_editor.cpp',
             'src/daily/json.cpp','src/daily/accounts.cpp','src/daily/account_flyout.cpp','tests/runner/account_popup_test.cpp')) @('user32','gdi32')
         Build-Target 'schedule_test' ($scheduleFiles+@('src/schedule/window.cpp','src/local_files.cpp','tests/schedule/schedule_test.cpp')) @('user32','gdi32')
         Build-Target 'notifications_test' ($noticeFiles + 'tests/notifications/notifications_test.cpp') @('user32')

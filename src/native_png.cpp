@@ -101,4 +101,30 @@ bool NativePng::read(const std::filesystem::path& path, std::uint32_t* out, int 
     api_->dispose(bitmap);
     return ok;
 }
+bool NativePng::loadPremul(const std::filesystem::path& path, int maxWidth, int maxHeight,
+                           std::vector<std::uint32_t>& out, int& width, int& height) const {
+    out.clear();
+    width = height = 0;
+    GpBitmap* bitmap = nullptr;
+    if (!api_->token || maxWidth <= 0 || maxHeight <= 0 || api_->load(path.c_str(), &bitmap) != Ok)
+        return false;
+    UINT w = 0, h = 0;
+    BitmapData data{};
+    bool ok = false;
+    if (api_->width(bitmap, &w) == Ok && api_->height(bitmap, &h) == Ok && w > 0 && h > 0 &&
+        w <= static_cast<unsigned>(maxWidth) && h <= static_cast<unsigned>(maxHeight) &&
+        api_->lock(bitmap, nullptr, ImageLockModeRead, PixelFormat32bppPARGB, &data) == Ok) {
+        out.resize(static_cast<std::size_t>(w) * h);
+        for (UINT y = 0; y < h; ++y)
+            std::memcpy(out.data() + static_cast<std::size_t>(y) * w,
+                        static_cast<const BYTE*>(data.Scan0) + y * static_cast<std::ptrdiff_t>(data.Stride),
+                        static_cast<std::size_t>(w) * 4);
+        api_->unlock(bitmap, &data);
+        width = static_cast<int>(w);
+        height = static_cast<int>(h);
+        ok = true;
+    }
+    api_->dispose(bitmap);
+    return ok;
+}
 } // namespace lite

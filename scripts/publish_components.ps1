@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Python = 'python')
 
 $ErrorActionPreference = 'Stop'
@@ -57,11 +57,19 @@ $full = Get-Item -LiteralPath (Join-Path $fullDir "ok-ap-lite-$tag-full-windows-
 $index = Get-Item -LiteralPath (Join-Path $artifacts 'components/components.json')
 $notices = Get-Item -LiteralPath (Join-Path $artifacts 'THIRD_PARTY_NOTICES.zip')
 $license = Get-Item -LiteralPath (Join-Path $PSScriptRoot '../LICENSE')
+$showcaseSource = Join-Path $PSScriptRoot '../docs/showcase.mp4'
+$showcase = $null
+if (Test-Path -LiteralPath $showcaseSource) {
+    $showcaseCopy = Join-Path $directory "ok-ap-lite-$tag-showcase.mp4"
+    Copy-Item -LiteralPath $showcaseSource -Destination $showcaseCopy -ErrorAction Stop
+    $showcase = Get-Item -LiteralPath $showcaseCopy
+}
 # Verification here reads the starter's resource as data. Nothing downloaded from the build is executed.
 & $Python (Join-Path $PSScriptRoot 'build_distributions.py') --build-dir $artifacts --license $license.FullName --tag $tag --verify-only $full.FullName
 if ($LASTEXITCODE) { throw 'The full ZIP, raw starter or component assets failed release verification.' }
 $manifest = Get-Content -LiteralPath $index.FullName -Raw -Encoding utf8 | ConvertFrom-Json
 $assets = @($starter, $full, $index, $notices, $license)
+if ($showcase) { $assets += $showcase }
 $expandedBytes = [int64]$starter.Length + $notices.Length + $license.Length
 foreach ($pack in $manifest.packages) {
     $assets += Get-Item -LiteralPath (Join-Path $index.DirectoryName $pack.file)
@@ -75,13 +83,16 @@ foreach ($file in $assets) {
 
 $notes = Join-Path $directory 'notes.md'
 $base = "https://github.com/$repo/releases/download/$tag"
+$showcaseNote = if ($showcase) {
+    "`n`n**[实机界面演示视频（1080p60）]({0}/{1})**（{2}）。原生渲染展示圆环转盘分类顶栏、180px 紧凑左省略与 `!` 悬停提示、96dp 多行正则校验卡片、五态零圆点联动胶囊及暗夜 / 珍珠浅色纯配置热切换。" -f $base,$showcase.Name,(Size-Label $showcase.Length)
+} else { '' }
 @'
 **[下载最简版 EXE]({0}/ok-ap-tray.exe)**（{1}）。双击后静默进入托盘，点图标开启跳剧情、辅助星结、按图标拾取或连续冲刺。其他功能可按需安装，组件默认存入 `%LOCALAPPDATA%\ok-ap-lite\components`。
 
-**[下载完整版 ZIP]({0}/{2})**（{3}，解压后约 {4}）。八个组件已预装，完整解压后双击 `ok-ap-tray.exe`，即可离线使用自动战斗、家园订单、地图定位和多语种 OCR。功能按需加载，请保留同级 `components` 目录。
+**[下载完整版 ZIP]({0}/{2})**（{3}，解压后约 {4}）。八个组件已预装，完整解压后双击 `ok-ap-tray.exe`，即可离线使用自动战斗、家园订单、地图定位和多语种 OCR。功能按需加载，请保留同级 `components` 目录。{7}
 
 [独立源码](https://github.com/{5}/tree/{6}) · [组件清单及 SHA-256]({0}/components.json) · [第三方声明]({0}/THIRD_PARTY_NOTICES.zip) · [原版 ok-ap](https://github.com/longer-sausage/ok-ap)
-'@ -f $base,(Size-Label $starter.Length),$full.Name,(Size-Label $full.Length),(Size-Label $expandedBytes),$repo,$tag |
+'@ -f $base,(Size-Label $starter.Length),$full.Name,(Size-Label $full.Length),(Size-Label $expandedBytes),$repo,$tag,$showcaseNote |
     Set-Content -Encoding utf8 -LiteralPath $notes
 
 $json = & gh release view $tag --repo $repo --json isDraft,assets 2>$null

@@ -45,6 +45,7 @@ struct PrivateProfile {
         DeleteFileW((folder + L"\\overlay.ini.tmp").c_str());
         DeleteFileW((folder + L"\\overlay.ini").c_str());
         DeleteFileW((folder + L"\\settings.ini").c_str());
+        DeleteFileW((folder + L"\\theme.ini").c_str());
         RemoveDirectoryW(folder.c_str());
         RemoveDirectoryW(root.c_str());
     }
@@ -162,9 +163,10 @@ void testPreferences() {
     for (const auto& spec : minigameOptionSpecs)
         if (!spec.visibleInMenu())
             require(!mini.contains(spec.id), "underscore minigame setting leaked into the menu");
-    require(optionsFor(TaskGroup::general, full).contains(OptionId::UidAlgorithm) &&
+    require(!optionsFor(TaskGroup::general, full).contains(OptionId::UidAlgorithm) &&
+                !optionsFor(TaskGroup::general, full).contains(OptionId::UidInterval) &&
                 !optionsFor(TaskGroup::general, TaskOptions{}).contains(OptionId::UidAlgorithm),
-            "UID dependencies");
+            "INI-only UID tuning option leaked into menu");
     const TaskOptions defaults;
     auto scoped=full;
     scoped.minigames.treasureOptions.presenceThreshold=defaults.minigames.treasureOptions.presenceThreshold+0.00000001;
@@ -432,20 +434,21 @@ void expectCompact(HWND game, HWND window) {
     require(!FindWindowW(L"OkApGameScrim", nullptr), "background scrim covers the game");
 }
 
-// Inspect the grip, title, dot and status. The three independent icon buttons
-// have their own focus feedback, which is unrelated to save-state feedback.
+// Inspect the 2-tier header (top drag bar + single lamp, and lower Rotary Ring bar with page micro-dots).
+// Excludes only the top-right lock/close icon buttons whose hover/focus ring is independent of save state.
 std::vector<std::uint32_t> headerPixels(HWND panel) {
-    RECT client{}, row{};
+    RECT client{};
     require(GetClientRect(panel, &client), "header bounds unavailable");
     const auto dpi = GetDpiForWindow(panel);
-    row.top = MulDiv(28, dpi, 96);
-    client.right -= MulDiv(55, dpi, 96);
-    require(client.right > 0 && row.top > 0, "empty header bounds");
+    const int hdrH = MulDiv(48, dpi, 96);
+    const int topH = MulDiv(24, dpi, 96);
+    const int actW = MulDiv(48, dpi, 96);
+    require(client.right > actW && hdrH > 0, "empty header bounds");
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = client.right;
-    info.bmiHeader.biHeight = -row.top;
+    info.bmiHeader.biHeight = -hdrH;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     void* bits{};
@@ -456,11 +459,15 @@ std::vector<std::uint32_t> headerPixels(HWND panel) {
         throw "header bitmap unavailable";
     }
     auto old = SelectObject(dc, bitmap);
-    ZeroMemory(bits, static_cast<SIZE_T>(client.right) * row.top * sizeof(std::uint32_t));
+    ZeroMemory(bits, static_cast<SIZE_T>(client.right) * hdrH * sizeof(std::uint32_t));
     SendMessageW(panel, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
     GdiFlush();
     const auto* pixels = static_cast<const std::uint32_t*>(bits);
-    std::vector<std::uint32_t> result(pixels, pixels + client.right * row.top);
+    std::vector<std::uint32_t> result(pixels, pixels + client.right * hdrH);
+    for (int y = 0; y < std::min<int>(topH, hdrH); ++y) {
+        for (int x = std::max<int>(0, client.right - actW); x < client.right; ++x)
+            result[static_cast<std::size_t>(y) * client.right + x] = 0;
+    }
     SelectObject(dc, old);
     DeleteObject(bitmap);
     DeleteDC(dc);
@@ -470,9 +477,11 @@ std::vector<std::uint32_t> headerPixels(HWND panel) {
     return result;
 }
 
-int nonEmptyPixels(HWND panel) {
+std::vector<std::uint32_t> windowPixels(HWND panel, int& outW, int& outH) {
     RECT client{};
     require(GetClientRect(panel, &client) && client.right > 0 && client.bottom > 0, "panel bounds unavailable");
+    outW = client.right;
+    outH = client.bottom;
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -492,12 +501,18 @@ int nonEmptyPixels(HWND panel) {
     SendMessageW(panel, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
     GdiFlush();
     const auto* pixels = static_cast<const std::uint32_t*>(bits);
-    const int total = client.right * client.bottom;
-    int count = 0;
-    for (int i = 0; i < total; ++i) if (pixels[i] != 0) ++count;
+    std::vector<std::uint32_t> out(pixels, pixels + client.right * client.bottom);
     SelectObject(dc, old);
     DeleteObject(bitmap);
     DeleteDC(dc);
+    return out;
+}
+
+int nonEmptyPixels(HWND panel) {
+    int w{}, h{};
+    const auto px = windowPixels(panel, w, h);
+    int count = 0;
+    for (auto p : px) if (p != 0) ++count;
     return count;
 }
 
@@ -589,6 +604,8 @@ HWND testPositionSavePersistence(Host& state, HWND owner, HWND game, const Priva
     require(state.overlay.positionSaveFailed() && GetWindowTextW(hud, title, 256) > 0 &&
             std::wcsstr(title, L"位置未保存") && nonEmptyPixels(hud) > 0,
             "locking discarded the unsaved-position warning");
+    int fW{}, fH{};
+    const auto failedHudPixels = windowPixels(hud, fW, fH);
     const RECT failedHud = bounds(hud);
     state.overlay.hide();
     state.overlay.setPosition(state.position);
@@ -614,9 +631,12 @@ HWND testPositionSavePersistence(Host& state, HWND owner, HWND game, const Priva
     show(false);
     hud = FindWindowW(L"OkApGameHud", nullptr);
     const RECT cleanHud = bounds(hud);
+    int cW{}, cH{};
+    const auto cleanHudPixels = windowPixels(hud, cW, cH);
     require(GetWindowTextW(hud, title, 256) > 0 && !std::wcsstr(title, L"位置未保存") &&
-            cleanHud.right - cleanHud.left < failedHud.right - failedHud.left,
-            "saved position warning remained in the locked status bar");
+            (cleanHud.right - cleanHud.left) <= (failedHud.right - failedHud.left) &&
+            failedHudPixels != cleanHudPixels,
+            "saved position warning did not update locked capsule border cleanly");
     show(true);
     return state.overlay.editorWindow();
 }
@@ -647,11 +667,11 @@ void testPages(Host& state, HWND panel) {
                first = bounds(GetDlgItem(panel, kDialogId));
     const auto lock = bounds(GetDlgItem(panel, 405)), close = bounds(GetDlgItem(panel, 403));
     const auto dpi = GetDpiForWindow(panel);
-    require(category.right - category.left >= MulDiv(15, dpi, 96) &&
-                category.right - category.left <= MulDiv(20, dpi, 96) && category.top == lock.top &&
-                category.bottom == lock.bottom && category.right <= lock.left && lock.right <= close.left &&
-                first.top - area.top == MulDiv(28, dpi, 96) + MulDiv(3, dpi, 96),
-            "category icon changed the original status row or task height");
+    require(category.right - category.left >= MulDiv(90, dpi, 96) &&
+                category.top >= lock.bottom && category.bottom <= first.top &&
+                lock.right <= close.left && close.right <= area.right && category.right <= area.right &&
+                first.top - area.top == MulDiv(48, dpi, 96) + MulDiv(3, dpi, 96),
+            "2-tier rotary header geometry or task row height is incorrect");
     click(panel, tab);
     require(state.commands.page == PanelPage::daily && !GetDlgItem(panel, kDialogId) &&
                 GetDlgItem(panel, firstDailyId + 4) && !GetDlgItem(panel, firstDailyId + 5),
@@ -718,13 +738,12 @@ void testPages(Host& state, HWND panel) {
     require(std::wcscmp(launchTitle,L"取消启动")==0,"running launcher not reflected by the overlay action");
     state.commands.launchingGame=false;
     state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
-    require(!field(OptionId::UidAlgorithm), "disabled UID settings visible");
+    require(!field(OptionId::UidAlgorithm) && !field(OptionId::UidInterval), "INI-only UID tuning visible in menu");
     select(OptionId::UidBlur);
-    select(OptionId::UidAlgorithm);
-    click(panel, 1500);
-    require(state.options.uidBlur && !state.options.uidAlgorithm, "dependent UID choice");
-    editOnPanel(panel, OptionId::UidInterval, L"0.42");
-    require(state.options.uidIntervalMs == 420, "numeric editor");
+    require(state.options.uidBlur && !field(OptionId::UidAlgorithm) && !field(OptionId::UidInterval),
+            "UID blur toggle or INI-only hiding broken");
+    select(OptionId::MuteWhenBackground);
+    require(state.options.muteWhenBackground, "mute when background toggle failed");
     click(panel, tab);
     require(state.commands.page == PanelPage::triggers && GetDlgItem(panel, kStarId), "category cycle");
     SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_RIGHT, 0);
@@ -794,7 +813,7 @@ void testPages(Host& state, HWND panel) {
 
 thread_local bool japaneseHud{};
 const wchar_t* testTranslation(const wchar_t* text) {
-    if(!std::wcscmp(text,L"切换角色间隔 (ms)"))return japaneseHud?L"キャラクターを切り替える間隔（ミリ秒）":L"Interval between character switches (milliseconds)";
+    if(!std::wcscmp(text,L"快速奔跑角色数量"))return japaneseHud?L"ダッシュを切り替えるキャラクター人数（長いラベル）":L"Number of sprint switch characters (long localized label)";
     if(!std::wcscmp(text,L"自动冲刺"))return japaneseHud?L"自動ダッシュ":L"Auto Sprint";
     if(!std::wcscmp(text,L"冲刺"))return japaneseHud?L"ダッシュ":L"Sprint";
     if(!std::wcscmp(text,L"暂停任务"))return japaneseHud?L"タスクを一時停止":L"Pause tasks";
@@ -822,7 +841,8 @@ void testLocalizedHud(Host& state,HWND owner,HWND game) {
     show(true);
     const UINT dpi=GetDpiForWindow(state.overlay.editorWindow());
     const auto base=bounds(state.overlay.editorWindow());
-    require(base.right-base.left==MulDiv(172,dpi,96),"default Chinese layout changed width");
+    require(base.right-base.left>=MulDiv(114,dpi,96) && base.right-base.left<=MulDiv(180,dpi,96),
+            "default Chinese layout exceeded [114, 180] dip bounds");
     for(bool jp:{false,true}) {
         state.overlay.hide();japaneseHud=jp;i18n::lookup=testTranslation;
         state.options.uiLanguage=jp?4:3;show(true);auto panel=state.overlay.editorWindow();
@@ -830,21 +850,19 @@ void testLocalizedHud(Host& state,HWND owner,HWND game) {
         GetWindowTextW(GetDlgItem(panel,kSprintId),label,160);
         require(!std::wcscmp(label,testTranslation(L"自动冲刺")),"localized native task name");
         SendDlgItemMessageW(panel,kSprintId,WM_KEYDOWN,VK_RIGHT,0);settle(200);
-        const auto id=static_cast<int>(OptionId::SwitchInterval);
+        const auto id=static_cast<int>(OptionId::SprintCharacters);
         auto button = hudField(panel, id);
         GetWindowTextW(button, label, 160);
-        require(!std::wcscmp(label,testTranslation(L"切换角色间隔 (ms)")),"localized setting accessibility");
+        require(!std::wcscmp(label,testTranslation(L"快速奔跑角色数量")),"localized setting accessibility");
         HDC dc=GetDC(button);auto old=SelectObject(dc,reinterpret_cast<HFONT>(SendMessageW(button,WM_GETFONT,0,0)));SIZE size{};
         GetTextExtentPoint32W(dc,label,static_cast<int>(std::wcslen(label)),&size);SelectObject(dc,old);ReleaseDC(button,dc);
         const auto area=bounds(panel);
         const auto column = bounds(GetParent(button));
-        if (column.right - column.left < size.cx + MulDiv(36, dpi, 96))
-            std::fprintf(stderr, "HUD %s option width=%ld label=%ld dpi=%u\n", jp ? "ja" : "en",
-                         column.right - column.left, size.cx, dpi);
-        require(column.right - column.left >= size.cx + MulDiv(36, dpi, 96),
+        require(column.right - column.left >= size.cx + MulDiv(36, dpi, 96) &&
+                column.right - column.left <= MulDiv(360, dpi, 96),
                 "long translated option does not fit its own pane");
         const auto cycle=bounds(GetDlgItem(panel,overlay::categoryId)),lock=bounds(GetDlgItem(panel,405)),close=bounds(GetDlgItem(panel,403));
-        require(cycle.right<=lock.left && lock.right<=close.left && close.right<=area.right,"localized header actions overlap");
+        require(cycle.top>=lock.bottom && lock.right<=close.left && close.right<=area.right && cycle.right<=area.right,"localized header actions overlap");
         const auto pause=bounds(GetDlgItem(panel,402)),footer=bounds(GetDlgItem(panel,401));
         require(pause.right<=footer.left && footer.bottom<=area.bottom && IsWindowVisible(GetDlgItem(panel,402)),"localized footer clipped");
         click(panel,402);require(state.paused,"localized pause");click(panel,402);require(!state.paused,"localized resume");
@@ -883,16 +901,16 @@ void testHudAndPinnedTray(Host& state, HWND owner, HWND game) {
     const auto area = gameArea(game), sub = bounds(side);
     require(sub.left >= area.left && sub.right <= area.right && sub.right == before.left,
             "right-edge HUD sidepane did not fit on the left");
-    click(panel, int(OptionId::SprintInterval));
+    click(panel, int(OptionId::SprintCharacters));
     auto edit = hudField(panel, 2198);
     require(edit && GetFocus() == edit, "real EDIT could not be focused beside HUD");
-    auto old = state.options.sprint.sprintIntervalMs;
+    auto old = state.options.sprint.characterCount;
     SetWindowTextW(edit, L"invalid");
     SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
-    require(IsWindow(edit) && state.options.sprint.sprintIntervalMs == old,
+    require(IsWindow(edit) && state.options.sprint.characterCount == old,
             "HUD accepted invalid numeric input");
     SendMessageW(edit, WM_KEYDOWN, VK_ESCAPE, 0);
-    require(!IsWindow(edit) && state.options.sprint.sprintIntervalMs == old,
+    require(!IsWindow(edit) && state.options.sprint.characterCount == old,
             "Escape did not cancel numeric input");
     require(state.overlay.resumeTextEdit(OptionId::MiningRules), "HUD-originated text resume failed");
     edit = hudField(panel, 2198);
@@ -920,6 +938,66 @@ void testHudAndPinnedTray(Host& state, HWND owner, HWND game) {
     require(!state.tasks.combat && !FindWindowW(L"#32770", nullptr),
             "missing component task started or prompted on HUD");
     state.overlay.hide();
+}
+
+void testLightHudAndThemeIni(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
+    const auto themeIni = profile.root + L"\\ok-ap-lite\\theme.ini";
+    CreateDirectoryW((profile.root + L"\\ok-ap-lite").c_str(), nullptr);
+    const wchar_t* iniText =
+        L"[General]\r\n"
+        L"HudTheme=light\r\n"
+        L"CapsuleTheme=light\r\n"
+        L"[Layout]\r\n"
+        L"MaxMenuWidth=160\r\n";
+    HANDLE hf = CreateFileW(themeIni.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    require(hf != INVALID_HANDLE_VALUE, "failed to create theme.ini fixture");
+    DWORD written{};
+    const WORD bom = 0xFEFF;
+    WriteFile(hf, &bom, sizeof(bom), &written, nullptr);
+    WriteFile(hf, iniText, static_cast<DWORD>(std::wcslen(iniText) * sizeof(wchar_t)), &written, nullptr);
+    CloseHandle(hf);
+
+    state.overlay.hide();
+    state.tasks = {};
+    state.tasks.dialogs = true;
+    require(state.overlay.show(owner, game, true, state.tasks, state.options, false, true, true, state.commands),
+            "light HUD did not open");
+    settle(240);
+    HWND panel = state.overlay.editorWindow();
+    const UINT dpi = GetDpiForWindow(panel);
+    const RECT edRect = bounds(panel);
+    require(edRect.right - edRect.left <= MulDiv(160, dpi, 96), "theme.ini MaxMenuWidth was not enforced on HUD");
+    int pw{}, ph{};
+    const auto edPx = windowPixels(panel, pw, ph);
+    // Top bar background around (pw - 56, 6) should be bright pearl light (R>200, G>205, B>210).
+    const int sx = std::max(0, pw - MulDiv(56, dpi, 96)), sy = std::min(ph - 1, MulDiv(6, dpi, 96));
+    const std::uint32_t bgPx = edPx[static_cast<std::size_t>(sy) * pw + sx];
+    const int bgR = (bgPx >> 16) & 0xFF, bgG = (bgPx >> 8) & 0xFF, bgB = bgPx & 0xFF;
+    require(bgR > 200 && bgG > 205 && bgB > 210, "light HUD did not render pearl-light panel surface");
+
+    // Verify locked light capsule draws ZERO inner red dots even on error (e.g. position save failure).
+    state.overlay.setPositionSaveFailed(true);
+    require(state.overlay.show(owner, game, false, state.tasks, state.options, false, true, true, state.commands),
+            "light capsule did not open");
+    settle(240);
+    HWND hud = FindWindowW(L"OkApGameHud", nullptr);
+    int cw{}, ch{};
+    const auto capPx = windowPixels(hud, cw, ch);
+    int leftDotRed = 0;
+    const int xStart = std::min(cw, MulDiv(5, dpi, 96));
+    const int xEnd = std::min(cw, MulDiv(11, dpi, 96));
+    const int yMid0 = std::max(0, ch / 2 - 2), yMid1 = std::min(ch, ch / 2 + 2);
+    for (int y = yMid0; y < yMid1; ++y) {
+        for (int x = xStart; x < xEnd; ++x) {
+            const std::uint32_t p = capPx[static_cast<std::size_t>(y) * cw + x];
+            const int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+            if (r > g + 40 && r > b + 40) ++leftDotRed;
+        }
+    }
+    require(leftDotRed == 0, "locked capsule drew an inner red dot despite zero-dot rule");
+    state.overlay.setPositionSaveFailed(false);
+    state.overlay.hide();
+    DeleteFileW(themeIni.c_str());
 }
 
 void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile) {
@@ -984,13 +1062,14 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
                 !hudField(panel, static_cast<int>(OptionId::InputDelay)),
             "minigame options opened with the wrong children");
     click(panel, static_cast<int>(OptionId::Rhythm));
-    require(state.options.minigames.rhythm && hudField(panel, static_cast<int>(OptionId::InputDelay)),
-            "overlay rhythm toggle did not reveal latency");
+    require(state.options.minigames.rhythm && !hudField(panel, static_cast<int>(OptionId::InputDelay)),
+            "INI-only rhythm input delay leaked into overlay");
     click(panel, static_cast<int>(OptionId::Rhythm));
     SendDlgItemMessageW(panel, kSprintId, WM_KEYDOWN, VK_RIGHT, 0);
-    require(hudField(panel, static_cast<int>(OptionId::SprintInterval)) &&
+    require(hudField(panel, static_cast<int>(OptionId::SprintCharacters)) &&
+                !hudField(panel, static_cast<int>(OptionId::SprintInterval)) &&
                 !hudField(panel, static_cast<int>(OptionId::Rhythm)),
-            "moving between settings retained previous controls");
+            "moving between settings retained previous or hidden controls");
     SendDlgItemMessageW(panel, kSprintId, WM_KEYDOWN, VK_LEFT, 0);
     settle(250);
 
@@ -1105,6 +1184,7 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     require(state.locks == 2 && state.closes == 1, "lock/close/Escape routing failed");
     testLocalizedHud(state,owner,game);
     testHudAndPinnedTray(state, owner, game);
+    testLightHudAndThemeIni(state, owner, game, profile);
     ShowWindow(game, SW_HIDE);
     require(!state.overlay.show(owner, game, false, state.tasks, state.options, false, true, true,
                                 state.commands) &&

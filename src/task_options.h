@@ -123,7 +123,8 @@ struct OptionSpec {
     int step = 1;
     EditorKind editor = EditorKind::value;
     int divisor = 1; // stored integer units per displayed unit
-    constexpr bool visibleInMenu() const { return label[0] != L'_'; }
+    bool hidden = false;
+    constexpr bool visibleInMenu() const { return label[0] != L'_' && !hidden; }
     constexpr bool isToggle() const { return editor == EditorKind::value && min == 0 && max == 1; }
 };
 
@@ -148,9 +149,9 @@ inline constexpr OptionSpec sprintOptionSpecs[] = {
     {OptionId::SprintCharacters, L"快速奔跑角色数量", 1, 3, L"CharacterCount",
      L"1 人时只冲刺，2–3 人时按队伍顺序切人冲刺。"},
     {OptionId::SprintInterval, L"Shift 连按间隔 (ms)", 50, 10000, L"SprintIntervalMs",
-     L"连续两次冲刺按键的目标间隔（毫秒）。", 10},
+     L"连续两次冲刺按键的目标间隔（毫秒）。", 10, EditorKind::value, 1, true},
     {OptionId::SwitchInterval, L"切换角色间隔 (ms)", 300, 10000, L"SwitchIntervalMs",
-     L"连续两次切换角色的目标间隔（毫秒），单人时不生效。", 10},
+     L"连续两次切换角色的目标间隔（毫秒），单人时不生效。", 10, EditorKind::value, 1, true},
 };
 
 inline constexpr int maxSettingValue = (std::numeric_limits<int>::max)();
@@ -158,9 +159,9 @@ inline constexpr OptionSpec minigameOptionSpecs[] = {
     {OptionId::Jenga, L"祖赞卡之梯", 0, 1, L"Jenga", L"识别移动图腾和支撑面，在合适时机投放。"},
     {OptionId::Rhythm, L"音游", 0, 1, L"Rhythm", L"识别音游轨道，按蓝、红、紫色音符自动敲击或长按 A、D。"},
     {OptionId::InputDelay, L"输入延迟 (ms)", 0, 150, L"InputDelayMs",
-     L"提前发送音游按键，补偿从采集画面到游戏收到输入的延迟。"},
+     L"提前发送音游按键，补偿从采集画面到游戏收到输入的延迟。", 1, EditorKind::value, 1, true},
     {OptionId::Treasure, L"宝箱开锁", 0, 1, L"Treasure", L"检测到开锁界面时，在钥匙对准亮色条带时点击。"},
-    {OptionId::TreasureDebug, L"画调试框", 0, 1, L"TreasureDebug", L"在开锁界面标出钥匙和目标条带。"},
+    {OptionId::TreasureDebug, L"画调试框", 0, 1, L"TreasureDebug", L"在开锁界面标出钥匙和目标条带。", 1, EditorKind::value, 1, true},
     {OptionId::JengaLead, L"_input_lead_ms", 0, 150, L"JengaInputLeadMs"},
     {OptionId::JengaFall, L"_fall_time_ms", 0, maxSettingValue, L"JengaFallTimeMs"},
     {OptionId::JengaDrift, L"_drift_time_ms", 0, maxSettingValue, L"JengaDriftTimeMs"},
@@ -193,33 +194,33 @@ inline constexpr OptionSpec collectionOptionSpecs[]{
     {OptionId::LoggingRules, L"砍树黑名单", 0, 0, L"LoggingBlacklist", ruleHelp, 1, EditorKind::text},
     {OptionId::PickupRules, L"拾取黑名单", 0, 0, L"PickupBlacklist", ruleHelp, 1, EditorKind::text}};
 inline constexpr OptionSpec generalOptionSpecs[]{
-    {OptionId::SystemNotifications,L"系统通知",0,1,L"SystemNotifications",L"在 Windows 通知区显示日常、宝箱和诊断任务的重要结果，遵循系统免打扰设置。"},
+    {OptionId::SystemNotifications,L"系统通知",0,1,L"SystemNotifications",L"在 Windows 通知区显示日常、宝箱和诊断任务的重要结果，遵循系统免打扰设置。",1,EditorKind::value,1,true},
     {OptionId::AutoStartGame,L"随助手启动游戏",0,1,L"AutoStartGame",L"启动助手时自动打开已选的游戏程序。"},
-    {OptionId::ExitWhenGameExits,L"游戏退出时关闭助手",0,1,L"ExitWhenGameExits",L"已连接的游戏退出后关闭助手。"},
+    {OptionId::ExitWhenGameExits,L"游戏退出时关闭助手",0,1,L"ExitWhenGameExits",L"已连接的游戏退出后关闭助手。",1,EditorKind::value,1,true},
     {OptionId::MuteWhenBackground,L"游戏在后台时静音",0,1,L"MuteWhenBackground",L"游戏切到后台时静音，返回前台后恢复。"},
-    {OptionId::StartStopKey,L"暂停或继续快捷键",0,4,L"StartStopKey",L"选择额外的暂停或继续按键。Ctrl+Alt+F11 仍可使用。",1,EditorKind::choice},
-    {OptionId::TriggerInterval,L"触发任务间隔 (ms)",0,maxSettingValue,L"TriggerIntervalMs",L"相邻触发任务之间的额外等待时间。增大间隔可降低 CPU 和 GPU 占用。"},
+    {OptionId::StartStopKey,L"暂停或继续快捷键",0,4,L"StartStopKey",L"选择额外的暂停或继续按键。Ctrl+Alt+F11 仍可使用。",1,EditorKind::choice,1,true},
+    {OptionId::TriggerInterval,L"触发任务间隔 (ms)",0,maxSettingValue,L"TriggerIntervalMs",L"相邻触发任务之间的额外等待时间。增大间隔可降低 CPU 和 GPU 占用。",1,EditorKind::value,1,true},
     {OptionId::UiLanguage,L"界面语言",0,6,L"UiLanguage",L"选择助手窗口与托盘界面的显示语言。",1,EditorKind::choice},
     {OptionId::CaptureMode, L"截图方式", 0, 4, L"CaptureMode",
      L"选择游戏画面来源。前台局部采集最轻量，自动模式会依次尝试可用方式。", 1, EditorKind::choice},
     {OptionId::GameExecutable, L"选择游戏程序", 0, 0, L"GameExecutable",
      L"选择游戏可执行文件，供启动游戏使用。", 1, EditorKind::command},
-    {OptionId::LaunchDX11, L"使用 DX11 启动", 0, 1, L"LaunchDX11", L"启动游戏时添加 DirectX 11 启动参数。"},
+    {OptionId::LaunchDX11, L"使用 DX11 启动", 0, 1, L"LaunchDX11", L"启动游戏时添加 DirectX 11 启动参数。", 1, EditorKind::value, 1, true},
     {OptionId::LaunchGame, L"启动游戏", 0, 0, L"", L"启动已选的游戏程序，再次点击可取消等待。", 1,
      EditorKind::command},
     {OptionId::Language, L"游戏语言", 0, 6, L"Language", L"选择游戏界面的语言，用于资源名称和文字识别。", 1,
      EditorKind::choice},
     {OptionId::UidBlur, L"遮挡 UID", 0, 1, L"UidBlur", L"在游戏画面中遮挡个人 UID。"},
     {OptionId::UidAlgorithm, L"遮挡算法", 0, 1, L"UidAlgorithm", L"选择模糊或图像修复。", 1,
-     EditorKind::choice},
+     EditorKind::choice, 1, true},
     {OptionId::UidInterval, L"刷新间隔（秒）", 0, maxSettingValue, L"UidIntervalMs",
-     L"设置 UID 区域的刷新间隔。", 100, EditorKind::value, 1000}};
+     L"设置 UID 区域的刷新间隔。", 100, EditorKind::value, 1000, true}};
 inline constexpr OptionSpec dailyOptionSpecs[]{
     {OptionId::DailyHome, L"家园每日", 0, 1, L"Home", L"领取家园建筑和牧场产出。"},
     {OptionId::DailyCommission, L"委托每日", 0, 1, L"Commission", L"消耗体力完成选定的每日委托。"},
     {OptionId::DailyClaim, L"每日收菜", 0, 1, L"Claim", L"领取邮件、惊喜盒子、活跃度和大月卡奖励。"},
     {OptionId::DailyReport, L"生成汇总文件", 0, 1, L"Report", L"日常结束后将各项执行结果保存为报告。"},
-    {OptionId::DailyOpenReport, L"自动打开汇总文件", 0, 1, L"OpenReport", L"生成报告后用系统默认程序打开。"},
+    {OptionId::DailyOpenReport, L"自动打开汇总文件", 0, 1, L"OpenReport", L"生成报告后用系统默认程序打开。", 1, EditorKind::value, 1, true},
     {OptionId::DailyMulti, L"多账户模式", 0, 1, L"MultiAccount", L"按账号列表顺序逐个切换并执行日常。"},
     {OptionId::DailyIndependent, L"多账户独立配置", 0, 1, L"Independent", L"为各账户分别指定任务和参数。"},
     {OptionId::AccountList, L"账号列表", 0, 0, L"", L"每行一个账号，排列顺序就是执行顺序。", 1,
@@ -239,7 +240,7 @@ inline constexpr OptionSpec diagnosticSpecs[]{
     {OptionId::TeleportPoint, L"目标传送点", 0, static_cast<int>(std::size(waypoints::destinations)) - 1, L"TeleportPoint",
      L"按地图选择目的地，传送后核对玩家的位置。", 1, EditorKind::choice},
     {OptionId::DebugShotDelay, L"截图延迟(秒)", 0, maxSettingValue, L"ScreenshotDelayMs",
-     L"等待后截取当前游戏画面。", 100, EditorKind::value, 1000},
+     L"等待后截取当前游戏画面。", 100, EditorKind::value, 1000, true},
     {OptionId::DebugMethod, L"点击方式", 0, 4, L"InteractionMethod", L"选择交互测试使用的点击方式。", 1,
      EditorKind::choice},
     {OptionId::DebugV, L"V 下限", 0, 255, L"MinValue", L"检测条带的最低亮度。"},
@@ -257,9 +258,9 @@ inline constexpr OptionSpec diagnosticSpecs[]{
     {OptionId::DebugPage, L"目标界面", 1, static_cast<int>(daily::Page::count) - 1, L"TargetPage",
      L"选择要导航前往的游戏界面。", 1, EditorKind::choice},
     {OptionId::DebugTimeout, L"超时时间(秒)", 0, maxSettingValue, L"NavigateTimeoutMs",
-     L"界面导航的最长等待时间。", 100, EditorKind::value, 1000},
+     L"界面导航的最长等待时间。", 100, EditorKind::value, 1000, true},
     {OptionId::DebugSettle, L"防抖等待(秒)", 0, maxSettingValue, L"NavigateSettleMs",
-     L"页面切换动作后的等待时间。", 100, EditorKind::value, 1000},
+     L"页面切换动作后的等待时间。", 100, EditorKind::value, 1000, true},
 };
 
 struct OptionChoice {
@@ -496,10 +497,12 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
     OptionList list;
     auto append = [&](OptionId id) { list.ids[list.count++] = id; };
     if (group == TaskGroup::collection)
-        for (const auto& spec : collectionOptionSpecs)
-            append(spec.id);
+        for (const auto& spec : collectionOptionSpecs) {
+            if (spec.visibleInMenu()) append(spec.id);
+        }
     else if (group == TaskGroup::general)
         for (const auto& spec : generalOptionSpecs) {
+            if (!spec.visibleInMenu()) continue;
             if (!options.uidBlur && (spec.id == OptionId::UidAlgorithm || spec.id == OptionId::UidInterval))
                 continue;
             append(spec.id);
@@ -508,20 +511,20 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
         append(OptionId::HomeOrderNormal);
     else if (group == TaskGroup::debugTeleport)
         append(OptionId::TeleportPoint);
-    else if (group == TaskGroup::debugScreenshot)
-        append(OptionId::DebugShotDelay);
-    else if (group == TaskGroup::debugInteraction)
+    else if (group == TaskGroup::debugScreenshot) {
+        if (optionSpec(OptionId::DebugShotDelay)->visibleInMenu()) append(OptionId::DebugShotDelay);
+    } else if (group == TaskGroup::debugInteraction)
         append(OptionId::DebugMethod);
     else if (group == TaskGroup::debugBands) {
         for (const auto& spec : diagnosticSpecs)
             if (spec.id >= OptionId::DebugV && spec.id <= OptionId::DebugBandInterval && spec.visibleInMenu())
                 append(spec.id);
     } else if (group == TaskGroup::debugNavigation) {
-        append(OptionId::DebugPage);
-        append(OptionId::DebugTimeout);
-        append(OptionId::DebugSettle);
+        for (OptionId id : {OptionId::DebugPage, OptionId::DebugTimeout, OptionId::DebugSettle})
+            if (optionSpec(id)->visibleInMenu()) append(id);
     } else if (group == TaskGroup::daily)
         for (const auto& spec : dailyOptionSpecs) {
+            if (!spec.visibleInMenu()) continue;
             if (!options.daily.multi &&
                 (spec.id == OptionId::DailyIndependent || spec.id == OptionId::AccountList ||
                  spec.id == OptionId::AccountOverrides))
@@ -531,11 +534,13 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
             append(spec.id);
         }
     else if (group == TaskGroup::commission)
-        for (const auto& spec : commissionOptionSpecs)
-            append(spec.id);
+        for (const auto& spec : commissionOptionSpecs) {
+            if (spec.visibleInMenu()) append(spec.id);
+        }
     else if (group == TaskGroup::claim)
-        for (const auto& spec : claimOptionSpecs)
-            append(spec.id);
+        for (const auto& spec : claimOptionSpecs) {
+            if (spec.visibleInMenu()) append(spec.id);
+        }
     else if (group == TaskGroup::combat)
         append(OptionId::CharacterLibrary);
     else if (group == TaskGroup::starLink) {
@@ -543,7 +548,7 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
             append(id);
     } else if (group == TaskGroup::sprint) {
         for (const auto& spec : sprintOptionSpecs)
-            append(spec.id);
+            if (spec.visibleInMenu()) append(spec.id);
     } else if (group == TaskGroup::minigame) {
         for (const auto& spec : minigameOptionSpecs) {
             if (!spec.visibleInMenu())

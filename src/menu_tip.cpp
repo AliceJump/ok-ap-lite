@@ -26,7 +26,11 @@ bool workAreaAtCursor(POINT cursor, RECT& work) {
     return work.right > work.left && work.bottom > work.top;
 }
 
-POINT placeAtCursor(POINT cursor, SIZE size, UINT dpi, const RECT& work) {
+bool intersects(const RECT& a, const RECT& b) {
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+POINT placeAtCursor(POINT cursor, SIZE size, UINT dpi, const RECT& work, const RECT* excludeRect) {
     const int dx = MulDiv(14, dpi, 96), dy = MulDiv(18, dpi, 96), flip = MulDiv(10, dpi, 96);
     LONG x = cursor.x + dx;
     if (x + size.cx > work.right) x = cursor.x - size.cx - flip;
@@ -34,10 +38,27 @@ POINT placeAtCursor(POINT cursor, SIZE size, UINT dpi, const RECT& work) {
     if (y + size.cy > work.bottom) y = cursor.y - size.cy - flip;
     x = std::clamp<LONG>(x, work.left, std::max<LONG>(work.left, work.right - size.cx));
     y = std::clamp<LONG>(y, work.top, std::max<LONG>(work.top, work.bottom - size.cy));
+    if (excludeRect && !IsRectEmpty(excludeRect)) {
+        RECT tip{x, y, x + size.cx, y + size.cy};
+        if (intersects(tip, *excludeRect)) {
+            const POINT candidates[]{
+                {excludeRect->left - size.cx - MulDiv(8, dpi, 96), y},
+                {excludeRect->right + MulDiv(8, dpi, 96), y},
+                {x, excludeRect->bottom + MulDiv(6, dpi, 96)},
+                {x, excludeRect->top - size.cy - MulDiv(6, dpi, 96)},
+            };
+            for (const POINT c : candidates) {
+                const LONG cx = std::clamp<LONG>(c.x, work.left, std::max<LONG>(work.left, work.right - size.cx));
+                const LONG cy = std::clamp<LONG>(c.y, work.top, std::max<LONG>(work.top, work.bottom - size.cy));
+                const RECT test{cx, cy, cx + size.cx, cy + size.cy};
+                if (!intersects(test, *excludeRect)) return {cx, cy};
+            }
+        }
+    }
     return {x, y};
 }
 
-bool place(Layout& layout, HDC dc, const wchar_t* label, POINT cursor, UINT dpi) {
+bool place(Layout& layout, HDC dc, const wchar_t* label, POINT cursor, UINT dpi, const RECT* excludeRect = nullptr) {
     RECT work{};
     if (!workAreaAtCursor(cursor, work)) return false;
     const int xPad = MulDiv(12, dpi, 96), yPad = MulDiv(9, dpi, 96);
@@ -61,7 +82,7 @@ bool place(Layout& layout, HDC dc, const wchar_t* label, POINT cursor, UINT dpi)
     }
     const LONG w = text.right + 2 * xPad, h = text.bottom + 2 * yPad;
     const SIZE size{w, h};
-    layout = {placeAtCursor(cursor, size, dpi, work), size, {xPad, yPad, w - xPad, h - yPad}, flags};
+    layout = {placeAtCursor(cursor, size, dpi, work, excludeRect), size, {xPad, yPad, w - xPad, h - yPad}, flags};
     return true;
 }
 
@@ -132,7 +153,8 @@ void HoverTip::stepFade() {
     }
 }
 
-bool HoverTip::show(HWND row, POINT cursor, const wchar_t* text, const Palette& colors, bool fadeIn) {
+bool HoverTip::show(HWND row, POINT cursor, const wchar_t* text, const Palette& colors, bool fadeIn,
+                    const RECT* excludeRect) {
     const i18n::Label label(text);
     text=label.get();
     hide();
@@ -150,7 +172,7 @@ bool HoverTip::show(HWND row, POINT cursor, const wchar_t* text, const Palette& 
     if (!font) font = GetStockObject(DEFAULT_GUI_FONT);
     auto old = SelectObject(src, font);
     Layout layout{};
-    HDC dc = place(layout, src, text, cursor, dpi) ? frame_.begin(src, layout.size.cx, layout.size.cy) : nullptr;
+    HDC dc = place(layout, src, text, cursor, dpi, excludeRect) ? frame_.begin(src, layout.size.cx, layout.size.cy) : nullptr;
     SelectObject(src, old);
     ReleaseDC(row, src);
     if (!dc) return false;
@@ -191,7 +213,7 @@ bool HoverTip::show(HWND row, POINT cursor, const wchar_t* text, const Palette& 
     return true;
 }
 
-void HoverTip::moveTo(POINT cursor) {
+void HoverTip::moveTo(POINT cursor, const RECT* excludeRect) {
     if (!hwnd_ || !dpi_) return;
     RECT work{};
     if (!workAreaAtCursor(cursor, work)) { hide(); return; }
@@ -201,10 +223,10 @@ void HoverTip::moveTo(POINT cursor) {
         const auto row = row_;
         const auto text = text_;
         const auto colors = colors_;
-        show(row, cursor, text.c_str(), colors, false);
+        show(row, cursor, text.c_str(), colors, false, excludeRect);
         return;
     }
-    const POINT next = placeAtCursor(cursor, size_, dpi_, work);
+    const POINT next = placeAtCursor(cursor, size_, dpi_, work, excludeRect);
     if (next.x == position_.x && next.y == position_.y) return;
     if (!SetWindowPos(hwnd_, HWND_TOPMOST, next.x, next.y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER)) {
         hide();

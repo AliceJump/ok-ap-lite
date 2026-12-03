@@ -174,7 +174,7 @@ struct Overlay {
     TaskSwitches tasks;
     TaskSwitches effective;
     components::Mask installedComponents{};
-    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{};
+    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{}, hasActiveSchedule{};
     UINT interval{};
     std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{};
     int waitAfterRelease{};
@@ -196,7 +196,8 @@ struct Overlay {
         return {layerMode != LayerMode::off, paused, layerMode == LayerMode::editing,
                 lockKeyReady, pauseKeyReady, settingsDirty, menuPage, dailyRun.job(), debug,launcher.pending(),
                 runningGroups(),installedComponents,language,components::busyComponent(),
-                [](int id)->const std::wstring& {return components::componentMessage(static_cast<components::PackId>(id));}};
+                [](int id)->const std::wstring& {return components::componentMessage(static_cast<components::PackId>(id));},
+                hasActiveSchedule};
     }
 
     bool capturingCharacters() const { return menus.capturing(); }
@@ -947,7 +948,7 @@ bool resetTaskOptions(TaskGroup group) {
 
 bool changeOption(OptionId id, int value) {
     const auto* spec = optionSpec(id);
-    if (!spec || !spec->visibleInMenu() || optionLocked(id)) return false;
+    if (!spec || spec->editor == EditorKind::command || optionLocked(id)) return false;
     TaskOptions next = loadTaskOptions();
     if (!next.set(id, value)) return false;
     const auto language=gameLanguage(app.game,next.language);
@@ -1358,6 +1359,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case kOpenCharacters:
             if(w==static_cast<WPARAM>(OptionId::CharacterLibrary) && optionLocked(OptionId::CharacterLibrary))return 0;
+            if(app.layerMode==LayerMode::editing && !trayPanelVisible()) {
+                if(HWND ed=app.layer.editorWindow()) {
+                    if(!app.hasRequired(components::forManagement(kCharactersRow,app.language)))return 0;
+                    return SendMessageW(ed,kHudManageRow,kCharactersRow,0);
+                }
+            }
             return openCompactManagement(kCharactersRow);
         case kRestoreComponents:
             restoreComponentMenu(static_cast<int>(w));return 0;

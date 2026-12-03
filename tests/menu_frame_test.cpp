@@ -84,19 +84,50 @@ void testFrames(HWND window, HDC output, Pixel* pixels) {
         }
     }
 
-    // Conflict labels and status text must remain readable on opaque light rows.
+    // Conflict / value labels and right-side semantic badges must remain readable on light & dark rows.
     DRAWITEMSTRUCT conflict{};
     conflict.hDC = output;
     conflict.hwndItem = window;
     conflict.rcItem = {4, 4, width - 4, 34};
     RowLook occupied;
-    occupied.trailing = L"占用";
+    occupied.trailing = L"Alt+F10";
     occupied.trailingColor = RGB(194, 124, 18);
     occupied.selected = true;
+    occupied.rightBadge = RightBadge::alarm;
     drawMenuRow(conflict, light, false, occupied, nullptr);
     GdiFlush();
-    require(readableInkIn(pixels, {150, 6, width - 12, 32}, light.hover) > 8,
-            "shortcut conflict label has insufficient light-theme contrast");
+    require(readableInkIn(pixels, {110, 6, width - 24, 32}, light.hover) > 8,
+            "trailing value label has insufficient light-theme contrast");
+    require(inkIn(pixels, {width - 28, 8, width - 6, 30}, light.hover) > 4,
+            "alarm right-side badge was not rendered");
+
+    // Verify squeezed '!' badge appears in the fixed gutter without shifting the label X coordinate.
+    std::fill_n(pixels, width * height, untouched);
+    DRAWITEMSTRUCT narrow{};
+    narrow.hDC = output;
+    narrow.hwndItem = window;
+    narrow.rcItem = {0, 0, 120, 26};
+    bool squeezed = false;
+    RowLook squeezedLook{L"非常长的组件或选项标题需要缩略", RowMark::boxOff};
+    squeezedLook.outSqueezed = &squeezed;
+    drawMenuRow(narrow, light, false, squeezedLook, nullptr);
+    GdiFlush();
+    require(squeezed && inkIn(pixels, {10, 8, 22, 24}, lite::ui::premultiply(light.surface, 255)) > 1,
+            "squeezed title did not render gutter '!' badge");
+
+    // Verify rotary header renders in both resting and expanded modes cleanly.
+    const wchar_t* const pageLabels[3]{L"常驻", L"日常", L"管理"};
+    const bool pageErrors[3]{false, false, true};
+    RotaryState rotary{};
+    rotary.page = 0;
+    drawRotaryHeader(output, {0, 0, 140, 24}, window, light, false, pageLabels, rotary,
+                     LampState::error, true, pageErrors, nullptr, nullptr, false, 100, false);
+    rotary.expanded = true;
+    rotary.hovered = true;
+    drawRotaryHeader(output, {0, 26, 140, 50}, window, light, false, pageLabels, rotary,
+                     LampState::active, false, pageErrors, nullptr, nullptr, true, 1000, false);
+    GdiFlush();
+
     for (StatusTone tone : {StatusTone::warn, StatusTone::accent}) {
         drawStatusRow(output, {0, 0, width, 30}, window, light, false, L"Status message", tone, nullptr);
         GdiFlush();

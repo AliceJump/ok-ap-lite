@@ -11,8 +11,12 @@ public:
     using Save=bool (*)(int,const std::wstring&,std::wstring&);
     using Feedback=void (*)(const std::wstring&);
     static constexpr int controlId=2198;
+    static constexpr int multilineRowDip=96;
     static constexpr UINT lostFocus=WM_APP+0x283;
     HWND window{},row{};
+    bool isMultilineRow(HWND target) const { return window && multiline_ && row==target; }
+    bool retainsLabel() const { return true; }
+    bool composing() const { return composing_; }
     bool start(HWND parent,HWND button,int field,const OptionSpec* definition,const std::wstring& initial,
                bool numeric,bool readOnly,HFONT font,Save save,Feedback feedback,bool multiline=true) {
         if(window && field_==field && row==button){SetFocus(window);return true;}
@@ -20,7 +24,7 @@ public:
         row=button;field_=field;spec_=definition;numeric_=numeric;readOnly_=readOnly;save_=save;feedback_=feedback;
         multiline_=multiline && !numeric;
         original_=initial;shown_=multiline_?optionTextLineEndings(initial,true):initial;
-        DWORD style=WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL|(readOnly?ES_READONLY:0)|(numeric?ES_RIGHT:0);
+        DWORD style=WS_CHILD|WS_VISIBLE|WS_TABSTOP|(multiline_?0:ES_AUTOHSCROLL)|(readOnly?ES_READONLY:0)|(numeric?ES_RIGHT:0);
         if(multiline_)style|=ES_MULTILINE|ES_WANTRETURN|ES_AUTOVSCROLL;
         window=CreateWindowExW(0,L"EDIT",L"",style,0,0,1,1,parent,reinterpret_cast<HMENU>(INT_PTR(controlId)),GetModuleHandleW(nullptr),nullptr);
         if(!window){row=nullptr;return false;}
@@ -37,16 +41,25 @@ public:
         auto parent=GetParent(window);RECT bounds{};GetWindowRect(row,&bounds);
         MapWindowPoints(nullptr,parent,reinterpret_cast<POINT*>(&bounds),2);
         int dpi=GetDpiForWindow(parent);auto px=[&](int d){return MulDiv(d,dpi,96);};
+        const int rowW=std::max<int>(1,bounds.right-bounds.left);
         if(numeric_){
+            wchar_t cur[80]{};GetWindowTextW(window,cur,80);
             auto font=reinterpret_cast<HFONT>(SendMessageW(window,WM_GETFONT,0,0));
-            const int width=std::clamp(ui::textWidth(font,shown_.c_str(),true)+px(14),px(32),px(55));
-            bounds.left=std::max<LONG>(bounds.left+px(12),bounds.right-width);
+            const wchar_t* sample=*cur?cur:shown_.c_str();
+            const int width=std::clamp(ui::textWidth(font,sample,true)+px(16),px(42),std::max(px(64),rowW*58/100));
+            bounds.left=std::max<LONG>(bounds.left+px(10),bounds.right-width);
+            bounds.right-=px(6);bounds.top+=px(3);bounds.bottom-=px(3);
         }
-        else if(!multiline_)bounds.left=std::max<LONG>(bounds.left+px(12),bounds.right-px(72));
-        else bounds.left+=px(7);
-        bounds.right-=px(6);
-        SetWindowPos(window,HWND_TOP,bounds.left,bounds.top+px(3),std::max<LONG>(1,bounds.right-bounds.left),
-                     std::max<LONG>(1,bounds.bottom-bounds.top-px(6)),SWP_NOACTIVATE);
+        else if(!multiline_){
+            const int width=std::max(px(76),rowW*58/100);
+            bounds.left=std::max<LONG>(bounds.left+px(10),bounds.right-width);
+            bounds.right-=px(6);bounds.top+=px(3);bounds.bottom-=px(3);
+        } else {
+            bounds.left+=px(6);bounds.right-=px(6);
+            bounds.top+=px(21);bounds.bottom-=px(5);
+        }
+        SetWindowPos(window,HWND_TOP,bounds.left,bounds.top,std::max<LONG>(1,bounds.right-bounds.left),
+                     std::max<LONG>(1,bounds.bottom-bounds.top),SWP_NOACTIVATE);
     }
     bool finish(bool commit,bool cancelInvalid,bool focusRow) {
         if(!window || ending_)return true;
@@ -79,8 +92,6 @@ public:
         }
         return false;
     }
-    bool retainsLabel()const{return !multiline_;}
-    bool composing()const{return composing_;}
 private:
     int field_{};bool numeric_{},readOnly_{},ending_{},composing_{},multiline_{};
     const OptionSpec* spec_{};std::wstring original_,shown_;WNDPROC previous_{};Save save_{};Feedback feedback_{};
@@ -104,8 +115,13 @@ private:
                 wchar_t text[80]{};GetWindowTextW(w,text,80);
                 const auto& s=*e->spec_;auto n=parseOptionNumber(s,text).value_or(parseOptionNumber(s,e->original_.c_str()).value_or(s.min));
                 const auto next=std::clamp<long long>(static_cast<long long>(n)+(wp==VK_UP?s.step:-s.step),s.min,s.max);
-                SetWindowTextW(w,optionNumberText(s,static_cast<int>(next)).c_str());SendMessageW(w,EM_SETSEL,0,-1);return 0;
+                SetWindowTextW(w,optionNumberText(s,static_cast<int>(next)).c_str());SendMessageW(w,EM_SETSEL,0,-1);e->position();return 0;
             }
+        }
+        if((msg==WM_CHAR || msg==WM_PASTE || msg==WM_CUT) && e->numeric_) {
+            const auto res=CallWindowProcW(original,w,msg,wp,lp);
+            e->position();
+            return res;
         }
         if(msg==WM_KILLFOCUS && !e->ending_ && !e->ownsIme(reinterpret_cast<HWND>(wp)))
             PostMessageW(GetParent(w),lostFocus,reinterpret_cast<WPARAM>(w),0);
