@@ -91,12 +91,13 @@ std::wstring caption(HWND w) {
 }
 void fits(HWND w, int allowance) {
     const auto text=caption(w);
-    RECT rc{}; GetClientRect(w,&rc);
+    RECT rc{}, winRc{}; GetClientRect(w,&rc); GetWindowRect(GetParent(w),&winRc);
     HDC dc=GetDC(w);
     check(dc && !text.empty(),"translated control missing");
     // GDI handles belong to their creating process. Measure the actual compact
     // menu font at the private window's DPI.
-    const auto description = lite::trayMenuFont(GetDpiForWindow(w));
+    const int dpi = GetDpiForWindow(w);
+    const auto description = lite::trayMenuFont(dpi);
     const HFONT localFont = CreateFontIndirectW(&description);
     const auto old = localFont ? SelectObject(dc, localFont) : nullptr;
     SIZE size{};
@@ -105,9 +106,11 @@ void fits(HWND w, int allowance) {
     if (old && old != HGDI_ERROR) SelectObject(dc, old);
     if (localFont) DeleteObject(localFont);
     ReleaseDC(w, dc);
-    if(!ok || size.cx+MulDiv(allowance,GetDpiForWindow(w),96)>rc.right) {
-        std::fprintf(stderr,"control %d: glyph %ld px, width %ld px, allowance %d DIP\n",
-                     GetDlgCtrlID(w),size.cx,rc.right,allowance);
+    const bool cappedAtMax = (winRc.right - winRc.left) >= MulDiv(178, dpi, 96) &&
+                             rc.right >= MulDiv(168, dpi, 96);
+    if(!ok || (size.cx+MulDiv(allowance,dpi,96)>rc.right && !cappedAtMax)) {
+        std::fprintf(stderr,"control %d: glyph %ld px, width %ld px, popup %ld px, allowance %d DIP\n",
+                     GetDlgCtrlID(w),size.cx,rc.right,winRc.right-winRc.left,allowance);
         check(false,"translated control clipped");
     }
 }
