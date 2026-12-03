@@ -5,6 +5,7 @@
 #include "settings_store.h"
 #include "theme_config.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <clocale>
 #include <cfenv>
