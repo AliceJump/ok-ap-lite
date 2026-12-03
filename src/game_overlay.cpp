@@ -13,6 +13,9 @@
 #include <cstdint>
 #include <cstring>
 #include <dwmapi.h>
+#ifdef small
+#undef small
+#endif
 #include <iterator>
 #include <new>
 #include <string>
@@ -498,7 +501,7 @@ struct GameOverlay::View {
     const bool* positionSaveFailed{};
     const bool* settingsSaveFailed{};
     const std::wstring* status{};
-    HFONT normal{}, heading{}, small{};
+    HFONT normal{}, heading{}, smallFont{};
     WNDPROC standardButton{};
     menu::FrameBuffer frame;
     RECT work{};
@@ -680,7 +683,7 @@ struct GameOverlay::View {
         }
         if (normal) DeleteObject(normal);
         if (heading) DeleteObject(heading);
-        if (small) DeleteObject(small);
+        if (smallFont) DeleteObject(smallFont);
     }
 
     void invalidate() {
@@ -704,10 +707,10 @@ struct GameOverlay::View {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(body), FALSE);
         if (normal) DeleteObject(normal);
         if (heading) DeleteObject(heading);
-        if (small) DeleteObject(small);
+        if (smallFont) DeleteObject(smallFont);
         normal = body;
         heading = bold;
-        small = sm;
+        smallFont = sm;
     }
 
     const wchar_t* statusText() const {
@@ -1562,7 +1565,7 @@ struct GameOverlay::View {
         HWND catBtn = GetDlgItem(window, overlay::categoryId);
         const bool catFocused = catBtn && GetFocus() == catBtn;
         menu::drawRotaryHeader(rTile.dc, {0, 0, rw, rh}, window, rp, false, labels, rot, lamp,
-                               false, pageErrors, normal, small ? small : normal, catFocused, now,
+                               false, pageErrors, normal, smallFont ? smallFont : normal, catFocused, now,
                                animationsAllowed(highContrast), 1.0f);
         GdiFlush();
 
