@@ -64,6 +64,7 @@ constexpr UINT kLegacyLaunchNotice = WM_APP + 3;
 constexpr UINT kStartMaintenance=WM_APP+0x194, kRestoreComponents=WM_APP+0x195;
 constexpr UINT kEnableDebug = WM_APP + 0x196;
 constexpr UINT kLayerLayout = WM_APP + 27;
+constexpr UINT kForegroundTransition = WM_APP + 29;
 constexpr UINT kLegacyCliRun=WM_APP+90, kCliStatus=WM_APP+91, kLegacyCliPrepare=WM_APP+92;
 constexpr UINT kCliTrigger=WM_APP+93, kTriggerCallerGone=WM_APP+94;
 constexpr UINT kCliRun=WM_APP+122, kCliPrepare=WM_APP+123;
@@ -72,7 +73,8 @@ constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
-constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13, kWatchForeground=14;
+constexpr unsigned kSettleForegroundSteps = 10;
 constexpr UINT kTrayId = 1;
 constexpr int kLockHotkey = 1, kPauseHotkey = 2, kScreenshotHotkey=3, kDumpHotkey=4;
 enum class LayerMode { off, locked, editing };
@@ -109,6 +111,8 @@ void logStarClick(const StarLinkState& state, Point point) {
     }
 }
 
+void syncForegroundWatch();
+
 struct Overlay {
     HWND window{}, game{};
     HWND layerGame{};
@@ -134,7 +138,11 @@ struct Overlay {
     DWORD dismissedOnPress{};
     UINT touchPressButton{};
     DWORD touchPressTime{};
-    HWINEVENTHOOK hook{};
+    HWINEVENTHOOK hook{}, restoreHook{}, desktopHook{};
+    unsigned settleSteps{};
+    bool watchForegroundArmed{};
+    HWND watchRejected{};
+    DWORD watchThread{}, watchPid{};
     ScreenReader screen;
     GameKeys keys;
 #if defined(OKAP_STARTER)
@@ -382,6 +390,7 @@ struct Overlay {
     }
 
     void refresh() {
+        struct SyncWatch { ~SyncWatch() { syncForegroundWatch(); } } syncWatch;
         if (suspended()) {
             if (game || interval) detach();
             if (paused) caption(L"ok-ap · 全部任务已暂停");
@@ -390,7 +399,7 @@ struct Overlay {
             return;
         }
         HWND foreground = GetForegroundWindow();
-        if (game && game == foreground && !IsIconic(game)) return;
+        if (game && game == foreground && !IsIconic(game) && IsWindowVisible(game)) return;
         detach();
         if (!effective.any() && !dailyRun.job()) {
             caption(L"ok-ap");
@@ -431,7 +440,7 @@ struct Overlay {
     }
 
     void scan() {
-        if (suspended() || !game || game != GetForegroundWindow() || IsIconic(game)) {
+        if (suspended() || !game || game != GetForegroundWindow() || IsIconic(game) || !IsWindowVisible(game)) {
             refresh();
             return;
         }
@@ -741,28 +750,150 @@ bool openCompactManagement(int row) {
     return showTrayManagementRow(row);
 }
 
-void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG, DWORD, DWORD eventTime) {
-    PostMessageW(app.window, kForegroundChanged, reinterpret_cast<WPARAM>(foreground), eventTime);
-}
-
-void syncForegroundHook() {
-    if ((app.paused || (!app.effective.any() && !app.dailyRun.job())) && !app.options.uidBlur && !app.options.muteWhenBackground &&
-        app.layerMode == LayerMode::off && (app.pinned || !trayPanelVisible())) {
-        KillTimer(app.window, kRetryHook);
-        if (app.hook) UnhookWinEvent(app.hook);
-        app.hook = nullptr;
-        return;
-    }
-    if (!app.hook) app.hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
-        nullptr, foregroundEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
-    if (app.hook) KillTimer(app.window, kRetryHook);
-    else SetTimer(app.window, kRetryHook, 1500, nullptr);
-}
-
 bool sameLayerGame(HWND game) {
     DWORD pid{};
     return game && game == app.layerGame && GetWindowThreadProcessId(game,&pid) == app.layerThread &&
            pid == app.layerPid && IsWindowVisible(game) && !IsIconic(game);
+}
+
+bool wantsTaskMount() {
+    return !app.suspended() && (app.effective.any() || app.dailyRun.job());
+}
+
+bool wantsVisualMount() {
+    if (app.headless || app.handingOver || app.maintenancePack >= 0 || app.capturingCharacters()) return false;
+    if (app.layerMode != LayerMode::off) return true;
+#if !defined(OKAP_STARTER)
+    if (app.options.uidBlur &&
+        !(components::forField(OptionId::UidBlur, 1, app.options, app.language) & ~app.installedComponents))
+        return true;
+#endif
+    return false;
+}
+
+bool taskMounted() {
+    return app.game && app.game == GetForegroundWindow() && IsWindowVisible(app.game) && !IsIconic(app.game);
+}
+
+bool visualMounted() {
+    if (!sameLayerGame(app.layerGame)) return false;
+    if (app.layerMode != LayerMode::off && app.layerFailed) return false;
+    const HWND fg = GetForegroundWindow();
+    return fg == app.layerGame || (fg && app.layer.owns(fg));
+}
+
+bool needsForegroundMount() {
+    return (wantsTaskMount() && !taskMounted()) || (wantsVisualMount() && !visualMounted());
+}
+
+bool unsettledUnityWindow(HWND w) {
+    if (!w || !IsWindow(w)) return false;
+    wchar_t cls[64]{};
+    if (!GetClassNameW(w, cls, 64) || wcscmp(cls, L"UnityWndClass") != 0) return false;
+    RECT client{};
+    return !IsWindowVisible(w) || IsIconic(w) || !GetClientRect(w, &client) || client.right < 1 || client.bottom < 1;
+}
+
+bool transientShellSwitcher(HWND w) {
+    wchar_t cls[64]{};
+    if (!w || !GetClassNameW(w, cls, 64)) return false;
+    return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"SecondaryTrayWnd") == 0 ||
+           wcscmp(cls, L"MultitaskingViewFrame") == 0 || wcscmp(cls, L"ForegroundStaging") == 0 ||
+           wcscmp(cls, L"TaskListThumbnailWnd") == 0;
+}
+
+void resetWatchCache() {
+    app.watchRejected = nullptr;
+    app.watchThread = app.watchPid = 0;
+}
+
+void armForegroundSettle() {
+    if (!app.window) return;
+    app.settleSteps = kSettleForegroundSteps;
+    SetTimer(app.window, kSettleForeground, 75, nullptr);
+}
+
+void clearForegroundSettle() {
+    app.settleSteps = 0;
+    if (app.window) KillTimer(app.window, kSettleForeground);
+}
+
+void maybeArmForegroundSettle(HWND candidate) {
+    if (!needsForegroundMount()) {
+        clearForegroundSettle();
+        return;
+    }
+    const HWND fg = GetForegroundWindow();
+    if (!fg || (candidate && candidate != fg) || unsettledUnityWindow(candidate) || unsettledUnityWindow(fg) ||
+        transientShellSwitcher(fg) || (app.layerMode != LayerMode::off && app.layerFailed)) {
+        armForegroundSettle();
+    }
+}
+
+void syncForegroundWatch() {
+    if (!app.window) {
+        app.watchForegroundArmed = false;
+        resetWatchCache();
+        return;
+    }
+    if (!needsForegroundMount()) {
+        if (app.watchForegroundArmed) {
+            KillTimer(app.window, kWatchForeground);
+            app.watchForegroundArmed = false;
+        }
+        resetWatchCache();
+        return;
+    }
+    if (!app.watchForegroundArmed) {
+        app.watchForegroundArmed = SetTimer(app.window, kWatchForeground, 1000, nullptr) != 0;
+    }
+}
+
+void unhookForegroundEvents() {
+    if (app.hook) UnhookWinEvent(app.hook);
+    if (app.restoreHook) UnhookWinEvent(app.restoreHook);
+    if (app.desktopHook) UnhookWinEvent(app.desktopHook);
+    app.hook = app.restoreHook = app.desktopHook = nullptr;
+}
+
+void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND foreground, LONG, LONG, DWORD, DWORD eventTime) {
+    PostMessageW(app.window, kForegroundChanged, reinterpret_cast<WPARAM>(foreground), eventTime);
+}
+
+void CALLBACK foregroundTransitionEvent(HWINEVENTHOOK, DWORD event, HWND window, LONG object, LONG child, DWORD, DWORD) {
+    if (event == EVENT_SYSTEM_MINIMIZEEND && (object != OBJID_WINDOW || child != CHILDID_SELF)) return;
+    PostMessageW(app.window, kForegroundTransition,
+                 event == EVENT_SYSTEM_MINIMIZEEND ? reinterpret_cast<WPARAM>(window) : 0, 0);
+}
+
+void syncForegroundHook() {
+    const bool watchMount = (!app.paused && (app.effective.any() || app.dailyRun.job())) ||
+                            (!app.headless && (app.layerMode != LayerMode::off || app.options.uidBlur));
+    if (!watchMount && !app.options.muteWhenBackground && (app.pinned || !trayPanelVisible())) {
+        if (app.window) KillTimer(app.window, kRetryHook);
+        clearForegroundSettle();
+        unhookForegroundEvents();
+        syncForegroundWatch();
+        return;
+    }
+    if (!app.hook) app.hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+        nullptr, foregroundEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+    if (watchMount) {
+        if (!app.restoreHook) app.restoreHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZEEND,
+            nullptr, foregroundTransitionEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+        if (!app.desktopHook) app.desktopHook = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH,
+            nullptr, foregroundTransitionEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+    } else {
+        if (app.restoreHook) { UnhookWinEvent(app.restoreHook); app.restoreHook = nullptr; }
+        if (app.desktopHook) { UnhookWinEvent(app.desktopHook); app.desktopHook = nullptr; }
+    }
+    const bool ready = app.hook && (!watchMount || (app.restoreHook && app.desktopHook));
+    if (ready) {
+        if (app.window) KillTimer(app.window, kRetryHook);
+    } else if (app.window) {
+        SetTimer(app.window, kRetryHook, 1500, nullptr);
+    }
+    syncForegroundWatch();
 }
 
 void CALLBACK gameGeometryEvent(HWINEVENTHOOK, DWORD event, HWND game, LONG object, LONG child, DWORD, DWORD) {
@@ -776,7 +907,7 @@ void CALLBACK gameGeometryEvent(HWINEVENTHOOK, DWORD event, HWND game, LONG obje
 void trackLayerGame(HWND game) {
     if (game == app.layerGame && (!game || (app.layoutHook && sameLayerGame(game)))) return;
     if (app.layoutHook) UnhookWinEvent(app.layoutHook);
-    KillTimer(app.window,kRetryLayerHook);
+    if (app.window) KillTimer(app.window,kRetryLayerHook);
     app.layoutHook = nullptr;
     app.layoutQueued = false;
     app.layerGame = game;
@@ -787,10 +918,11 @@ void trackLayerGame(HWND game) {
         app.layoutHook = SetWinEventHook(EVENT_OBJECT_DESTROY,EVENT_OBJECT_LOCATIONCHANGE,nullptr,
             gameGeometryEvent,app.layerPid,app.layerThread,WINEVENT_OUTOFCONTEXT);
     }
-    if (!app.layoutHook) SetTimer(app.window,kRetryLayerHook,1000,nullptr);
+    if (!app.layoutHook && app.window) SetTimer(app.window,kRetryLayerHook,1000,nullptr);
 }
 
 void refreshLayer(bool settled = false) {
+    struct SyncWatch { ~SyncWatch() { syncForegroundWatch(); } } syncWatch;
     HWND fg = GetForegroundWindow();
     const bool capture=app.capturingCharacters();
     HWND target=(!app.headless && !capture && (app.options.uidBlur || app.layerMode!=LayerMode::off) &&
@@ -800,15 +932,18 @@ void refreshLayer(bool settled = false) {
        !(components::forField(OptionId::UidBlur,1,app.options,app.language)&~app.installedComponents)) {
         app.uid.update(target,true,app.options.uidAlgorithm==1,static_cast<unsigned>(app.options.uidIntervalMs),realtime::nowMs());
         const auto delay=app.uid.nextDelay(realtime::nowMs());
-        if(delay) SetTimer(app.window,kUidTimer,delay,nullptr); else KillTimer(app.window,kUidTimer);
+        if(app.window) {
+            if(delay) SetTimer(app.window,kUidTimer,delay,nullptr); else KillTimer(app.window,kUidTimer);
+        }
     } else {
-        KillTimer(app.window,kUidTimer); app.uid.reset();
+        if(app.window) KillTimer(app.window,kUidTimer);
+        app.uid.reset();
     }
 #endif
     if (app.headless || app.layerMode == LayerMode::off) { trackLayerGame(target); return; }
     if (capture) { app.layer.hide(); return; }
     if (!fg && !settled && sameLayerGame(app.layerGame)) {
-        SetTimer(app.window,kSettleForeground,75,nullptr);
+        armForegroundSettle();
         return;
     }
     HWND game = nullptr;
@@ -826,8 +961,57 @@ void refreshLayer(bool settled = false) {
     if (app.layerFailed) {
         // A closing or resizing game can temporarily have no usable client.
         app.layer.hide();
-        SetTimer(app.window,kRetryLayerHook,1000,nullptr);
-    } else if (app.layoutHook) KillTimer(app.window,kRetryLayerHook);
+        if (app.window) SetTimer(app.window,kRetryLayerHook,1000,nullptr);
+    } else if (app.layoutHook && app.window) KillTimer(app.window,kRetryLayerHook);
+}
+
+void stepForegroundSettle() {
+    refreshLayer(true);
+    if (app.suspended() || app.effective.any() || app.dailyRun.job() || app.game)
+        app.refresh();
+    if (!needsForegroundMount() || app.settleSteps <= 1) {
+        clearForegroundSettle();
+    } else {
+        --app.settleSteps;
+    }
+    syncForegroundWatch();
+}
+
+void pollForegroundWatch() {
+    if (!needsForegroundMount()) {
+        syncForegroundWatch();
+        return;
+    }
+    const HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindowVisible(fg) || IsIconic(fg)) {
+        resetWatchCache();
+        if (fg && unsettledUnityWindow(fg)) armForegroundSettle();
+        return;
+    }
+    if (app.layer.owns(fg) && sameLayerGame(app.layerGame)) {
+        syncForegroundWatch();
+        return;
+    }
+    DWORD pid{};
+    const DWORD tid = GetWindowThreadProcessId(fg, &pid);
+    if (!tid || !pid) {
+        resetWatchCache();
+        return;
+    }
+    if (fg == app.watchRejected && tid == app.watchThread && pid == app.watchPid) return;
+    if (sameLayerGame(fg) || app.target(fg)) {
+        resetWatchCache();
+        refreshLayer(true);
+        if (app.suspended() || app.effective.any() || app.dailyRun.job() || app.game)
+            app.refresh();
+        if (needsForegroundMount() && (unsettledUnityWindow(fg) || (app.layerMode != LayerMode::off && app.layerFailed)))
+            armForegroundSettle();
+        syncForegroundWatch();
+        return;
+    }
+    app.watchRejected = fg;
+    app.watchThread = tid;
+    app.watchPid = pid;
 }
 
 void changeLayer(LayerMode next, bool fromTray = false) {
@@ -898,7 +1082,7 @@ bool persistSettings(const TaskOptions& next) {
     const bool gameLanguageChanged=app.options.language!=next.language || targetChanged;
     app.options = next;
     if(gameLanguageChanged)app.language=gameLanguage(app.game,next.language);
-    if(targetChanged) { trackLayerGame(nullptr); refreshLayer(); }
+    if(targetChanged) { resetWatchCache(); trackLayerGame(nullptr); refreshLayer(); }
     if(generalChanged)app.applyGeneral();
     app.syncEffective();
     app.screen.setCaptureMode(next.captureMode);
@@ -1453,6 +1637,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
 #if !defined(OKAP_STARTER)
                 if(upstream::importFromUpstream(hwnd)==upstream::ImportResult::applied) {
                     app.detach();
+                    resetWatchCache();
                     trackLayerGame(nullptr);
                     const auto loaded=loadAppSettings();
                     app.options=loaded.options;
@@ -1614,26 +1799,48 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             return 0;
         }
-        case kForegroundChanged:
+        case WM_DISPLAYCHANGE:
+            PostMessageW(hwnd, kForegroundTransition, 0, 0);
+            break;
+        case kForegroundChanged: {
             if(app.general.poll(app.paused)) { PostMessageW(hwnd,WM_CLOSE,0,0);return 0; }
-            trayForegroundChanged(reinterpret_cast<HWND>(w), static_cast<DWORD>(l));
+            const HWND candidate = reinterpret_cast<HWND>(w);
+            trayForegroundChanged(candidate, static_cast<DWORD>(l));
             refreshLayer();
-            if (app.layerMode != LayerMode::off && reinterpret_cast<HWND>(w) != GetForegroundWindow())
-                SetTimer(hwnd,kSettleForeground,75,nullptr);
-            if (app.suspended()) { app.refresh(); return 0; }
-            if (!app.effective.any() && !app.dailyRun.job()) return 0;
-            // A rapid switch away and back still ends the previous attachment.
-            if (app.game && app.game != reinterpret_cast<HWND>(w)) {
-                app.screen.cancelCursorMove();
-                app.detach();
+            if (app.suspended()) {
+                app.refresh();
+                maybeArmForegroundSettle(candidate);
+                syncForegroundWatch();
+                return 0;
             }
-            app.refresh();
+            if (app.effective.any() || app.dailyRun.job() || app.game) {
+                // A rapid switch away and back still ends the previous attachment.
+                if (app.game && app.game != candidate) {
+                    app.screen.cancelCursorMove();
+                    app.detach();
+                }
+                app.refresh();
+            }
+            maybeArmForegroundSettle(candidate);
+            syncForegroundWatch();
             return 0;
+        }
+        case kForegroundTransition: {
+            if(app.general.poll(app.paused)) { PostMessageW(hwnd,WM_CLOSE,0,0);return 0; }
+            const HWND candidate = reinterpret_cast<HWND>(w);
+            refreshLayer();
+            if (app.suspended() || app.effective.any() || app.dailyRun.job() || app.game)
+                app.refresh();
+            maybeArmForegroundSettle(candidate);
+            syncForegroundWatch();
+            return 0;
+        }
         case kLayerLayout:
             if (reinterpret_cast<HWND>(w) == app.layerGame && app.layerGame) {
                 app.layoutQueued = false;
                 refreshLayer();
-                if (app.suspended()) app.refresh();
+                if (app.suspended() || (app.game && !taskMounted())) app.refresh();
+                syncForegroundWatch();
             }
             return 0;
         case WM_TIMER:
@@ -1672,14 +1879,21 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             else if (w == kSprintTimer) { app.keyTimer(); app.updateOptionAccess(); }
             else if (w == kRetryTray && !app.trayReady) publishIcon();
-            else if (w == kSettleForeground || w == kRetryLayerHook) {
-                if (w == kSettleForeground) KillTimer(hwnd,kSettleForeground);
-                if (app.layerMode != LayerMode::off) { refreshLayer(true); app.refresh(); }
+            else if (w == kSettleForeground) stepForegroundSettle();
+            else if (w == kWatchForeground) pollForegroundWatch();
+            else if (w == kRetryLayerHook) {
+                if (wantsVisualMount()) {
+                    refreshLayer(true);
+                    if (app.suspended() || app.effective.any() || app.dailyRun.job() || app.game) app.refresh();
+                } else {
+                    KillTimer(hwnd, kRetryLayerHook);
+                }
+                syncForegroundWatch();
             } else if (w == kRetryHook) {
                 if (!app.hook) trayForegroundChanged(GetForegroundWindow(),GetTickCount());
                 syncForegroundHook();
                 refreshLayer();
-                if (app.effective.any() || app.dailyRun.job() || app.layerMode != LayerMode::off) app.refresh();
+                if (app.effective.any() || app.dailyRun.job() || app.layerMode != LayerMode::off || app.game) app.refresh();
             }
             return 0;
         case WM_DESTROY: {
@@ -1706,13 +1920,15 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.layerMode = LayerMode::off;
             trackLayerGame(nullptr);
             app.layer.hide();
-            KillTimer(hwnd,kSettleForeground);
+            clearForegroundSettle();
+            KillTimer(hwnd, kWatchForeground);
+            app.watchForegroundArmed = false;
+            resetWatchCache();
             hideTrayPanel();
             app.menus.shutdown();
             KillTimer(hwnd, kRetryHook);
             KillTimer(hwnd, kRetryTray);
-            if (app.hook) UnhookWinEvent(app.hook);
-            app.hook = nullptr;
+            unhookForegroundEvents();
             app.detach();
             if (app.trayReady) {
                 Shell shell;

@@ -218,6 +218,7 @@ try {
         Build-Target 'upstream_import_test' ($importTestFiles + 'tests/import/import_test.cpp') @('user32','gdi32')
         Build-Target 'upstream_picker_test' ($importTestFiles + 'tests/import/picker_test.cpp') @('user32','gdi32')
         Build-Target 'settings_feedback_test' (@('tests/settings_feedback_test.cpp') + $runtimeFiles) @('user32','gdi32','imm32')
+        Build-Target 'foreground_mount_test' (@('tests/foreground_mount_test.cpp') + $runtimeFiles) @('user32','gdi32','imm32')
         Build-Target 'game_overlay_test' (@('src/game_overlay.cpp','src/tray_panel.cpp','src/menu_motion.cpp','src/menu_outside.cpp',
             'src/components/features.cpp','src/menu_surface.cpp','src/ui_canvas.cpp','src/theme_config.cpp','src/native_png.cpp',
             'src/settings_store.cpp', 'src/option_editor.cpp', 'src/menu_tip.cpp','tests/game_overlay_test.cpp') + $rulesFiles) @('user32','gdi32')

@@ -2,12 +2,12 @@
 
 《蓝色星原：旅谣》的 Windows x64 原生托盘助手。首次运行时任务默认关闭。
 
-| v0.4.0 下载 | 使用方式 |
+| v0.4.1 下载 | 使用方式 |
 | --- | --- |
-| [最简版 · 单个 EXE](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.0/ok-ap-tray.exe) | 双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。需要更多功能时，在「管理 → 功能组件」中安装。 |
-| [完整版 · 离线 ZIP](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.0/ok-ap-lite-v0.4.0-full-windows-x64.zip) | 完整解压到可写目录，双击里面的 `ok-ap-tray.exe`。八个组件均已就绪，包括高级任务、视觉和地图定位、各语种 OCR、名称匹配和界面语言。 |
+| [最简版 · 单个 EXE](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.1/ok-ap-tray.exe) | 双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。需要更多功能时，在「管理 → 功能组件」中安装。 |
+| [完整版 · 离线 ZIP](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.1/ok-ap-lite-v0.4.1-full-windows-x64.zip) | 完整解压到可写目录，双击里面的 `ok-ap-tray.exe`。八个组件均已就绪，包括高级任务、视觉和地图定位、各语种 OCR、名称匹配和界面语言。 |
 
-两个版本使用同一个托盘程序，按任务实际需要加载组件。每个桌面运行一个助手，切换版本时先从托盘退出当前实例。缺少组件的任务和选项显示为灰色。[实机演示视频（1080p60）](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.0/ok-ap-lite-v0.4.0-showcase.mp4) · [界面预览图](docs/menu.png) · [发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
+两个版本使用同一个托盘程序，按任务实际需要加载组件。每个桌面运行一个助手，切换版本时先从托盘退出当前实例。缺少组件的任务和选项显示为灰色。[实机演示视频（1080p60）](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.1/ok-ap-lite-v0.4.1-showcase.mp4) · [界面预览图](docs/menu.png) · [发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
 
 ## 开始使用
 

@@ -2498,7 +2498,12 @@ bool GameOverlay::show(HWND owner, HWND game, bool editing, const TaskSwitches& 
     }
     update(tasks, options, paused, lockKeyAvailable, pauseKeyAvailable, commands);
     if (fresh && !view_->create(area, hasMorph ? &morphRect : nullptr)) { hide(); return false; }
-    if (!fresh) view_->position(area);
+    if (!fresh) {
+        view_->position(area);
+        if (!editing && !view_->dragging && view_->window)
+            SetWindowPos(view_->window, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+    }
     return true;
 }
 

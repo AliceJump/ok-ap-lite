@@ -1268,9 +1268,21 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     show(false);
     require(!FindWindowW(L"OkApTaskOptions", nullptr) && !FindWindowW(L"OkApTaskChoices", nullptr),
             "locking retained an option window");
-    const RECT locked = bounds(FindWindowW(L"OkApGameHud", nullptr));
+    const HWND lockedHud = FindWindowW(L"OkApGameHud", nullptr);
+    const RECT locked = bounds(lockedHud);
     require(std::abs(locked.left - dragged.left) <= 2 && std::abs(locked.top - dragged.top) <= 2,
             "locking lost the dragged position");
+    // A borderless-fullscreen Unity window can re-assert HWND_TOPMOST on reactivation without
+    // changing client geometry. Refreshing show(false) must lift the capsule back above it.
+    require(SetWindowPos(game, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE,
+            "could not promote borderless game to topmost");
+    show(false);
+    bool gameBehindHud = false;
+    for (HWND next = GetWindow(lockedHud, GW_HWNDNEXT); next; next = GetWindow(next, GW_HWNDNEXT)) {
+        if (next == game) { gameBehindHud = true; break; }
+    }
+    require(gameBehindHud, "locked capsule stayed buried behind topmost game when client bounds were unchanged");
+    SetWindowPos(game, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     state.overlay.hide();
     state.overlay.setPosition(state.position);
     show(true);
