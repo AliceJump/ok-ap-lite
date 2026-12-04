@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -153,7 +154,13 @@ struct Node {
 
 class WorkerPool {
   public:
-    WorkerPool() : worker_(&WorkerPool::loop, this) {}
+    WorkerPool() {
+        const unsigned hw = std::thread::hardware_concurrency();
+        numWorkers_ = static_cast<int>(std::clamp(hw ? hw : 2u, 2u, 4u)) - 1;
+        workers_.reserve(static_cast<std::size_t>(numWorkers_));
+        for (int idx = 0; idx < numWorkers_; ++idx)
+            workers_.emplace_back(&WorkerPool::loop, this, idx);
+    }
     ~WorkerPool() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -161,41 +168,39 @@ class WorkerPool {
             ++epoch_;
         }
         cv_.notify_all();
-        if (worker_.joinable())
-            worker_.join();
+        for (auto& w : workers_) {
+            if (w.joinable())
+                w.join();
+        }
     }
     WorkerPool(const WorkerPool&) = delete;
 
-    template <class Fn> void run2(int total, int minPerTask, Fn&& fn) {
-        if (total <= 1 || total < minPerTask * 2) {
+    template <class Fn> void run(int total, int minPerTask, Fn&& fn) {
+        const int threads = numWorkers_ + 1;
+        const int parts = minPerTask > 0 ? std::min(threads, total / minPerTask) : threads;
+        if (total <= 1 || parts <= 1) {
             fn(0, total);
             return;
         }
-        const int mid = total / 2;
-        Task task{fn, mid, total};
+        using FnT = std::remove_reference_t<Fn>;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            pending_ = &task;
-            done_ = false;
+            invoke_ = [](void* p, int s, int e) { (*static_cast<FnT*>(p))(s, e); };
+            ctx_ = &fn;
+            total_ = total;
+            parts_ = parts;
+            remaining_ = parts - 1;
             ++epoch_;
         }
-        cv_.notify_one();
-        fn(0, mid);
+        cv_.notify_all();
+        const int firstEnd = static_cast<int>(std::int64_t(total) / parts);
+        fn(0, firstEnd);
         std::unique_lock<std::mutex> lock(mutex_);
-        cvDone_.wait(lock, [&] { return done_; });
+        cvDone_.wait(lock, [&] { return remaining_ == 0; });
     }
 
   private:
-    struct Task {
-        void (*invoke)(void*, int, int);
-        void* ctx;
-        int start;
-        int end;
-        template <class F> Task(F& f, int a, int b)
-            : invoke([](void* p, int s, int e) { (*static_cast<F*>(p))(s, e); }), ctx(&f), start(a), end(b) {}
-    };
-
-    void loop() {
+    void loop(int workerIdx) {
         std::unique_lock<std::mutex> lock(mutex_);
         std::uint64_t seen = 0;
         for (;;) {
@@ -203,24 +208,33 @@ class WorkerPool {
             if (quit_)
                 return;
             seen = epoch_;
-            Task* task = pending_;
-            pending_ = nullptr;
+            const int partIdx = workerIdx + 1;
+            if (partIdx >= parts_)
+                continue;
+            auto inv = invoke_;
+            void* ctx = ctx_;
+            const int s = static_cast<int>((std::int64_t(partIdx) * total_) / parts_);
+            const int e = static_cast<int>((std::int64_t(partIdx + 1) * total_) / parts_);
             lock.unlock();
-            if (task)
-                task->invoke(task->ctx, task->start, task->end);
+            inv(ctx, s, e);
             lock.lock();
-            done_ = true;
-            cvDone_.notify_one();
+            if (--remaining_ == 0)
+                cvDone_.notify_one();
         }
     }
 
     std::mutex mutex_;
     std::condition_variable cv_;
     std::condition_variable cvDone_;
-    std::thread worker_;
-    Task* pending_{};
+    int numWorkers_{};
+    std::vector<std::thread> workers_;
+    void (*invoke_)(void*, int, int){};
+    void* ctx_{};
+    int total_{};
+    int parts_{};
+    int remaining_{};
     std::uint64_t epoch_{};
-    bool done_{true}, quit_{};
+    bool quit_{};
 };
 
 struct ByteReader {
@@ -250,32 +264,66 @@ void setError(char* buf, unsigned cap, const char* msg) {
     buf[n] = '\0';
 }
 
-void gemmRowQ8Range_scalar(int /*rows*/, int cols, int k, const float* a, const std::int8_t* qB, const float* scalesB,
-                           const float* bias, float* c, int rowStart, int rowEnd) {
-    for (int m = rowStart; m < rowEnd; ++m) {
-        const float* aRow = a + std::ptrdiff_t(m) * k;
-        float* cRow = c + std::ptrdiff_t(m) * cols;
-        for (int n = 0; n < cols; ++n) {
+inline float fastExp(float x) {
+    x = std::clamp(x, -87.3f, 88.3f);
+    const float z = x * 1.4426950408889634f;
+    const int ki = static_cast<int>(z >= 0.f ? z + 0.5f : z - 0.5f);
+    const float r = x - static_cast<float>(ki) * 0.6931471805599453f;
+    const float p = 1.f + r * (1.f + r * (0.5f + r * (0.16666667f + r * (0.041666668f + r * 0.0083333338f))));
+    const std::uint32_t bits = static_cast<std::uint32_t>((ki + 127) << 23);
+    float scale{};
+    std::memcpy(&scale, &bits, sizeof(scale));
+    return p * scale;
+}
+
+inline float fastErf(float x) {
+    const float ax = std::fabs(x);
+    const float t = 1.f / (1.f + 0.3275911f * ax);
+    const float p =
+        (((((1.061405429f * t - 1.453152027f) * t + 1.421413741f) * t - 0.284496736f) * t + 0.254829592f) * t);
+    const float y = 1.f - p * fastExp(-ax * ax);
+    return x < 0.f ? -y : y;
+}
+
+void gemmRowQ8Range_scalar(int rows, int cols, int k, const float* a, const std::int8_t* qB, const float* scalesB,
+                           const float* bias, float* c, int colStart, int colEnd) {
+    if (rows <= 0 || colStart >= colEnd)
+        return;
+    const int mTile = (std::ptrdiff_t(rows) * k <= 16384) ? rows : 32;
+    for (int m0 = 0; m0 < rows; m0 += mTile) {
+        const int m1 = std::min(rows, m0 + mTile);
+        for (int n = colStart; n < colEnd; ++n) {
+            const float s = scalesB[n];
+            const float bn = bias ? bias[n] : 0.f;
             const std::int8_t* bRow = qB + std::ptrdiff_t(n) * k;
-            float sum = 0.f;
-            for (int i = 0; i < k; ++i)
-                sum += aRow[i] * bRow[i];
-            cRow[n] = sum * scalesB[n] + (bias ? bias[n] : 0.f);
+            for (int m = m0; m < m1; ++m) {
+                const float* aRow = a + std::ptrdiff_t(m) * k;
+                float sum = 0.f;
+                for (int i = 0; i < k; ++i)
+                    sum += aRow[i] * bRow[i];
+                c[std::ptrdiff_t(m) * cols + n] = sum * s + bn;
+            }
         }
     }
 }
 
-void gemmRowF32Range(int /*rows*/, int cols, int k, const float* a, const float* bT, const float* bias, float* c,
-                     int rowStart, int rowEnd) {
-    for (int m = rowStart; m < rowEnd; ++m) {
-        const float* aRow = a + std::ptrdiff_t(m) * k;
-        float* cRow = c + std::ptrdiff_t(m) * cols;
-        for (int n = 0; n < cols; ++n) {
+void gemmRowF32Range(int rows, int cols, int k, const float* a, const float* bT, const float* bias, float* c,
+                     int colStart, int colEnd) {
+    if (rows <= 0 || colStart >= colEnd)
+        return;
+    const int mTile = (std::ptrdiff_t(rows) * k <= 16384) ? rows : 32;
+    for (int m0 = 0; m0 < rows; m0 += mTile) {
+        const int m1 = std::min(rows, m0 + mTile);
+        for (int n = colStart; n < colEnd; ++n) {
+            const float bn = bias ? bias[n] : 0.f;
             const float* bRow = bT + std::ptrdiff_t(n) * k;
-            float sum = 0.f;
-            for (int i = 0; i < k; ++i)
-                sum += aRow[i] * bRow[i];
-            cRow[n] = sum + (bias ? bias[n] : 0.f);
+            for (int m = m0; m < m1; ++m) {
+                const float* aRow = a + std::ptrdiff_t(m) * k;
+                float sum = 0.f;
+                for (int i = 0; i < k; ++i)
+                    sum += aRow[i] * bRow[i];
+                c[std::ptrdiff_t(m) * cols + n] = sum + bn;
+            }
         }
     }
 }
@@ -347,12 +395,38 @@ struct OkapOcrModel {
     std::vector<Tensor> values;
     std::vector<float> im2colBuf;
     std::vector<float> stripOutBuf;
+    std::vector<std::vector<float>> f32Scratch;
 
     const Tensor& tensor(std::int32_t id) const {
         return isInit[id] ? inits[id] : values[id];
     }
     bool stopped(const std::atomic<bool>* cancel) const {
         return cancel && cancel->load(std::memory_order_relaxed);
+    }
+    void allocF32(Tensor& t, std::size_t n) {
+        if (t.f32.capacity() < n && !f32Scratch.empty()) {
+            std::size_t bestIdx = f32Scratch.size();
+            std::size_t bestCap = std::numeric_limits<std::size_t>::max();
+            for (std::size_t i = 0; i < f32Scratch.size(); ++i) {
+                const std::size_t cap = f32Scratch[i].capacity();
+                if (cap >= n && cap < bestCap) {
+                    bestCap = cap;
+                    bestIdx = i;
+                }
+            }
+            if (bestIdx == f32Scratch.size())
+                bestIdx = f32Scratch.size() - 1;
+            t.f32 = std::move(f32Scratch[bestIdx]);
+            if (bestIdx + 1 != f32Scratch.size())
+                f32Scratch[bestIdx] = std::move(f32Scratch.back());
+            f32Scratch.pop_back();
+        }
+        t.f32.resize(n);
+    }
+    void recycleTensor(Tensor& t) {
+        if (t.f32.capacity() > 0 && f32Scratch.size() < 32)
+            f32Scratch.push_back(std::move(t.f32));
+        t.reset();
     }
 
     int execConv(const Node& node, const std::atomic<bool>* cancel, char* err, unsigned errCap) {
@@ -405,38 +479,58 @@ struct OkapOcrModel {
         y.dtype = kF32;
         y.storage = kStoreF32;
         y.dims = {n, oc, oh, ow};
-        y.f32.resize(static_cast<std::size_t>(n) * oc * oh * ow);
+        allocF32(y, static_cast<std::size_t>(n) * oc * oh * ow);
         const float* biasPtr = b ? b->f32.data() : nullptr;
 
         if (n == 1 && group == ic && group == oc && wc == 1) {
             // Fast path: depthwise separable Conv
             const float* wPtr = w.f32.data();
-            pool.run2(oc, 8, [&](int c0, int c1) {
-                for (int c = c0; c < c1; ++c) {
-                    if (stopped(cancel))
-                        return;
-                    const float bv = biasPtr ? biasPtr[c] : 0.f;
-                    const float* wcPtr = wPtr + std::ptrdiff_t(c) * kh * kw;
-                    const float* xcPtr = x.f32.data() + std::ptrdiff_t(c) * ih * iw;
-                    float* ycPtr = y.f32.data() + std::ptrdiff_t(c) * oh * ow;
-                    for (int oy = 0; oy < oh; ++oy) {
-                        for (int ox = 0; ox < ow; ++ox) {
-                            float acc = bv;
+            if (avx2 && sh == 1 && sw == 1 && dh == 1 && dw == 1) {
+                pool.run(oc, 4, [&](int c0, int c1) {
+                    depthwiseConvS1Range_avx2(ic, ih, iw, oh, ow, kh, kw, pt, pl, dh, dw, x.f32.data(), wPtr,
+                                              biasPtr, y.f32.data(), c0, c1);
+                });
+            } else {
+                pool.run(oc, 4, [&](int c0, int c1) {
+                    for (int c = c0; c < c1; ++c) {
+                        if (stopped(cancel))
+                            return;
+                        const float bv = biasPtr ? biasPtr[c] : 0.f;
+                        const float* wcPtr = wPtr + std::ptrdiff_t(c) * kh * kw;
+                        const float* xcPtr = x.f32.data() + std::ptrdiff_t(c) * ih * iw;
+                        float* ycPtr = y.f32.data() + std::ptrdiff_t(c) * oh * ow;
+                        for (int oy = 0; oy < oh; ++oy) {
+                            float* yRow = ycPtr + std::ptrdiff_t(oy) * ow;
+                            for (int ox = 0; ox < ow; ++ox)
+                                yRow[ox] = bv;
                             for (int ky = 0; ky < kh; ++ky) {
                                 const int iy = oy * sh - pt + ky * dh;
                                 if (iy < 0 || iy >= ih)
                                     continue;
+                                const float* xRow = xcPtr + std::ptrdiff_t(iy) * iw;
                                 for (int kx = 0; kx < kw; ++kx) {
-                                    const int ix = ox * sw - pl + kx * dw;
-                                    if (ix >= 0 && ix < iw)
-                                        acc += wcPtr[ky * kw + kx] * xcPtr[iy * iw + ix];
+                                    const int kxOff = kx * dw - pl;
+                                    const int num0 = -kxOff;
+                                    const int num1 = iw - 1 - kxOff;
+                                    const int ox0 = num0 <= 0 ? 0 : (num0 + sw - 1) / sw;
+                                    const int ox1 = num1 < 0 ? 0 : std::min(ow, num1 / sw + 1);
+                                    if (ox0 >= ox1)
+                                        continue;
+                                    const float wcVal = wcPtr[ky * kw + kx];
+                                    if (sw == 1) {
+                                        const float* xp = xRow + kxOff;
+                                        for (int ox = ox0; ox < ox1; ++ox)
+                                            yRow[ox] += wcVal * xp[ox];
+                                    } else {
+                                        for (int ox = ox0; ox < ox1; ++ox)
+                                            yRow[ox] += wcVal * xRow[ox * sw + kxOff];
+                                    }
                                 }
                             }
-                            ycPtr[oy * ow + ox] = acc;
                         }
                     }
-                }
-            });
+                });
+            }
             return stopped(cancel) ? 0 : 1;
         }
 
@@ -446,11 +540,11 @@ struct OkapOcrModel {
             const int hw = oh * ow;
             if (w.storage == kStoreQ8Row) {
                 auto fn = avx2 ? gemm1x1Q8Range_avx2 : gemm1x1Q8Range_scalar;
-                pool.run2(oc, 8, [&](int o0, int o1) {
+                pool.run(oc, 8, [&](int o0, int o1) {
                     fn(oc, hw, ic, w.qData.data(), w.qScales.data(), x.f32.data(), biasPtr, y.f32.data(), o0, o1);
                 });
             } else {
-                pool.run2(oc, 8, [&](int o0, int o1) {
+                pool.run(oc, 8, [&](int o0, int o1) {
                     gemm1x1F32Range(oc, hw, ic, w.f32.data(), x.f32.data(), biasPtr, y.f32.data(), hw, o0, o1);
                 });
             }
@@ -472,7 +566,73 @@ struct OkapOcrModel {
                 const float* gBias = biasPtr ? biasPtr + g * ocPerG : nullptr;
                 const std::ptrdiff_t wRowOff = std::ptrdiff_t(g) * ocPerG;
 
-                if (hw <= kStrip || !avx2 || w.storage != kStoreQ8Row) {
+                if (dh == 1 && dw == 1) {
+                    const int rowsPerTask = std::max(1, std::min(oh, std::max(1, kStrip / std::max(1, ow))));
+                    const int numRowTasks = (oh + rowsPerTask - 1) / rowsPerTask;
+                    const bool useQ8 = (w.storage == kStoreQ8Row);
+                    auto qFn = avx2 ? gemm1x1Q8Range_avx2 : gemm1x1Q8Range_scalar;
+                    const std::int8_t* qW = useQ8 ? (w.qData.data() + wRowOff * kDim) : nullptr;
+                    const float* sc = useQ8 ? (w.qScales.data() + wRowOff) : nullptr;
+                    const float* fW = useQ8 ? nullptr : (w.f32.data() + wRowOff * kDim);
+                    pool.run(numRowTasks, 1, [&](int t0, int t1) {
+                        static thread_local std::vector<float> tlsCol, tlsOut;
+                        for (int t = t0; t < t1; ++t) {
+                            if (stopped(cancel))
+                                break;
+                            const int oy0 = t * rowsPerTask;
+                            const int oy1 = std::min(oh, oy0 + rowsPerTask);
+                            const int rowsCnt = oy1 - oy0;
+                            const int chunk = rowsCnt * ow;
+                            tlsCol.resize(std::size_t(kDim) * chunk);
+                            for (int c = 0; c < icPerG; ++c) {
+                                const float* xCh = xGrp + std::ptrdiff_t(c) * ih * iw;
+                                for (int ky = 0; ky < kh; ++ky) {
+                                    for (int kx = 0; kx < kw; ++kx) {
+                                        const int kr = (c * kh + ky) * kw + kx;
+                                        float* dstBase = tlsCol.data() + std::ptrdiff_t(kr) * chunk;
+                                        const int kxOff = kx - pl;
+                                        const int num0 = -kxOff;
+                                        const int num1 = iw - 1 - kxOff;
+                                        const int ox0 = num0 <= 0 ? 0 : (num0 + sw - 1) / sw;
+                                        const int ox1 = num1 < 0 ? 0 : std::min(ow, num1 / sw + 1);
+                                        for (int r = 0; r < rowsCnt; ++r) {
+                                            const int iy = (oy0 + r) * sh - pt + ky;
+                                            float* dst = dstBase + std::ptrdiff_t(r) * ow;
+                                            if (iy < 0 || iy >= ih || ox0 >= ox1) {
+                                                std::fill_n(dst, ow, 0.f);
+                                                continue;
+                                            }
+                                            if (ox0 > 0)
+                                                std::fill_n(dst, ox0, 0.f);
+                                            if (ox1 < ow)
+                                                std::fill_n(dst + ox1, ow - ox1, 0.f);
+                                            const float* xRow = xCh + std::ptrdiff_t(iy) * iw;
+                                            if (sw == 1) {
+                                                std::memcpy(dst + ox0, xRow + (ox0 + kxOff),
+                                                            std::size_t(ox1 - ox0) * sizeof(float));
+                                            } else {
+                                                for (int ox = ox0; ox < ox1; ++ox)
+                                                    dst[ox] = xRow[ox * sw + kxOff];
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            tlsOut.resize(std::size_t(ocPerG) * chunk);
+                            if (useQ8) {
+                                qFn(ocPerG, chunk, kDim, qW, sc, tlsCol.data(), gBias, tlsOut.data(), 0, ocPerG);
+                            } else {
+                                gemm1x1F32Range(ocPerG, chunk, kDim, fW, tlsCol.data(), gBias, tlsOut.data(), chunk, 0,
+                                                ocPerG);
+                            }
+                            for (int o = 0; o < ocPerG; ++o) {
+                                std::memcpy(yGrp + std::ptrdiff_t(o) * hw + std::ptrdiff_t(oy0) * ow,
+                                            tlsOut.data() + std::ptrdiff_t(o) * chunk,
+                                            std::size_t(chunk) * sizeof(float));
+                            }
+                        }
+                    });
+                } else {
                     im2colBuf.resize(std::size_t(kDim) * hw);
                     for (int oy = 0; oy < oh; ++oy) {
                         if (stopped(cancel))
@@ -498,52 +658,14 @@ struct OkapOcrModel {
                         auto fn = avx2 ? gemm1x1Q8Range_avx2 : gemm1x1Q8Range_scalar;
                         const std::int8_t* qW = w.qData.data() + wRowOff * kDim;
                         const float* sc = w.qScales.data() + wRowOff;
-                        pool.run2(ocPerG, 8, [&](int o0, int o1) {
+                        pool.run(ocPerG, 8, [&](int o0, int o1) {
                             fn(ocPerG, hw, kDim, qW, sc, im2colBuf.data(), gBias, yGrp, o0, o1);
                         });
                     } else {
                         const float* fW = w.f32.data() + wRowOff * kDim;
-                        pool.run2(ocPerG, 8, [&](int o0, int o1) {
+                        pool.run(ocPerG, 8, [&](int o0, int o1) {
                             gemm1x1F32Range(ocPerG, hw, kDim, fW, im2colBuf.data(), gBias, yGrp, hw, o0, o1);
                         });
-                    }
-                } else {
-                    // Cache-resident strip im2col + Q8 AVX2 GEMM for large spatial maps
-                    im2colBuf.resize(std::size_t(kDim) * kStrip);
-                    stripOutBuf.resize(std::size_t(ocPerG) * kStrip);
-                    const std::int8_t* qW = w.qData.data() + wRowOff * kDim;
-                    const float* sc = w.qScales.data() + wRowOff;
-                    for (int p0 = 0; p0 < hw; p0 += kStrip) {
-                        if (stopped(cancel))
-                            return 0;
-                        const int chunk = std::min(kStrip, hw - p0);
-                        for (int localP = 0; localP < chunk; ++localP) {
-                            const int p = p0 + localP;
-                            const int oy = p / ow;
-                            const int ox = p - oy * ow;
-                            int kr = 0;
-                            for (int c = 0; c < icPerG; ++c) {
-                                const float* xc = xGrp + std::ptrdiff_t(c) * ih * iw;
-                                for (int ky = 0; ky < kh; ++ky) {
-                                    const int iy = oy * sh - pt + ky * dh;
-                                    for (int kx = 0; kx < kw; ++kx) {
-                                        const int ix = ox * sw - pl + kx * dw;
-                                        im2colBuf[std::ptrdiff_t(kr) * chunk + localP] =
-                                            (iy >= 0 && iy < ih && ix >= 0 && ix < iw) ? xc[iy * iw + ix] : 0.f;
-                                        ++kr;
-                                    }
-                                }
-                            }
-                        }
-                        pool.run2(ocPerG, 8, [&](int o0, int o1) {
-                            gemm1x1Q8Range_avx2(ocPerG, chunk, kDim, qW, sc, im2colBuf.data(), gBias,
-                                                stripOutBuf.data(), o0, o1);
-                        });
-                        for (int o = 0; o < ocPerG; ++o) {
-                            std::memcpy(yGrp + std::ptrdiff_t(o) * hw + p0,
-                                        stripOutBuf.data() + std::ptrdiff_t(o) * chunk,
-                                        static_cast<std::size_t>(chunk) * sizeof(float));
-                        }
                     }
                 }
             }
@@ -581,44 +703,65 @@ struct OkapOcrModel {
         y.dtype = kF32;
         y.storage = kStoreF32;
         y.dims = {n, oc, oh, ow};
-        y.f32.resize(static_cast<std::size_t>(n) * oc * oh * ow);
+        allocF32(y, static_cast<std::size_t>(n) * oc * oh * ow);
+        const int icPerG = ic / group;
+        const int ocPerG = oc / group;
+        const bool fast2x2 =
+            (sh == 2 && sw == 2 && dh == 1 && dw == 1 && kh == 2 && kw == 2 && pt == 0 && pl == 0 && oh >= ih * 2 &&
+             ow >= iw * 2);
         for (int batch = 0; batch < n; ++batch) {
-            for (int c = 0; c < oc; ++c) {
-                const float bv = b ? b->f32[c] : 0.f;
-                std::fill_n(y.f32.data() + (std::ptrdiff_t(batch) * oc + c) * oh * ow, oh * ow, bv);
-            }
-            const int icPerG = ic / group;
-            const int ocPerG = oc / group;
             for (int g = 0; g < group; ++g) {
-                for (int icIdx = 0; icIdx < icPerG; ++icIdx) {
-                    if (stopped(cancel))
-                        return 0;
-                    const int cIn = g * icPerG + icIdx;
-                    const float* xPtr = x.f32.data() + (std::ptrdiff_t(batch) * ic + cIn) * ih * iw;
-                    for (int ocIdx = 0; ocIdx < ocPerG; ++ocIdx) {
+                pool.run(ocPerG, 1, [&](int o0, int o1) {
+                    for (int ocIdx = o0; ocIdx < o1; ++ocIdx) {
+                        if (stopped(cancel))
+                            break;
                         const int cOut = g * ocPerG + ocIdx;
-                        const float* wPtr = w.f32.data() + (std::ptrdiff_t(cIn) * ocPerG + ocIdx) * kh * kw;
                         float* yPtr = y.f32.data() + (std::ptrdiff_t(batch) * oc + cOut) * oh * ow;
-                        for (int iy = 0; iy < ih; ++iy) {
-                            for (int ix = 0; ix < iw; ++ix) {
-                                const float xv = xPtr[iy * iw + ix];
-                                for (int ky = 0; ky < kh; ++ky) {
-                                    const int oy = iy * sh - pt + ky * dh;
-                                    if (oy < 0 || oy >= oh)
-                                        continue;
-                                    for (int kx = 0; kx < kw; ++kx) {
-                                        const int ox = ix * sw - pl + kx * dw;
-                                        if (ox >= 0 && ox < ow)
-                                            yPtr[oy * ow + ox] += xv * wPtr[ky * kw + kx];
+                        std::fill_n(yPtr, std::size_t(oh) * ow, b ? b->f32[cOut] : 0.f);
+                        for (int icIdx = 0; icIdx < icPerG; ++icIdx) {
+                            const int cIn = g * icPerG + icIdx;
+                            const float* xPtr = x.f32.data() + (std::ptrdiff_t(batch) * ic + cIn) * ih * iw;
+                            const float* wPtr = w.f32.data() + (std::ptrdiff_t(cIn) * ocPerG + ocIdx) * kh * kw;
+                            if (fast2x2) {
+                                const float w00 = wPtr[0], w01 = wPtr[1], w10 = wPtr[2], w11 = wPtr[3];
+                                for (int iy = 0; iy < ih; ++iy) {
+                                    const float* xRow = xPtr + std::ptrdiff_t(iy) * iw;
+                                    float* yRow0 = yPtr + std::ptrdiff_t(iy * 2) * ow;
+                                    float* yRow1 = yRow0 + ow;
+                                    for (int ix = 0; ix < iw; ++ix) {
+                                        const float xv = xRow[ix];
+                                        yRow0[ix * 2] += xv * w00;
+                                        yRow0[ix * 2 + 1] += xv * w01;
+                                        yRow1[ix * 2] += xv * w10;
+                                        yRow1[ix * 2 + 1] += xv * w11;
+                                    }
+                                }
+                            } else {
+                                for (int iy = 0; iy < ih; ++iy) {
+                                    const float* xRow = xPtr + std::ptrdiff_t(iy) * iw;
+                                    for (int ky = 0; ky < kh; ++ky) {
+                                        const int oy = iy * sh - pt + ky * dh;
+                                        if (oy < 0 || oy >= oh)
+                                            continue;
+                                        float* yRow = yPtr + std::ptrdiff_t(oy) * ow;
+                                        for (int kx = 0; kx < kw; ++kx) {
+                                            const float wVal = wPtr[ky * kw + kx];
+                                            const int oxOff = kx * dw - pl;
+                                            for (int ix = 0; ix < iw; ++ix) {
+                                                const int ox = ix * sw + oxOff;
+                                                if (ox >= 0 && ox < ow)
+                                                    yRow[ox] += xRow[ix] * wVal;
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
+                });
             }
         }
-        return 1;
+        return stopped(cancel) ? 0 : 1;
     }
 
     int execPool(const Node& node, bool isMax, char* err, unsigned errCap) {
@@ -663,46 +806,49 @@ struct OkapOcrModel {
         y.dtype = kF32;
         y.storage = kStoreF32;
         y.dims = {n, c, oh, ow};
-        y.f32.resize(static_cast<std::size_t>(n) * c * oh * ow);
+        allocF32(y, static_cast<std::size_t>(n) * c * oh * ow);
+        const int minCh = (oh * ow >= 256) ? 4 : (c + 1);
         for (int b = 0; b < n; ++b) {
-            for (int ch = 0; ch < c; ++ch) {
-                const float* xp = x.f32.data() + (std::ptrdiff_t(b) * c + ch) * ih * iw;
-                float* yp = y.f32.data() + (std::ptrdiff_t(b) * c + ch) * oh * ow;
-                for (int oy = 0; oy < oh; ++oy) {
-                    for (int ox = 0; ox < ow; ++ox) {
-                        if (isMax) {
-                            float best = -std::numeric_limits<float>::infinity();
-                            for (int ky = 0; ky < kh; ++ky) {
-                                const int iy = oy * sh - pt + ky;
-                                if (iy < 0 || iy >= ih)
-                                    continue;
-                                for (int kx = 0; kx < kw; ++kx) {
-                                    const int ix = ox * sw - pl + kx;
-                                    if (ix >= 0 && ix < iw)
-                                        best = std::max(best, xp[iy * iw + ix]);
-                                }
-                            }
-                            yp[oy * ow + ox] = best;
-                        } else {
-                            float sum = 0.f;
-                            int cnt = 0;
-                            for (int ky = 0; ky < kh; ++ky) {
-                                const int iy = oy * sh - pt + ky;
-                                for (int kx = 0; kx < kw; ++kx) {
-                                    const int ix = ox * sw - pl + kx;
-                                    if (iy >= 0 && iy < ih && ix >= 0 && ix < iw) {
-                                        sum += xp[iy * iw + ix];
-                                        ++cnt;
-                                    } else if (countIncludePad) {
-                                        ++cnt;
+            pool.run(c, minCh, [&](int c0, int c1) {
+                for (int ch = c0; ch < c1; ++ch) {
+                    const float* xp = x.f32.data() + (std::ptrdiff_t(b) * c + ch) * ih * iw;
+                    float* yp = y.f32.data() + (std::ptrdiff_t(b) * c + ch) * oh * ow;
+                    for (int oy = 0; oy < oh; ++oy) {
+                        for (int ox = 0; ox < ow; ++ox) {
+                            if (isMax) {
+                                float best = -std::numeric_limits<float>::infinity();
+                                for (int ky = 0; ky < kh; ++ky) {
+                                    const int iy = oy * sh - pt + ky;
+                                    if (iy < 0 || iy >= ih)
+                                        continue;
+                                    for (int kx = 0; kx < kw; ++kx) {
+                                        const int ix = ox * sw - pl + kx;
+                                        if (ix >= 0 && ix < iw)
+                                            best = std::max(best, xp[iy * iw + ix]);
                                     }
                                 }
+                                yp[oy * ow + ox] = best;
+                            } else {
+                                float sum = 0.f;
+                                int cnt = 0;
+                                for (int ky = 0; ky < kh; ++ky) {
+                                    const int iy = oy * sh - pt + ky;
+                                    for (int kx = 0; kx < kw; ++kx) {
+                                        const int ix = ox * sw - pl + kx;
+                                        if (iy >= 0 && iy < ih && ix >= 0 && ix < iw) {
+                                            sum += xp[iy * iw + ix];
+                                            ++cnt;
+                                        } else if (countIncludePad) {
+                                            ++cnt;
+                                        }
+                                    }
+                                }
+                                yp[oy * ow + ox] = cnt > 0 ? sum / cnt : 0.f;
                             }
-                            yp[oy * ow + ox] = cnt > 0 ? sum / cnt : 0.f;
                         }
                     }
                 }
-            }
+            });
         }
         return 1;
     }
@@ -729,16 +875,19 @@ struct OkapOcrModel {
         y.storage = kStoreF32;
         y.dims = a.dims;
         y.dims.back() = n;
-        y.f32.resize(static_cast<std::size_t>(rows) * n);
+        allocF32(y, static_cast<std::size_t>(rows) * n);
         const float* biasPtr = bias ? bias->f32.data() : nullptr;
+        const int nBlocks = (n + 3) / 4;
         if (b.storage == kStoreQ8Row) {
             auto fn = avx2 ? gemmRowQ8Range_avx2 : gemmRowQ8Range_scalar;
-            pool.run2(rows, 16, [&](int r0, int r1) {
-                fn(rows, n, k, a.f32.data(), b.qData.data(), b.qScales.data(), biasPtr, y.f32.data(), r0, r1);
+            pool.run(nBlocks, 8, [&](int b0, int b1) {
+                fn(rows, n, k, a.f32.data(), b.qData.data(), b.qScales.data(), biasPtr, y.f32.data(), b0 * 4,
+                   std::min(n, b1 * 4));
             });
         } else {
-            pool.run2(rows, 16, [&](int r0, int r1) {
-                gemmRowF32Range(rows, n, k, a.f32.data(), b.f32.data(), biasPtr, y.f32.data(), r0, r1);
+            pool.run(nBlocks, 8, [&](int b0, int b1) {
+                gemmRowF32Range(rows, n, k, a.f32.data(), b.f32.data(), biasPtr, y.f32.data(), b0 * 4,
+                                std::min(n, b1 * 4));
             });
         }
         return stopped(cancel) ? 0 : 1;
@@ -783,7 +932,7 @@ struct OkapOcrModel {
         y.dtype = kF32;
         y.storage = kStoreF32;
         y.dims = outDims;
-        y.f32.resize(elementCount(outDims));
+        allocF32(y, elementCount(outDims));
 
         std::size_t batches = 1;
         for (int i = 0; i < outRank - 2; ++i)
@@ -808,9 +957,56 @@ struct OkapOcrModel {
             const float* ap = a.f32.data() + aIdx * aMatSize;
             const float* bp = b.f32.data() + bIdx * bMatSize;
             float* cp = y.f32.data() + idx * cMatSize;
-            pool.run2(m, 16, [&](int r0, int r1) { fn(m, n, k, ap, bp, cp, r0, r1); });
+            pool.run(m, 16, [&](int r0, int r1) { fn(m, n, k, ap, bp, cp, r0, r1); });
         }
         return 1;
+    }
+
+    template <class Fn>
+    static void evalBinary4D(const std::size_t od[4], const std::size_t as[4], const std::size_t bs[4],
+                             const float* ap0, const float* bp0, float* yp0, Fn fn) {
+        const std::size_t d0 = od[0], d1 = od[1], d2 = od[2], d3 = od[3];
+        if (as[3] == 1 && bs[3] == 1) {
+            for (std::size_t i0 = 0; i0 < d0; ++i0)
+                for (std::size_t i1 = 0; i1 < d1; ++i1)
+                    for (std::size_t i2 = 0; i2 < d2; ++i2) {
+                        const float* ap = ap0 + i0 * as[0] + i1 * as[1] + i2 * as[2];
+                        const float* bp = bp0 + i0 * bs[0] + i1 * bs[1] + i2 * bs[2];
+                        float* yp = yp0 + ((i0 * d1 + i1) * d2 + i2) * d3;
+                        for (std::size_t i3 = 0; i3 < d3; ++i3)
+                            yp[i3] = fn(ap[i3], bp[i3]);
+                    }
+        } else if (as[3] == 1 && bs[3] == 0) {
+            for (std::size_t i0 = 0; i0 < d0; ++i0)
+                for (std::size_t i1 = 0; i1 < d1; ++i1)
+                    for (std::size_t i2 = 0; i2 < d2; ++i2) {
+                        const float* ap = ap0 + i0 * as[0] + i1 * as[1] + i2 * as[2];
+                        const float bv = bp0[i0 * bs[0] + i1 * bs[1] + i2 * bs[2]];
+                        float* yp = yp0 + ((i0 * d1 + i1) * d2 + i2) * d3;
+                        for (std::size_t i3 = 0; i3 < d3; ++i3)
+                            yp[i3] = fn(ap[i3], bv);
+                    }
+        } else if (as[3] == 0 && bs[3] == 1) {
+            for (std::size_t i0 = 0; i0 < d0; ++i0)
+                for (std::size_t i1 = 0; i1 < d1; ++i1)
+                    for (std::size_t i2 = 0; i2 < d2; ++i2) {
+                        const float av = ap0[i0 * as[0] + i1 * as[1] + i2 * as[2]];
+                        const float* bp = bp0 + i0 * bs[0] + i1 * bs[1] + i2 * bs[2];
+                        float* yp = yp0 + ((i0 * d1 + i1) * d2 + i2) * d3;
+                        for (std::size_t i3 = 0; i3 < d3; ++i3)
+                            yp[i3] = fn(av, bp[i3]);
+                    }
+        } else {
+            for (std::size_t i0 = 0; i0 < d0; ++i0)
+                for (std::size_t i1 = 0; i1 < d1; ++i1)
+                    for (std::size_t i2 = 0; i2 < d2; ++i2) {
+                        const float* ap = ap0 + i0 * as[0] + i1 * as[1] + i2 * as[2];
+                        const float* bp = bp0 + i0 * bs[0] + i1 * bs[1] + i2 * bs[2];
+                        float* yp = yp0 + ((i0 * d1 + i1) * d2 + i2) * d3;
+                        for (std::size_t i3 = 0; i3 < d3; ++i3)
+                            yp[i3] = fn(ap[i3 * as[3]], bp[i3 * bs[3]]);
+                    }
+        }
     }
 
     int execBinary(const Node& node, Opcode op, char* err, unsigned errCap) {
@@ -865,7 +1061,7 @@ struct OkapOcrModel {
             return 1;
         }
 
-        y.f32.resize(total);
+        allocF32(y, total);
         // Fast path: identical shapes
         if (aDims == bDims) {
             const float* ap = a.f32.data();
@@ -888,6 +1084,29 @@ struct OkapOcrModel {
             else if (op == kOpMul) { for (std::size_t i = 0; i < total; ++i) yp[i] = ap[i] * bv; }
             else if (op == kOpDiv) { for (std::size_t i = 0; i < total; ++i) yp[i] = ap[i] / bv; }
             else { for (std::size_t i = 0; i < total; ++i) yp[i] = std::pow(ap[i], bv); }
+            return 1;
+        }
+        if (rank <= 4) {
+            std::size_t od[4]{1, 1, 1, 1}, as[4]{0, 0, 0, 0}, bs[4]{0, 0, 0, 0};
+            std::size_t sa = 1, sb = 1;
+            for (int i = 3; i >= 0; --i) {
+                const int ri = i - (4 - rank);
+                const std::size_t ad = ri >= 0 ? static_cast<std::size_t>(aDims[ri]) : 1;
+                const std::size_t bd = ri >= 0 ? static_cast<std::size_t>(bDims[ri]) : 1;
+                od[i] = ri >= 0 ? static_cast<std::size_t>(outDims[ri]) : 1;
+                as[i] = (ad == 1) ? 0 : sa;
+                bs[i] = (bd == 1) ? 0 : sb;
+                sa *= ad;
+                sb *= bd;
+            }
+            const float* ap = a.f32.data();
+            const float* bp = b.f32.data();
+            float* yp = y.f32.data();
+            if (op == kOpAdd) evalBinary4D(od, as, bs, ap, bp, yp, [](float x, float z) { return x + z; });
+            else if (op == kOpSub) evalBinary4D(od, as, bs, ap, bp, yp, [](float x, float z) { return x - z; });
+            else if (op == kOpMul) evalBinary4D(od, as, bs, ap, bp, yp, [](float x, float z) { return x * z; });
+            else if (op == kOpDiv) evalBinary4D(od, as, bs, ap, bp, yp, [](float x, float z) { return x / z; });
+            else evalBinary4D(od, as, bs, ap, bp, yp, [](float x, float z) { return std::pow(x, z); });
             return 1;
         }
         std::vector<std::size_t> aStr(rank, 0), bStr(rank, 0);
@@ -917,7 +1136,7 @@ struct OkapOcrModel {
         return 1;
     }
 
-    int execNode(const Node& node, const std::atomic<bool>* cancel, char* err, unsigned errCap) {
+    int execNode(int nodeIdx, const Node& node, const std::atomic<bool>* cancel, char* err, unsigned errCap) {
         switch (node.opcode) {
         case kOpConv:
             return execConv(node, cancel, err, errCap);
@@ -939,7 +1158,7 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = {n, c, 1, 1};
-            y.f32.resize(static_cast<std::size_t>(n) * c);
+            allocF32(y, static_cast<std::size_t>(n) * c);
             const float inv = hw > 0 ? 1.f / hw : 0.f;
             for (int i = 0; i < n * c; ++i) {
                 const float* p = x.f32.data() + std::ptrdiff_t(i) * hw;
@@ -975,7 +1194,7 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = {n, c, oh, ow};
-            y.f32.resize(static_cast<std::size_t>(n) * c * oh * ow);
+            allocF32(y, static_cast<std::size_t>(n) * c * oh * ow);
             for (int b = 0; b < n * c; ++b) {
                 const float* xp = x.f32.data() + std::ptrdiff_t(b) * ih * iw;
                 float* yp = y.f32.data() + std::ptrdiff_t(b) * oh * ow;
@@ -1005,7 +1224,7 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = x.dims;
-            y.f32.resize(x.f32.size());
+            allocF32(y, x.f32.size());
             for (std::size_t i = 0; i < x.f32.size(); ++i)
                 y.f32[i] = x.f32[i] > 0.f ? x.f32[i] : 0.f;
             return 1;
@@ -1016,9 +1235,12 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = x.dims;
-            y.f32.resize(x.f32.size());
-            for (std::size_t i = 0; i < x.f32.size(); ++i)
-                y.f32[i] = 1.f / (1.f + std::exp(-x.f32[i]));
+            allocF32(y, x.f32.size());
+            const std::size_t n = x.f32.size();
+            const float* xp = x.f32.data();
+            float* yp = y.f32.data();
+            for (std::size_t i = 0; i < n; ++i)
+                yp[i] = 1.f / (1.f + fastExp(-xp[i]));
             return 1;
         }
         case kOpHardSigmoid: {
@@ -1029,7 +1251,7 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = x.dims;
-            y.f32.resize(x.f32.size());
+            allocF32(y, x.f32.size());
             for (std::size_t i = 0; i < x.f32.size(); ++i)
                 y.f32[i] = std::min(1.f, std::max(0.f, alpha * x.f32[i] + beta));
             return 1;
@@ -1040,7 +1262,7 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = x.dims;
-            y.f32.resize(x.f32.size());
+            allocF32(y, x.f32.size());
             for (std::size_t i = 0; i < x.f32.size(); ++i)
                 y.f32[i] = std::sqrt(x.f32[i]);
             return 1;
@@ -1051,9 +1273,14 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = x.dims;
-            y.f32.resize(x.f32.size());
-            for (std::size_t i = 0; i < x.f32.size(); ++i)
-                y.f32[i] = std::erff(x.f32[i]);
+            allocF32(y, x.f32.size());
+            const std::size_t n = x.f32.size();
+            const float* xp = x.f32.data();
+            float* yp = y.f32.data();
+            pool.run(static_cast<int>(n), 16384, [&](int i0, int i1) {
+                for (int i = i0; i < i1; ++i)
+                    yp[i] = fastErf(xp[i]);
+            });
             return 1;
         }
         case kOpReduceMean: {
@@ -1090,23 +1317,61 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = outDims;
-            y.f32.assign(elementCount(keptDims), 0.f);
-            std::vector<std::size_t> outStr(rank, 0);
-            std::size_t s = 1;
-            for (int i = rank - 1; i >= 0; --i) {
-                outStr[i] = reduce[i] ? 0 : s;
-                s *= static_cast<std::size_t>(keptDims[i]);
-            }
-            const std::size_t inTotal = x.f32.size();
-            for (std::size_t idx = 0; idx < inTotal; ++idx) {
-                std::size_t rem = idx, oi = 0;
-                for (int i = rank - 1; i >= 0; --i) {
-                    const std::size_t d = static_cast<std::size_t>(x.dims[i]);
-                    const std::size_t c = rem % d;
-                    rem /= d;
-                    oi += c * outStr[i];
+            const std::size_t outTotal = elementCount(keptDims);
+            allocF32(y, outTotal);
+            std::fill_n(y.f32.data(), outTotal, 0.f);
+            if (rank >= 1 && rank <= 4) {
+                std::size_t id[4]{1, 1, 1, 1}, ost[4]{0, 0, 0, 0};
+                std::size_t s4 = 1;
+                for (int i = 3; i >= 0; --i) {
+                    const int ri = i - (4 - rank);
+                    if (ri >= 0) {
+                        id[i] = static_cast<std::size_t>(x.dims[ri]);
+                        ost[i] = reduce[ri] ? 0 : s4;
+                        if (!reduce[ri])
+                            s4 *= id[i];
+                    }
                 }
-                y.f32[oi] += x.f32[idx];
+                const float* xp0 = x.f32.data();
+                float* yp0 = y.f32.data();
+                if (ost[3] == 0) {
+                    for (std::size_t i0 = 0; i0 < id[0]; ++i0)
+                        for (std::size_t i1 = 0; i1 < id[1]; ++i1)
+                            for (std::size_t i2 = 0; i2 < id[2]; ++i2) {
+                                const float* xp = xp0 + ((i0 * id[1] + i1) * id[2] + i2) * id[3];
+                                float acc = 0.f;
+                                for (std::size_t i3 = 0; i3 < id[3]; ++i3)
+                                    acc += xp[i3];
+                                yp0[i0 * ost[0] + i1 * ost[1] + i2 * ost[2]] += acc;
+                            }
+                } else {
+                    for (std::size_t i0 = 0; i0 < id[0]; ++i0)
+                        for (std::size_t i1 = 0; i1 < id[1]; ++i1)
+                            for (std::size_t i2 = 0; i2 < id[2]; ++i2) {
+                                const float* xp = xp0 + ((i0 * id[1] + i1) * id[2] + i2) * id[3];
+                                float* yp = yp0 + i0 * ost[0] + i1 * ost[1] + i2 * ost[2];
+                                for (std::size_t i3 = 0; i3 < id[3]; ++i3)
+                                    yp[i3] += xp[i3];
+                            }
+                }
+            } else {
+                std::vector<std::size_t> outStr(rank, 0);
+                std::size_t s = 1;
+                for (int i = rank - 1; i >= 0; --i) {
+                    outStr[i] = reduce[i] ? 0 : s;
+                    s *= static_cast<std::size_t>(keptDims[i]);
+                }
+                const std::size_t inTotal = x.f32.size();
+                for (std::size_t idx = 0; idx < inTotal; ++idx) {
+                    std::size_t rem = idx, oi = 0;
+                    for (int i = rank - 1; i >= 0; --i) {
+                        const std::size_t d = static_cast<std::size_t>(x.dims[i]);
+                        const std::size_t c = rem % d;
+                        rem /= d;
+                        oi += c * outStr[i];
+                    }
+                    y.f32[oi] += x.f32[idx];
+                }
             }
             const float inv = reduceCount > 0 ? 1.f / reduceCount : 0.f;
             for (float& v : y.f32)
@@ -1133,22 +1398,45 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = x.dims;
-            y.f32.resize(x.f32.size());
-            for (std::size_t o = 0; o < outer; ++o) {
-                for (std::size_t in = 0; in < inner; ++in) {
-                    const std::size_t base = o * dim * inner + in;
-                    float mx = -std::numeric_limits<float>::infinity();
-                    for (std::size_t d = 0; d < dim; ++d)
-                        mx = std::max(mx, x.f32[base + d * inner]);
-                    float sum = 0.f;
-                    for (std::size_t d = 0; d < dim; ++d) {
-                        const float e = std::exp(x.f32[base + d * inner] - mx);
-                        y.f32[base + d * inner] = e;
-                        sum += e;
+            allocF32(y, x.f32.size());
+            if (inner == 1) {
+                const float* xp0 = x.f32.data();
+                float* yp0 = y.f32.data();
+                pool.run(static_cast<int>(outer), 4, [&](int o0, int o1) {
+                    for (int o = o0; o < o1; ++o) {
+                        const float* xRow = xp0 + std::ptrdiff_t(o) * dim;
+                        float* yRow = yp0 + std::ptrdiff_t(o) * dim;
+                        float mx = -std::numeric_limits<float>::infinity();
+                        for (std::size_t d = 0; d < dim; ++d)
+                            mx = std::max(mx, xRow[d]);
+                        float sum = 0.f;
+                        for (std::size_t d = 0; d < dim; ++d) {
+                            const float e = fastExp(xRow[d] - mx);
+                            yRow[d] = e;
+                            sum += e;
+                        }
+                        const float inv = 1.f / sum;
+                        for (std::size_t d = 0; d < dim; ++d)
+                            yRow[d] *= inv;
                     }
-                    const float inv = 1.f / sum;
-                    for (std::size_t d = 0; d < dim; ++d)
-                        y.f32[base + d * inner] *= inv;
+                });
+            } else {
+                for (std::size_t o = 0; o < outer; ++o) {
+                    for (std::size_t in = 0; in < inner; ++in) {
+                        const std::size_t base = o * dim * inner + in;
+                        float mx = -std::numeric_limits<float>::infinity();
+                        for (std::size_t d = 0; d < dim; ++d)
+                            mx = std::max(mx, x.f32[base + d * inner]);
+                        float sum = 0.f;
+                        for (std::size_t d = 0; d < dim; ++d) {
+                            const float e = fastExp(x.f32[base + d * inner] - mx);
+                            y.f32[base + d * inner] = e;
+                            sum += e;
+                        }
+                        const float inv = 1.f / sum;
+                        for (std::size_t d = 0; d < dim; ++d)
+                            y.f32[base + d * inner] *= inv;
+                    }
                 }
             }
             return 1;
@@ -1186,7 +1474,7 @@ struct OkapOcrModel {
                     }
                 }
             } else {
-                y.f32.resize(total);
+                allocF32(y, total);
                 for (std::size_t o = 0; o < outer; ++o) {
                     std::size_t axOff = 0;
                     for (auto tid : node.inputs) {
@@ -1201,7 +1489,8 @@ struct OkapOcrModel {
             return 1;
         }
         case kOpReshape: {
-            const Tensor& x = tensor(node.inputs[0]);
+            const int inId = node.inputs[0];
+            const Tensor& x = tensor(inId);
             const Tensor& s = tensor(node.inputs[1]);
             const bool allowZero = !node.ints.empty() && node.ints[0] != 0;
             std::vector<std::int64_t> outDims = s.i64;
@@ -1223,10 +1512,15 @@ struct OkapOcrModel {
             y.dtype = x.dtype;
             y.storage = x.storage;
             y.dims = std::move(outDims);
-            if (x.dtype == kI64)
+            if (x.dtype == kI64) {
                 y.i64 = x.i64;
-            else
-                y.f32 = x.f32;
+            } else if (inId >= 0 && !isInit[inId] && lastUse[inId] == nodeIdx &&
+                       inId != static_cast<int>(node.outputs[0])) {
+                y.f32 = std::move(values[inId].f32);
+            } else {
+                allocF32(y, x.f32.size());
+                std::memcpy(y.f32.data(), x.f32.data(), x.f32.size() * sizeof(float));
+            }
             return 1;
         }
         case kOpTranspose: {
@@ -1248,7 +1542,7 @@ struct OkapOcrModel {
             y.storage = kStoreF32;
             y.dims = outDims;
             const std::size_t total = x.f32.size();
-            y.f32.resize(total);
+            allocF32(y, total);
             if (rank == 4 && perm[0] == 0) {
                 const int d0 = static_cast<int>(outDims[0]), d1 = static_cast<int>(outDims[1]),
                           d2 = static_cast<int>(outDims[2]), d3 = static_cast<int>(outDims[3]);
@@ -1276,7 +1570,8 @@ struct OkapOcrModel {
             return 1;
         }
         case kOpSqueeze: {
-            const Tensor& x = tensor(node.inputs[0]);
+            const int inId = node.inputs[0];
+            const Tensor& x = tensor(inId);
             const int rank = static_cast<int>(x.dims.size());
             std::vector<bool> drop(rank, false);
             const auto& axes = (node.inputs.size() >= 2 && node.inputs[1] >= 0) ? tensor(node.inputs[1]).i64 : node.ints;
@@ -1300,14 +1595,20 @@ struct OkapOcrModel {
             for (int i = 0; i < rank; ++i)
                 if (!drop[i])
                     y.dims.push_back(x.dims[i]);
-            if (x.dtype == kI64)
+            if (x.dtype == kI64) {
                 y.i64 = x.i64;
-            else
-                y.f32 = x.f32;
+            } else if (inId >= 0 && !isInit[inId] && lastUse[inId] == nodeIdx &&
+                       inId != static_cast<int>(node.outputs[0])) {
+                y.f32 = std::move(values[inId].f32);
+            } else {
+                allocF32(y, x.f32.size());
+                std::memcpy(y.f32.data(), x.f32.data(), x.f32.size() * sizeof(float));
+            }
             return 1;
         }
         case kOpUnsqueeze: {
-            const Tensor& x = tensor(node.inputs[0]);
+            const int inId = node.inputs[0];
+            const Tensor& x = tensor(inId);
             const auto& axes = (node.inputs.size() >= 2 && node.inputs[1] >= 0) ? tensor(node.inputs[1]).i64 : node.ints;
             const int outRank = static_cast<int>(x.dims.size() + axes.size());
             std::vector<bool> insert(outRank, false);
@@ -1328,10 +1629,15 @@ struct OkapOcrModel {
             std::size_t xi = 0;
             for (int i = 0; i < outRank; ++i)
                 y.dims[i] = insert[i] ? 1 : x.dims[xi++];
-            if (x.dtype == kI64)
+            if (x.dtype == kI64) {
                 y.i64 = x.i64;
-            else
-                y.f32 = x.f32;
+            } else if (inId >= 0 && !isInit[inId] && lastUse[inId] == nodeIdx &&
+                       inId != static_cast<int>(node.outputs[0])) {
+                y.f32 = std::move(values[inId].f32);
+            } else {
+                allocF32(y, x.f32.size());
+                std::memcpy(y.f32.data(), x.f32.data(), x.f32.size() * sizeof(float));
+            }
             return 1;
         }
         case kOpSlice: {
@@ -1381,7 +1687,7 @@ struct OkapOcrModel {
             if (x.dtype == kI64)
                 y.i64.resize(total);
             else
-                y.f32.resize(total);
+                allocF32(y, total);
             for (std::size_t idx = 0; idx < total; ++idx) {
                 std::size_t rem = idx, ii = 0;
                 for (int i = rank - 1; i >= 0; --i) {
@@ -1420,7 +1726,7 @@ struct OkapOcrModel {
             y.dtype = kF32;
             y.storage = kStoreF32;
             y.dims = x.dims;
-            y.f32.resize(x.f32.size());
+            allocF32(y, x.f32.size());
             for (int b = 0; b < n; ++b) {
                 for (int ch = 0; ch < c; ++ch) {
                     const float sc = gamma.f32[ch] / std::sqrt(var.f32[ch] + eps);
@@ -1591,26 +1897,27 @@ OKAP_OCR_API int okap_ocr_run(OkapOcrModel* model, const float* input, int n, in
         model->values.resize(model->numTensors);
         for (std::uint32_t i = 0; i < model->numTensors; ++i) {
             if (!model->isInit[i])
-                model->values[i].reset();
+                model->recycleTensor(model->values[i]);
         }
         Tensor& in = model->values[model->inputId];
         in.dtype = kF32;
         in.storage = kStoreF32;
         in.dims = {n, c, h, w};
         const std::size_t inCount = static_cast<std::size_t>(n) * c * h * w;
-        in.f32.assign(input, input + inCount);
+        model->allocF32(in, inCount);
+        std::memcpy(in.f32.data(), input, inCount * sizeof(float));
 
         const int totalNodes = static_cast<int>(model->nodes.size());
         for (int ni = 0; ni < totalNodes; ++ni) {
             if (model->stopped(cancel))
                 return 0;
             const Node& node = model->nodes[ni];
-            const int rc = model->execNode(node, cancel, error, errorCapacity);
+            const int rc = model->execNode(ni, node, cancel, error, errorCapacity);
             if (rc <= 0)
                 return rc;
             for (const auto inp : node.inputs) {
                 if (inp >= 0 && !model->isInit[inp] && model->lastUse[inp] == ni)
-                    model->values[inp].reset();
+                    model->recycleTensor(model->values[inp]);
             }
         }
         if (model->stopped(cancel))
@@ -1625,6 +1932,14 @@ OKAP_OCR_API int okap_ocr_run(OkapOcrModel* model, const float* input, int n, in
         *outRank = static_cast<int>(out.dims.size());
         for (std::size_t i = 0; i < out.dims.size(); ++i)
             outDims[i] = out.dims[i];
+        for (std::uint32_t i = 0; i < model->numTensors; ++i) {
+            if (!model->isInit[i])
+                model->recycleTensor(model->values[i]);
+        }
+        model->f32Scratch.erase(
+            std::remove_if(model->f32Scratch.begin(), model->f32Scratch.end(),
+                           [](const std::vector<float>& buf) { return buf.capacity() > 524288; }),
+            model->f32Scratch.end());
         return 1;
     } catch (const std::exception& ex) {
         setError(error, errorCapacity, ex.what());

@@ -1,4 +1,5 @@
 #include "okap_ocr_simd.h"
+#include <algorithm>
 #include <cstddef>
 #include <immintrin.h>
 
@@ -14,136 +15,213 @@ inline float hsum256(__m256 v) {
     return _mm_cvtss_f32(sum);
 }
 
-inline void dequant_row_8(__m256 scale, const std::int8_t* src, __m256& v) {
-    __m128i q8 = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(src));
-    __m256i i32 = _mm256_cvtepi8_epi32(q8);
-    v = _mm256_mul_ps(_mm256_cvtepi32_ps(i32), scale);
-}
-
 } // namespace
 
-void gemmRowQ8Range_avx2(int /*rows*/, int cols, int k, const float* a, const std::int8_t* qB, const float* scalesB,
-                         const float* bias, float* c, int rowStart, int rowEnd) {
-    for (int m = rowStart; m < rowEnd; ++m) {
-        const float* aRow = a + std::ptrdiff_t(m) * k;
-        float* cRow = c + std::ptrdiff_t(m) * cols;
-        int n = 0;
-        for (; n + 3 < cols; n += 4) {
+void gemmRowQ8Range_avx2(int rows, int cols, int k, const float* a, const std::int8_t* qB, const float* scalesB,
+                         const float* bias, float* c, int colStart, int colEnd) {
+    if (rows <= 0 || colStart >= colEnd)
+        return;
+    const int mTile = (std::ptrdiff_t(rows) * k <= 16384) ? rows : 32;
+    for (int m0 = 0; m0 < rows; m0 += mTile) {
+        const int m1 = std::min(rows, m0 + mTile);
+        int n = colStart;
+        for (; n + 3 < colEnd; n += 4) {
             const float s0 = scalesB[n], s1 = scalesB[n + 1], s2 = scalesB[n + 2], s3 = scalesB[n + 3];
+            const float bias0 = bias ? bias[n] : 0.f;
+            const float bias1 = bias ? bias[n + 1] : 0.f;
+            const float bias2 = bias ? bias[n + 2] : 0.f;
+            const float bias3 = bias ? bias[n + 3] : 0.f;
             const std::int8_t* b0 = qB + std::ptrdiff_t(n) * k;
             const std::int8_t* b1 = qB + std::ptrdiff_t(n + 1) * k;
             const std::int8_t* b2 = qB + std::ptrdiff_t(n + 2) * k;
             const std::int8_t* b3 = qB + std::ptrdiff_t(n + 3) * k;
-            __m256 acc0 = _mm256_setzero_ps(), acc1 = _mm256_setzero_ps();
-            __m256 acc2 = _mm256_setzero_ps(), acc3 = _mm256_setzero_ps();
-            int i = 0;
-            for (; i + 7 < k; i += 8) {
-                __m256 va = _mm256_loadu_ps(aRow + i);
-                __m256i q0 = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(b0 + i)));
-                __m256i q1 = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(b1 + i)));
-                __m256i q2 = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(b2 + i)));
-                __m256i q3 = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(b3 + i)));
-                acc0 = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(q0), acc0);
-                acc1 = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(q1), acc1);
-                acc2 = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(q2), acc2);
-                acc3 = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(q3), acc3);
+            for (int m = m0; m < m1; ++m) {
+                const float* aRow = a + std::ptrdiff_t(m) * k;
+                float* cRow = c + std::ptrdiff_t(m) * cols;
+                __m256 acc0 = _mm256_setzero_ps(), acc1 = _mm256_setzero_ps();
+                __m256 acc2 = _mm256_setzero_ps(), acc3 = _mm256_setzero_ps();
+                int i = 0;
+                for (; i + 7 < k; i += 8) {
+                    __m256 va = _mm256_loadu_ps(aRow + i);
+                    __m256i q0 = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(b0 + i)));
+                    __m256i q1 = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(b1 + i)));
+                    __m256i q2 = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(b2 + i)));
+                    __m256i q3 = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(b3 + i)));
+                    acc0 = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(q0), acc0);
+                    acc1 = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(q1), acc1);
+                    acc2 = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(q2), acc2);
+                    acc3 = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(q3), acc3);
+                }
+                float d0 = hsum256(acc0), d1 = hsum256(acc1), d2 = hsum256(acc2), d3 = hsum256(acc3);
+                for (; i < k; ++i) {
+                    const float av = aRow[i];
+                    d0 += av * b0[i];
+                    d1 += av * b1[i];
+                    d2 += av * b2[i];
+                    d3 += av * b3[i];
+                }
+                cRow[n] = d0 * s0 + bias0;
+                cRow[n + 1] = d1 * s1 + bias1;
+                cRow[n + 2] = d2 * s2 + bias2;
+                cRow[n + 3] = d3 * s3 + bias3;
             }
-            float d0 = hsum256(acc0), d1 = hsum256(acc1), d2 = hsum256(acc2), d3 = hsum256(acc3);
-            for (; i < k; ++i) {
-                const float av = aRow[i];
-                d0 += av * b0[i];
-                d1 += av * b1[i];
-                d2 += av * b2[i];
-                d3 += av * b3[i];
-            }
-            cRow[n] = d0 * s0 + (bias ? bias[n] : 0.f);
-            cRow[n + 1] = d1 * s1 + (bias ? bias[n + 1] : 0.f);
-            cRow[n + 2] = d2 * s2 + (bias ? bias[n + 2] : 0.f);
-            cRow[n + 3] = d3 * s3 + (bias ? bias[n + 3] : 0.f);
         }
-        for (; n < cols; ++n) {
+        for (; n < colEnd; ++n) {
             const float s = scalesB[n];
+            const float bn = bias ? bias[n] : 0.f;
             const std::int8_t* bRow = qB + std::ptrdiff_t(n) * k;
-            __m256 acc = _mm256_setzero_ps();
-            int i = 0;
-            for (; i + 7 < k; i += 8) {
-                __m256 va = _mm256_loadu_ps(aRow + i);
-                __m256i qi = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(bRow + i)));
-                acc = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(qi), acc);
+            for (int m = m0; m < m1; ++m) {
+                const float* aRow = a + std::ptrdiff_t(m) * k;
+                float* cRow = c + std::ptrdiff_t(m) * cols;
+                __m256 acc = _mm256_setzero_ps();
+                int i = 0;
+                for (; i + 7 < k; i += 8) {
+                    __m256 va = _mm256_loadu_ps(aRow + i);
+                    __m256i qi = _mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(bRow + i)));
+                    acc = _mm256_fmadd_ps(va, _mm256_cvtepi32_ps(qi), acc);
+                }
+                float sum = hsum256(acc);
+                for (; i < k; ++i)
+                    sum += aRow[i] * bRow[i];
+                cRow[n] = sum * s + bn;
             }
-            float sum = hsum256(acc);
-            for (; i < k; ++i)
-                sum += aRow[i] * bRow[i];
-            cRow[n] = sum * s + (bias ? bias[n] : 0.f);
         }
     }
 }
 
 void gemm1x1Q8Range_avx2(int /*oc*/, int hw, int ic, const std::int8_t* qW, const float* scalesW, const float* x,
                          const float* bias, float* y, int ocStart, int ocEnd) {
-    int o = ocStart;
-    for (; o + 3 < ocEnd; o += 4) {
-        const float b0 = bias ? bias[o] : 0.f;
-        const float b1 = bias ? bias[o + 1] : 0.f;
-        const float b2 = bias ? bias[o + 2] : 0.f;
-        const float b3 = bias ? bias[o + 3] : 0.f;
-        float* y0 = y + std::ptrdiff_t(o) * hw;
-        float* y1 = y + std::ptrdiff_t(o + 1) * hw;
-        float* y2 = y + std::ptrdiff_t(o + 2) * hw;
-        float* y3 = y + std::ptrdiff_t(o + 3) * hw;
-        const float s0 = scalesW[o], s1 = scalesW[o + 1], s2 = scalesW[o + 2], s3 = scalesW[o + 3];
-        const std::int8_t* w0 = qW + std::ptrdiff_t(o) * ic;
-        const std::int8_t* w1 = qW + std::ptrdiff_t(o + 1) * ic;
-        const std::int8_t* w2 = qW + std::ptrdiff_t(o + 2) * ic;
-        const std::int8_t* w3 = qW + std::ptrdiff_t(o + 3) * ic;
-        int p = 0;
-        for (; p + 7 < hw; p += 8) {
-            __m256 a0 = _mm256_set1_ps(b0), a1 = _mm256_set1_ps(b1);
-            __m256 a2 = _mm256_set1_ps(b2), a3 = _mm256_set1_ps(b3);
-            for (int c = 0; c < ic; ++c) {
-                const __m256 xv = _mm256_loadu_ps(x + std::ptrdiff_t(c) * hw + p);
-                a0 = _mm256_fmadd_ps(_mm256_set1_ps(w0[c] * s0), xv, a0);
-                a1 = _mm256_fmadd_ps(_mm256_set1_ps(w1[c] * s1), xv, a1);
-                a2 = _mm256_fmadd_ps(_mm256_set1_ps(w2[c] * s2), xv, a2);
-                a3 = _mm256_fmadd_ps(_mm256_set1_ps(w3[c] * s3), xv, a3);
+    for (int p0 = 0; p0 < hw; p0 += 32) {
+        if (p0 + 31 < hw) {
+            int o = ocStart;
+            for (; o + 1 < ocEnd; o += 2) {
+                const std::int8_t* w0 = qW + std::ptrdiff_t(o) * ic;
+                const std::int8_t* w1 = qW + std::ptrdiff_t(o + 1) * ic;
+                __m256 a00 = _mm256_setzero_ps(), a01 = _mm256_setzero_ps();
+                __m256 a02 = _mm256_setzero_ps(), a03 = _mm256_setzero_ps();
+                __m256 a10 = _mm256_setzero_ps(), a11 = _mm256_setzero_ps();
+                __m256 a12 = _mm256_setzero_ps(), a13 = _mm256_setzero_ps();
+                for (int c = 0; c < ic; ++c) {
+                    const float* xp = x + std::ptrdiff_t(c) * hw + p0;
+                    const __m256 xv0 = _mm256_loadu_ps(xp);
+                    const __m256 xv1 = _mm256_loadu_ps(xp + 8);
+                    const __m256 xv2 = _mm256_loadu_ps(xp + 16);
+                    const __m256 xv3 = _mm256_loadu_ps(xp + 24);
+                    const __m256 wc0 = _mm256_set1_ps(static_cast<float>(w0[c]));
+                    const __m256 wc1 = _mm256_set1_ps(static_cast<float>(w1[c]));
+                    a00 = _mm256_fmadd_ps(wc0, xv0, a00);
+                    a01 = _mm256_fmadd_ps(wc0, xv1, a01);
+                    a02 = _mm256_fmadd_ps(wc0, xv2, a02);
+                    a03 = _mm256_fmadd_ps(wc0, xv3, a03);
+                    a10 = _mm256_fmadd_ps(wc1, xv0, a10);
+                    a11 = _mm256_fmadd_ps(wc1, xv1, a11);
+                    a12 = _mm256_fmadd_ps(wc1, xv2, a12);
+                    a13 = _mm256_fmadd_ps(wc1, xv3, a13);
+                }
+                const __m256 sv0 = _mm256_set1_ps(scalesW[o]);
+                const __m256 bv0 = _mm256_set1_ps(bias ? bias[o] : 0.f);
+                const __m256 sv1 = _mm256_set1_ps(scalesW[o + 1]);
+                const __m256 bv1 = _mm256_set1_ps(bias ? bias[o + 1] : 0.f);
+                float* y0 = y + std::ptrdiff_t(o) * hw + p0;
+                float* y1 = y + std::ptrdiff_t(o + 1) * hw + p0;
+                _mm256_storeu_ps(y0, _mm256_fmadd_ps(a00, sv0, bv0));
+                _mm256_storeu_ps(y0 + 8, _mm256_fmadd_ps(a01, sv0, bv0));
+                _mm256_storeu_ps(y0 + 16, _mm256_fmadd_ps(a02, sv0, bv0));
+                _mm256_storeu_ps(y0 + 24, _mm256_fmadd_ps(a03, sv0, bv0));
+                _mm256_storeu_ps(y1, _mm256_fmadd_ps(a10, sv1, bv1));
+                _mm256_storeu_ps(y1 + 8, _mm256_fmadd_ps(a11, sv1, bv1));
+                _mm256_storeu_ps(y1 + 16, _mm256_fmadd_ps(a12, sv1, bv1));
+                _mm256_storeu_ps(y1 + 24, _mm256_fmadd_ps(a13, sv1, bv1));
             }
-            _mm256_storeu_ps(y0 + p, a0);
-            _mm256_storeu_ps(y1 + p, a1);
-            _mm256_storeu_ps(y2 + p, a2);
-            _mm256_storeu_ps(y3 + p, a3);
-        }
-        for (; p < hw; ++p) {
-            float r0 = b0, r1 = b1, r2 = b2, r3 = b3;
-            for (int c = 0; c < ic; ++c) {
-                const float xv = x[std::ptrdiff_t(c) * hw + p];
-                r0 += (w0[c] * s0) * xv;
-                r1 += (w1[c] * s1) * xv;
-                r2 += (w2[c] * s2) * xv;
-                r3 += (w3[c] * s3) * xv;
+            if (o < ocEnd) {
+                const std::int8_t* w = qW + std::ptrdiff_t(o) * ic;
+                __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
+                __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+                for (int c = 0; c < ic; ++c) {
+                    const float* xp = x + std::ptrdiff_t(c) * hw + p0;
+                    const __m256 wc = _mm256_set1_ps(static_cast<float>(w[c]));
+                    a0 = _mm256_fmadd_ps(wc, _mm256_loadu_ps(xp), a0);
+                    a1 = _mm256_fmadd_ps(wc, _mm256_loadu_ps(xp + 8), a1);
+                    a2 = _mm256_fmadd_ps(wc, _mm256_loadu_ps(xp + 16), a2);
+                    a3 = _mm256_fmadd_ps(wc, _mm256_loadu_ps(xp + 24), a3);
+                }
+                const __m256 sv = _mm256_set1_ps(scalesW[o]);
+                const __m256 bv = _mm256_set1_ps(bias ? bias[o] : 0.f);
+                float* yo = y + std::ptrdiff_t(o) * hw + p0;
+                _mm256_storeu_ps(yo, _mm256_fmadd_ps(a0, sv, bv));
+                _mm256_storeu_ps(yo + 8, _mm256_fmadd_ps(a1, sv, bv));
+                _mm256_storeu_ps(yo + 16, _mm256_fmadd_ps(a2, sv, bv));
+                _mm256_storeu_ps(yo + 24, _mm256_fmadd_ps(a3, sv, bv));
             }
-            y0[p] = r0;
-            y1[p] = r1;
-            y2[p] = r2;
-            y3[p] = r3;
+        } else {
+            for (int o = ocStart; o < ocEnd; ++o) {
+                const float b = bias ? bias[o] : 0.f;
+                const float s = scalesW[o];
+                const __m256 sv = _mm256_set1_ps(s);
+                const __m256 bv = _mm256_set1_ps(b);
+                const std::int8_t* w = qW + std::ptrdiff_t(o) * ic;
+                float* yo = y + std::ptrdiff_t(o) * hw;
+                int p = p0;
+                for (; p + 7 < hw; p += 8) {
+                    __m256 a = _mm256_setzero_ps();
+                    for (int c = 0; c < ic; ++c)
+                        a = _mm256_fmadd_ps(_mm256_set1_ps(static_cast<float>(w[c])),
+                                            _mm256_loadu_ps(x + std::ptrdiff_t(c) * hw + p), a);
+                    _mm256_storeu_ps(yo + p, _mm256_fmadd_ps(a, sv, bv));
+                }
+                for (; p < hw; ++p) {
+                    float r = 0.f;
+                    for (int c = 0; c < ic; ++c)
+                        r += static_cast<float>(w[c]) * x[std::ptrdiff_t(c) * hw + p];
+                    yo[p] = r * s + b;
+                }
+            }
         }
     }
-    for (; o < ocEnd; ++o) {
-        const float b = bias ? bias[o] : 0.f;
-        const float s = scalesW[o];
-        const std::int8_t* w = qW + std::ptrdiff_t(o) * ic;
-        float* yo = y + std::ptrdiff_t(o) * hw;
-        int p = 0;
-        for (; p + 7 < hw; p += 8) {
-            __m256 a = _mm256_set1_ps(b);
-            for (int c = 0; c < ic; ++c)
-                a = _mm256_fmadd_ps(_mm256_set1_ps(w[c] * s), _mm256_loadu_ps(x + std::ptrdiff_t(c) * hw + p), a);
-            _mm256_storeu_ps(yo + p, a);
-        }
-        for (; p < hw; ++p) {
-            float r = b;
-            for (int c = 0; c < ic; ++c)
-                r += (w[c] * s) * x[std::ptrdiff_t(c) * hw + p];
-            yo[p] = r;
+}
+
+void depthwiseConvS1Range_avx2(int /*ic*/, int ih, int iw, int oh, int ow, int kh, int kw, int pt, int pl, int dh,
+                               int dw, const float* x, const float* w, const float* bias, float* y, int cStart,
+                               int cEnd) {
+    (void)dh;
+    (void)dw;
+    for (int c = cStart; c < cEnd; ++c) {
+        const float bv = bias ? bias[c] : 0.f;
+        const __m256 bvec = _mm256_set1_ps(bv);
+        const float* wcPtr = w + std::ptrdiff_t(c) * kh * kw;
+        const float* xcPtr = x + std::ptrdiff_t(c) * ih * iw;
+        float* ycPtr = y + std::ptrdiff_t(c) * oh * ow;
+        for (int oy = 0; oy < oh; ++oy) {
+            float* yRow = ycPtr + std::ptrdiff_t(oy) * ow;
+            int oz = 0;
+            for (; oz + 7 < ow; oz += 8)
+                _mm256_storeu_ps(yRow + oz, bvec);
+            for (; oz < ow; ++oz)
+                yRow[oz] = bv;
+            for (int ky = 0; ky < kh; ++ky) {
+                const int iy = oy - pt + ky;
+                if (iy < 0 || iy >= ih)
+                    continue;
+                const float* xRow = xcPtr + std::ptrdiff_t(iy) * iw;
+                const float* wRow = wcPtr + std::ptrdiff_t(ky) * kw;
+                for (int kx = 0; kx < kw; ++kx) {
+                    const int ox0 = std::max(0, pl - kx);
+                    const int ox1 = std::min(ow, iw + pl - kx);
+                    if (ox0 >= ox1)
+                        continue;
+                    const float wc = wRow[kx];
+                    const __m256 wv = _mm256_set1_ps(wc);
+                    const float* xp = xRow + (ox0 - pl + kx);
+                    int ox = ox0;
+                    for (; ox + 7 < ox1; ox += 8) {
+                        const __m256 xv = _mm256_loadu_ps(xp + (ox - ox0));
+                        const __m256 yv = _mm256_loadu_ps(yRow + ox);
+                        _mm256_storeu_ps(yRow + ox, _mm256_fmadd_ps(wv, xv, yv));
+                    }
+                    for (; ox < ox1; ++ox)
+                        yRow[ox] += wc * xp[ox - ox0];
+                }
+            }
         }
     }
 }

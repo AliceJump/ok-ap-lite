@@ -93,7 +93,7 @@ def build_ocr_engine(work: Path, output_dir: Path, zig: str | None) -> Path:
             base_obj = obj_dir / "okap_ocr.obj"
             avx2_obj = obj_dir / "okap_ocr_avx2.obj"
             common = [
-                zig, "c++", "-target", "x86_64-windows-gnu", "-std=c++17", "-Oz", "-flto=thin",
+                zig, "c++", "-target", "x86_64-windows-gnu", "-std=c++17", "-O3", "-flto=thin",
                 "-ffunction-sections", "-fdata-sections", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX",
                 "-DWIN32_LEAN_AND_MEAN", "-I" + str(engine_dir), "-c",
             ]
@@ -101,7 +101,7 @@ def build_ocr_engine(work: Path, output_dir: Path, zig: str | None) -> Path:
             subprocess.run([*common, "-mavx2", "-mfma", str(avx2_cpp), "-o", str(avx2_obj)], check=True, cwd=obj_dir)
             subprocess.run(
                 [
-                    zig, "c++", "-target", "x86_64-windows-gnu", "-Oz", "-flto=thin", "-s", "-static", "-shared",
+                    zig, "c++", "-target", "x86_64-windows-gnu", "-O3", "-flto=thin", "-s", "-static", "-shared",
                     "-Wl,--gc-sections", str(base_obj), str(avx2_obj), "-o", str(staged),
                 ],
                 check=True,
