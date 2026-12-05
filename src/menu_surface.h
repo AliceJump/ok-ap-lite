@@ -41,7 +41,7 @@ private:
     std::unique_ptr<ui::Dib> tile_;
 };
 
-enum class RowMark { none, check, boxOff, boxOn, pause, play, overlay, back };
+enum class RowMark { none, check, boxOff, boxOn, radioOff, radioOn, pause, play, overlay, back };
 enum class RightBadge : std::uint8_t { none, errorDot, updateDot, runningDot, okDot, alarm };
 enum class LampState : std::uint8_t { idle, active, job, paused, error };
 
@@ -72,6 +72,7 @@ struct RotaryState {
     bool hovered{}, expanded{};
     int lockedZone{};
     int pendingZone{};
+    int hotZone{};
     ULONGLONG hoverEnterAt{}, leaveAt{}, dwellStart{}, cooldownUntil{}, expandAnimStart{};
     float expandStartVal{};
 

@@ -263,7 +263,15 @@ LRESULT CALLBACK HoverTip::proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case WM_PRINT:
         case WM_PRINTCLIENT:
-            if (self) self->frame_.present(reinterpret_cast<HDC>(wp), self->size_.cx, self->size_.cy);
+            if (self) {
+                HDC dst = reinterpret_cast<HDC>(wp);
+                HDC src = self->frame_.dc();
+                BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+                if (!src || !GdiAlphaBlend(dst, 0, 0, self->size_.cx, self->size_.cy, src, 0, 0,
+                                           self->size_.cx, self->size_.cy, blend)) {
+                    self->frame_.present(dst, self->size_.cx, self->size_.cy);
+                }
+            }
             return 0;
         case WM_NCDESTROY:
             if (self) {

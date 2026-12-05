@@ -1014,7 +1014,7 @@ void pollForegroundWatch() {
     app.watchPid = pid;
 }
 
-void changeLayer(LayerMode next, bool fromTray = false) {
+void changeLayer(LayerMode next, bool fromTray = false, bool dismissTray = true) {
     const HWND fg = GetForegroundWindow();
     HWND game = app.target(fg) ? fg : sameLayerGame(app.layerGame) ? app.layerGame : nullptr;
     const bool returnToGame = app.layerMode == LayerMode::editing && fg && app.layer.owns(fg);
@@ -1028,7 +1028,7 @@ void changeLayer(LayerMode next, bool fromTray = false) {
         if (saved) app.layer.setPositionSaveFailed(false);
     }
     if (next == LayerMode::editing || fromEditing) app.detach();
-    hideTrayPanel();
+    if (dismissTray) hideTrayPanel();
     if (returnToGame && game && next != LayerMode::editing) SetForegroundWindow(game);
     if (next == LayerMode::off) {
         app.layerFailed = false;
@@ -1120,8 +1120,6 @@ bool resetTaskOptions(TaskGroup group) {
     if(optionsLocked(group,app.effective,app.commands()))return false;
     auto next=loadTaskOptions();
     if(!resetGroup(next,group))return false;
-    const auto previous=app.tasks;
-    for(const auto& task:trayTasks)if(task.group==group)app.tasks.*task.enabled=false;
     const bool saved=persistSettings(next);
     if(saved) {
         app.detach();
@@ -1129,15 +1127,19 @@ bool resetTaskOptions(TaskGroup group) {
         refreshLayer();
         app.refresh();
         refreshIconTip();
-    } else {
-        app.tasks=previous;
-        app.syncEffective();
     }
     app.updateControls();
     return saved;
 }
 
 bool changeOption(OptionId id, int value) {
+    if (id == OptionId::ThemePack) {
+        if (optionLocked(id) || !theme::selectThemePack(value)) return false;
+        app.options.themePack = theme::activePackIndex();
+        refreshLayer();
+        app.updateControls();
+        return true;
+    }
     const auto* spec = optionSpec(id);
     if (!spec || spec->editor == EditorKind::command || optionLocked(id)) return false;
     TaskOptions next = loadTaskOptions();
@@ -1432,6 +1434,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.pauseKeyReady = !app.headless && RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
             const auto loaded = loadAppSettings();
             app.options = loaded.options;
+            app.options.themePack = theme::activePackIndex();
             i18n::selectLanguage(app.options.uiLanguage);
             app.screen.setCaptureMode(loaded.options.captureMode);
             app.applyGeneral();
@@ -1739,7 +1742,19 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             else if(w==kDumpHotkey && app.debug) app.notify(diagnostics::writeThreadDump(files::dataRoot()) ? L"线程诊断已保存" : L"线程诊断保存失败");
             return 0;
         case kPanelOverlay:
-            changeLayer(app.layerMode==LayerMode::editing ? LayerMode::off : LayerMode::editing,true);
+            if (w == 1) {
+                changeLayer(app.layerMode == LayerMode::editing ? LayerMode::locked : LayerMode::editing, true, true);
+            } else if (w == 2) {
+                app.overlayPrefs.position = {};
+                app.layer.setPosition({});
+                const bool saved = saveOverlayPreferences(app.overlayPrefs);
+                if (saved) app.overlayEnabledDirty = false;
+                app.layer.setPositionSaveFailed(!saved);
+                refreshLayer();
+                app.notify(saved ? L"浮层位置已重置" : L"浮层位置保存失败");
+            } else {
+                changeLayer(app.layerMode == LayerMode::off ? LayerMode::locked : LayerMode::off, true, false);
+            }
             return 0;
         case kOverlayLock:
             if (app.layerMode==LayerMode::editing) changeLayer(LayerMode::locked);

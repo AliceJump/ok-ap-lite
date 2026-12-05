@@ -62,7 +62,7 @@ enum class OptionId : int {
     TreasureKeyTimeout,
     TreasureRunTimeout,
     TreasureInterval,
-    AutoStartGame = 390, ExitWhenGameExits, MuteWhenBackground, StartStopKey, TriggerInterval, SystemNotifications,
+    AutoStartGame = 390, ExitWhenGameExits, MuteWhenBackground, StartStopKey, TriggerInterval, SystemNotifications, ThemePack,
     DailyHome = 510,
     DailyCommission,
     DailyClaim,
@@ -201,6 +201,7 @@ inline constexpr OptionSpec generalOptionSpecs[]{
     {OptionId::StartStopKey,L"暂停或继续快捷键",0,4,L"StartStopKey",L"选择额外的暂停或继续按键。Ctrl+Alt+F11 仍可使用。",1,EditorKind::choice,1,true},
     {OptionId::TriggerInterval,L"触发任务间隔 (ms)",0,maxSettingValue,L"TriggerIntervalMs",L"相邻触发任务之间的额外等待时间。增大间隔可降低 CPU 和 GPU 占用。",1,EditorKind::value,1,true},
     {OptionId::UiLanguage,L"界面语言",0,6,L"UiLanguage",L"选择助手窗口与托盘界面的显示语言。",1,EditorKind::choice},
+    {OptionId::ThemePack,L"界面主题",0,3,L"",L"选择托盘与浮层的配色和动效主题。",1,EditorKind::choice},
     {OptionId::CaptureMode, L"截图方式", 0, 4, L"CaptureMode",
      L"选择游戏画面来源。前台局部采集最轻量，自动模式会依次尝试可用方式。", 1, EditorKind::choice},
     {OptionId::GameExecutable, L"选择游戏程序", 0, 0, L"GameExecutable",
@@ -224,7 +225,7 @@ inline constexpr OptionSpec dailyOptionSpecs[]{
     {OptionId::DailyMulti, L"多账户模式", 0, 1, L"MultiAccount", L"按账号列表顺序逐个切换并执行日常。"},
     {OptionId::DailyIndependent, L"多账户独立配置", 0, 1, L"Independent", L"为各账户分别指定任务和参数。"},
     {OptionId::AccountList, L"账号列表", 0, 0, L"", L"每行一个账号，排列顺序就是执行顺序。", 1,
-     EditorKind::command},
+     EditorKind::command, 1, true},
     {OptionId::AccountOverrides, L"账号配置", 0, 0, L"", L"编辑每个账号独立使用的任务选项。", 1,
      EditorKind::command}};
 inline constexpr OptionSpec commissionOptionSpecs[]{
@@ -284,6 +285,7 @@ inline constexpr OptionChoice blurChoices[]{{0, L"Blur"}, {1, L"Inpaint"}};
 inline constexpr OptionChoice startStopChoices[]{{0,L"无"},{1,L"F9"},{2,L"F10"},{3,L"F11"},{4,L"F12"}};
 inline constexpr OptionChoice uiLanguages[]{{0,L"简体中文"},{1,L"跟随系统"},{2,L"繁體中文"},{3,L"English"},
                                            {4,L"日本語"},{5,L"한국어"},{6,L"Español"}};
+inline constexpr OptionChoice themeChoices[]{{0,L"默认"},{1,L"樱落暮色"},{2,L"极夜霓虹"},{3,L"珍珠浅色"}};
 inline constexpr OptionChoice captureChoices[]{{0, L"前台局部采集"},
                                                {1, L"自动"},
                                                {2, L"Windows Graphics Capture"},
@@ -319,6 +321,7 @@ inline constexpr ChoiceList optionChoices(OptionId id) {
     if (id == OptionId::TeleportPoint) return {teleportChoices.data(), teleportChoices.size()};
     if(id==OptionId::StartStopKey)return {startStopChoices,std::size(startStopChoices)};
     if(id==OptionId::UiLanguage)return {uiLanguages,std::size(uiLanguages)};
+    if(id==OptionId::ThemePack)return {themeChoices,std::size(themeChoices)};
     if (id == OptionId::CaptureMode)
         return {captureChoices, std::size(captureChoices)};
     if (id == OptionId::Language)
@@ -439,6 +442,7 @@ struct TaskOptions {
     CollectionOptions collection;
     int language{}; // 0 automatic, otherwise CollectionLanguage + 1
     int uiLanguage{}; // 0 simplified Chinese, 1 system language, 2..6 optional localizations
+    int themePack{}; // 0 default, 1 sakura, 2 neon, 3 pearl
     bool uidBlur{};
     int uidAlgorithm = 1, uidIntervalMs = 1000;
     device::CaptureMode captureMode = device::CaptureMode::foreground;
@@ -528,8 +532,6 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
             if (!options.daily.multi &&
                 (spec.id == OptionId::DailyIndependent || spec.id == OptionId::AccountList ||
                  spec.id == OptionId::AccountOverrides))
-                continue;
-            if (!options.daily.independent && spec.id == OptionId::AccountOverrides)
                 continue;
             append(spec.id);
         }

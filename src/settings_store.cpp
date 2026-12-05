@@ -140,6 +140,7 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
         visit(o.language);
         return true;
     case OptionId::UiLanguage:visit(o.uiLanguage);return true;
+    case OptionId::ThemePack:visit(o.themePack);return true;
     case OptionId::UidBlur:
         visit(o.uidBlur);
         return true;
@@ -340,7 +341,11 @@ template<class Visit> void groupFields(TaskGroup group,Visit visit) {
     case TaskGroup::sprint: scan(sprintOptionSpecs);break;
     case TaskGroup::minigame: scan(minigameOptionSpecs);break;
     case TaskGroup::collection: scan(collectionOptionSpecs);break;
-    case TaskGroup::general: scan(generalOptionSpecs);break;
+    case TaskGroup::general:
+        for (const auto& spec : generalOptionSpecs)
+            if (*spec.key && spec.id != OptionId::GameExecutable && spec.id != OptionId::UiLanguage)
+                visit(spec);
+        break;
     case TaskGroup::daily: scan(dailyOptionSpecs);break;
     case TaskGroup::commission: scan(commissionOptionSpecs);break;
     case TaskGroup::claim: scan(claimOptionSpecs);break;
@@ -355,7 +360,7 @@ template<class Visit> void groupFields(TaskGroup group,Visit visit) {
 TaskGroup optionGroup(OptionId id) {
     if(id==OptionId::CharacterLibrary)return TaskGroup::combat;
     if(id==OptionId::AccountList || id==OptionId::AccountOverrides)return TaskGroup::daily;
-    if(id==OptionId::LaunchGame)return TaskGroup::general;
+    if(id==OptionId::LaunchGame || id==OptionId::ThemePack)return TaskGroup::general;
     if(const auto g=debugGroup(id);g!=TaskGroup::none)return g;
     for(auto group:{TaskGroup::starLink,TaskGroup::sprint,TaskGroup::minigame,TaskGroup::collection,
                      TaskGroup::general,TaskGroup::daily,TaskGroup::commission,TaskGroup::claim,TaskGroup::homeOrders}) {

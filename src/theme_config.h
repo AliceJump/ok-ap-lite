@@ -28,13 +28,13 @@ struct Config {
     ModeOverride hudTheme{ModeOverride::autoMode};
     ModeOverride capsuleTheme{ModeOverride::autoMode};
 
-    int maxMenuWidth{180};
+    int maxMenuWidth{220};
     int minMenuWidth{114};
-    bool showSqueezedBadge{true};
+    bool showSqueezedBadge{false};
 
     HeaderMode headerMode{HeaderMode::ring};
     int ringHoverDelayMs{80};
-    int ringAutoCenterMs{240};
+    int ringAutoCenterMs{0};
     int headerTransitionMs{400};
 
     int idleFadeMs{4000};
@@ -72,5 +72,11 @@ const Config& current();
 // Non-destructively writes default theme.ini and built-in theme packs
 // (sakura, neon, pearl) if missing under %LOCALAPPDATA%\ok-ap-lite.
 void ensureDefaults();
+
+// Returns 0=default, 1=sakura, 2=neon, 3=pearl for the active ThemePack.
+int activePackIndex();
+
+// Persists ThemePack in theme.ini (0..3) and reloads cached config.
+bool selectThemePack(int index);
 
 } // namespace lite::theme

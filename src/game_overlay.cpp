@@ -465,7 +465,7 @@ float pillSignedDist(float x, float y, const RECT& r, float radius) {
 struct GameOverlay::View {
     HWND owner{}, game{}, window{}, hot{};
     bool editing{}, paused{}, lockKey{}, pauseKey{}, dragging{}, dirty{};
-    bool highContrast{};
+    bool highContrast{}, keyboard{};
     TaskSwitches tasks{};
     TaskOptions options{};
     std::vector<overlay::Entry> entries;
@@ -476,6 +476,9 @@ struct GameOverlay::View {
     mutable std::unordered_set<int> squeezedRows;
     menu::RotaryState hudRotary{};
     int hudClickZone{};
+    bool hudPressedExpanded{};
+    std::wstring activeThemePack;
+    theme::ModeOverride activeHudTheme{theme::ModeOverride::autoMode};
     static bool hasOptions(const overlay::Entry& e) {
         return e.group != TaskGroup::none || panel::compactManager(e.id);
     }
@@ -774,6 +777,10 @@ struct GameOverlay::View {
             }
         } else {
             contentW = ui::textWidth(normal, L"ok-ap", true);
+        }
+        const wchar_t* errTxt = !paused ? statusText() : L"";
+        if (errTxt && *errTxt) {
+            contentW += ui::textWidth(normal, L" · ") + ui::textWidth(normal, errTxt);
         }
         const int maxCap = IsRectEmpty(&work) ? px(420) : std::min(std::max(px(64), static_cast<int>(work.right - work.left) - px(24)), px(420));
         return std::clamp(padX + contentW + padX + px(2), px(56), maxCap);
@@ -1114,11 +1121,20 @@ struct GameOverlay::View {
         if (!entry) entry = entryFor(id, true);
         if (entry) {
             auto required = checked(entry->id) ? 0 : components::missingRow(entry->id, options, commands);
+            const bool squeezed = squeezedRows.count(entry->id) != 0;
             if (required) {
-                contextualHelp = components::missingReason(required);
+                if (!squeezed) {
+                    contextualHelp = components::missingReason(required);
+                    return contextualHelp.c_str();
+                }
+                contextualHelp.clear();
+                if (entry->name && *entry->name) {
+                    contextualHelp += i18n::tr(entry->name);
+                    contextualHelp += L"\n";
+                }
+                contextualHelp += components::missingReason(required);
                 return contextualHelp.c_str();
             }
-            const bool squeezed = squeezedRows.count(entry->id) != 0;
             bool ruleErr = false;
             if (entry->id == kPickupId && tasks.pickup && options.collection.filterNames) {
                 ruleErr = collectionRuleError(options.collection.miningBlacklist) ||
@@ -1142,7 +1158,19 @@ struct GameOverlay::View {
             constexpr const wchar_t* names[]{L"当前为常驻任务，点击切换到日常。",
                                              L"当前为日常任务，点击切换到管理。",
                                              L"当前为管理，点击切换到常驻任务。"};
-            return names[static_cast<int>(page)];
+            const wchar_t* st = statusText();
+            const wchar_t* stateStr = (st && *st) ? st
+                : (paused ? L"已暂停" : (runningName() ? runningName() : (tasks.any() ? L"已连接" : L"待机")));
+            contextualHelp = i18n::tr(L"状态");
+            contextualHelp += L"：";
+            contextualHelp += i18n::tr(stateStr);
+            if (!lockKey || !pauseKey) {
+                contextualHelp += L" · ";
+                contextualHelp += i18n::tr(L"快捷键被占用");
+            }
+            contextualHelp += L"\n";
+            contextualHelp += i18n::tr(names[static_cast<int>(page)]);
+            return contextualHelp.c_str();
         }
         if (id == pauseId) return L"暂停或继续全部任务。Ctrl+Alt+F11";
         if (id == lockId || id == headerLockId) return L"锁定面板并恢复操作游戏。Ctrl+Alt+F10";
@@ -1219,29 +1247,62 @@ struct GameOverlay::View {
     bool showOptions(const overlay::Entry& e, bool focus) {
         if (!hasOptions(e))
             return false;
-        cancelHelp();
+        HWND rowWin = GetDlgItem(window, e.id);
+        HWND expWin = GetDlgItem(window, overlay::expanderId(e));
+        if (focus || (hot != rowWin && hot != expWin))
+            cancelHelp();
         const auto sysPal = menu::palette();
         const auto& cfg = theme::current();
         const Colors col = themeColors(sysPal, cfg);
         const menu::Palette colors = toMenuPalette(col, sysPal, cfg);
-        const bool opened = openHudOptions(owner, window, GetDlgItem(window, e.id), e.id, work, tasks, options,
+        const bool opened = openHudOptions(owner, window, rowWin, e.id, work, tasks, options,
                                            commands, colors, focus);
-        if (opened)
+        if (opened) {
+            if (help.window()) {
+                POINT cursor{};
+                if (GetCursorPos(&cursor)) {
+                    RECT ex{};
+                    const RECT* avoid = nullptr;
+                    for (HWND p = FindWindowExW(nullptr, nullptr, L"OkApTaskOptions", nullptr); p;
+                         p = FindWindowExW(nullptr, p, L"OkApTaskOptions", nullptr)) {
+                        if (IsWindowVisible(p) && hudOptionsOwns(window, p)) {
+                            GetWindowRect(p, &ex);
+                            avoid = &ex;
+                            break;
+                        }
+                    }
+                    help.moveTo(cursor, avoid);
+                }
+            }
             invalidate();
+        }
         return opened;
     }
     void activate(int id) {
         cancelHelp();
         if (id == overlay::categoryId) {
-            if (hudClickZone != 0) rotateHeader(hudClickZone, true);
-            else rotateHeader(1, false);
+            if (hudPressedExpanded) {
+                if (hudClickZone != 0) rotateHeader(hudClickZone, true);
+                else {
+                    const ULONGLONG now = GetTickCount64();
+                    hudRotary.expandStartVal = hudRotary.currentExpand(
+                        now, theme::current().headerTransitionMs, animationsAllowed(highContrast));
+                    hudRotary.expanded = false;
+                    hudRotary.lockedZone = 0;
+                    hudRotary.expandAnimStart = now;
+                    invalidate();
+                    syncAnimTimer();
+                }
+            } else {
+                rotateHeader(1, false);
+            }
             return;
         }
         if (const auto* task = entryFor(id, true)) {
             if (hudOptionsOpen(window, task->id))
-                closeHudOptions(window, true);
+                closeHudOptions(window, keyboard);
             else
-                showOptions(*task, true);
+                showOptions(*task, keyboard);
             invalidate();
             return;
         }
@@ -1255,7 +1316,7 @@ struct GameOverlay::View {
         }
         if (const auto* e = entryFor(id)) {
             if (e->kind == overlay::Kind::management && hasOptions(*e)) {
-                showOptions(*e, true);
+                showOptions(*e, keyboard);
                 return;
             }
             if (disabled(*e))
@@ -1477,19 +1538,49 @@ struct GameOverlay::View {
         const int n = selected();
 
         // Locked Capsule contains ZERO status circles/dots (not even on error).
+        const wchar_t* errTxt = !paused ? statusText() : L"";
+        const bool hasErrText = errTxt && *errTxt;
+        const int sepW = ui::textWidth(normal, L" · ");
+        const int errW = hasErrText ? ui::textWidth(normal, errTxt) : 0;
+        const int errReserve = hasErrText ? (sepW + errW) : 0;
+
         if (const auto* job = runningName()) {
             const COLORREF colTxt = anyEnabledTaskError() ? col.capError : col.capInk;
-            c.text({xStart, y0, xLimit, y1}, job, normal, colTxt,
+            const int mainLim = std::max(xStart, xLimit - errReserve);
+            c.text({xStart, y0, mainLim, y1}, job, normal, colTxt,
                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
+            if (hasErrText && mainLim + sepW < xLimit) {
+                const int jw = std::min(ui::textWidth(normal, job), std::max(0, mainLim - xStart));
+                int ex = xStart + jw;
+                c.text({ex, y0, std::min(ex + sepW + 2, xLimit), y1}, L" · ", normal, col.capMuted,
+                       DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
+                ex += sepW;
+                c.text({ex, y0, xLimit, y1}, errTxt, normal, col.capError,
+                       DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
+            }
             return;
         }
         if (n <= 0) {
-            c.text({xStart, y0, xLimit, y1}, L"ok-ap", normal, col.capMuted,
-                   DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, contentAlpha, true);
+            if (!hasErrText) {
+                c.text({xStart, y0, xLimit, y1}, L"ok-ap", normal, col.capMuted,
+                       DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, contentAlpha, true);
+            } else {
+                const int okW = ui::textWidth(normal, L"ok-ap", true);
+                int ex = xStart;
+                c.text({ex, y0, std::min(ex + okW + 2, xLimit), y1}, L"ok-ap", normal, col.capMuted,
+                       DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha, true);
+                ex += okW;
+                if (ex + sepW < xLimit) {
+                    c.text({ex, y0, std::min(ex + sepW + 2, xLimit), y1}, L" · ", normal, col.capMuted,
+                           DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
+                    ex += sepW;
+                    c.text({ex, y0, xLimit, y1}, errTxt, normal, col.capError,
+                           DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
+                }
+            }
             return;
         }
 
-        const int sepW = ui::textWidth(normal, L" · ");
         int totalW = 0;
         bool firstMeasure = true;
         for (int i = 0; i < taskCount; ++i) {
@@ -1500,7 +1591,7 @@ struct GameOverlay::View {
         }
 
         const unsigned baseNameAlpha = paused ? (contentAlpha * 165u + 127u) / 255u : contentAlpha;
-        if (totalW > xLimit - xStart) {
+        if (totalW + errReserve > xLimit - xStart) {
             std::wstring joined;
             bool first = true;
             for (const auto& t : trayTasks) {
@@ -1510,8 +1601,17 @@ struct GameOverlay::View {
                 first = false;
             }
             const COLORREF colTxt = anyEnabledTaskError() ? col.capError : col.capInk;
-            c.text({xStart, y0, xLimit, y1}, joined.c_str(), normal, colTxt,
+            const int mainLim = std::max(xStart, xLimit - (hasErrText ? std::min(errReserve, (xLimit - xStart) / 2) : 0));
+            c.text({xStart, y0, mainLim, y1}, joined.c_str(), normal, colTxt,
                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, baseNameAlpha, true);
+            if (hasErrText && mainLim + sepW < xLimit) {
+                int ex = mainLim;
+                c.text({ex, y0, std::min(ex + sepW + 2, xLimit), y1}, L" · ", normal, col.capMuted,
+                       DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
+                ex += sepW;
+                c.text({ex, y0, xLimit, y1}, errTxt, normal, col.capError,
+                       DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
+            }
             return;
         }
 
@@ -1543,6 +1643,13 @@ struct GameOverlay::View {
             x += w;
             first = false;
         }
+        if (hasErrText && x + sepW < xLimit) {
+            c.text({x, y0, std::min(x + sepW + 2, xLimit), y1}, L" · ", normal, col.capMuted,
+                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
+            x += sepW;
+            c.text({x, y0, xLimit, y1}, errTxt, normal, col.capError,
+                   DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
+        }
     }
 
     void compositeRotaryBar(ui::Canvas& c, const RECT& rotaryRc, const menu::Palette& hudPal, COLORREF panelBg,
@@ -1563,7 +1670,7 @@ struct GameOverlay::View {
         menu::RotaryState rot = hudRotary;
         rot.page = static_cast<int>(page);
         HWND catBtn = GetDlgItem(window, overlay::categoryId);
-        const bool catFocused = catBtn && GetFocus() == catBtn;
+        const bool catFocused = keyboard && catBtn && GetFocus() == catBtn;
         menu::drawRotaryHeader(rTile.dc, {0, 0, rw, rh}, window, rp, false, labels, rot, lamp,
                                false, pageErrors, normal, smallFont ? smallFont : normal, catFocused, now,
                                animationsAllowed(highContrast), 1.0f);
@@ -1635,7 +1742,7 @@ struct GameOverlay::View {
             for (int id : {headerLockId, closeId}) {
                 const RECT rect = headerAction(box.right, hy0, id);
                 const auto button = GetDlgItem(window, id);
-                const bool highlighted = button && (hot == button || GetFocus() == button);
+                const bool highlighted = button && (hot == button || (keyboard && GetFocus() == button));
                 if (highlighted)
                     c.fillRound(rect, 4.f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
                 const auto ink = col.highContrast && highlighted ? col.onAccent : col.muted;
@@ -1672,7 +1779,7 @@ struct GameOverlay::View {
             const int rowRight = hasOptions(t) ? box.right - pad - px(22) : box.right - pad;
             const RECT r{box.left + pad, y, rowRight, y + row};
             const bool hov = rowWin && (hot == rowWin || hudOptionsOpen(window, t.id));
-            const bool foc = rowWin && focused == rowWin;
+            const bool foc = keyboard && rowWin && focused == rowWin;
             if (hov || foc) {
                 const float hAlpha = hov && animationsAllowed(highContrast)
                     ? clamp01(static_cast<float>(now - hotSince) / static_cast<float>(hoverMs)) : 1.0f;
@@ -1724,7 +1831,7 @@ struct GameOverlay::View {
                 HWND optBtn = GetDlgItem(window, overlay::expanderId(t));
                 const RECT cr{box.right - pad - px(22), y, box.right - pad, y + row};
                 const bool chov = optBtn && hot == optBtn;
-                const bool cfoc = optBtn && focused == optBtn;
+                const bool cfoc = keyboard && optBtn && focused == optBtn;
                 if (chov || cfoc) {
                     c.fillRound(cr, 5.0f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
                 }
@@ -1753,8 +1860,8 @@ struct GameOverlay::View {
 
         HWND pBtn = GetDlgItem(window, pauseId);
         HWND lBtn = GetDlgItem(window, lockId);
-        const bool phov = pBtn && (hot == pBtn || focused == pBtn);
-        const bool lhov = lBtn && (hot == lBtn || focused == lBtn);
+        const bool phov = pBtn && (hot == pBtn || (keyboard && focused == pBtn));
+        const bool lhov = lBtn && (hot == lBtn || (keyboard && focused == lBtn));
 
         auto paintFooterBg = [&](const RECT& rect, bool hov) {
             if (col.highContrast) {
@@ -1996,8 +2103,11 @@ struct GameOverlay::View {
             return 0;
         }
         if (msg == WM_LBUTTONDOWN) {
+            self->keyboard = false;
             self->hudClickZone = 0;
+            self->hudPressedExpanded = false;
             if (id == overlay::categoryId && self->hudRotary.expanded) {
+                self->hudPressedExpanded = true;
                 RECT rc{};
                 GetClientRect(row, &rc);
                 self->hudClickZone = self->hudRotary.zoneAt(GET_X_LPARAM(lp), self->px(4),
@@ -2008,10 +2118,12 @@ struct GameOverlay::View {
         if (msg == WM_LBUTTONUP) {
             const auto res = CallWindowProcW(self->standardButton, row, msg, wp, lp);
             self->hudClickZone = 0;
+            self->hudPressedExpanded = false;
             return res;
         }
         if (msg == WM_MOUSEMOVE) {
-            const bool entered = self->hot != row;
+            const bool entered = self->keyboard || self->hot != row;
+            self->keyboard = false;
             if (entered) {
                 self->cancelHelp();
                 self->hot = row;
@@ -2048,12 +2160,17 @@ struct GameOverlay::View {
                     const int zone = self->hudRotary.zoneAt(GET_X_LPARAM(lp), self->px(4),
                                                             std::max(self->px(5), static_cast<int>(rc.right) - self->px(4)),
                                                             self->scale());
+                    if (self->hudRotary.hotZone != zone) {
+                        self->hudRotary.hotZone = zone;
+                        self->invalidate();
+                    }
                     if (zone == 0) {
                         self->hudRotary.lockedZone = 0;
                         self->hudRotary.pendingZone = 0;
                         self->hudRotary.dwellStart = 0;
                         KillTimer(self->window, hudRotaryDwellTimer);
-                    } else if (zone != self->hudRotary.lockedZone && now >= self->hudRotary.cooldownUntil &&
+                    } else if (cfg.ringAutoCenterMs > 0 && zone != self->hudRotary.lockedZone &&
+                               now >= self->hudRotary.cooldownUntil &&
                                (zone != self->hudRotary.pendingZone || !self->hudRotary.dwellStart)) {
                         self->hudRotary.pendingZone = zone;
                         self->hudRotary.dwellStart = now;
@@ -2086,6 +2203,7 @@ struct GameOverlay::View {
         if (msg == WM_MOUSELEAVE || msg == WM_NCDESTROY) {
             if (id == overlay::categoryId) {
                 self->hudRotary.hovered = false;
+                self->hudRotary.hotZone = 0;
                 self->hudRotary.pendingZone = 0;
                 self->hudRotary.dwellStart = 0;
                 KillTimer(self->window, hudRotaryHoverTimer);
@@ -2102,7 +2220,7 @@ struct GameOverlay::View {
                 self->hot = nullptr;
                 KillTimer(self->window, submenuTimerId);
                 if (msg == WM_MOUSELEAVE && hudOptionsOpen(self->window))
-                    SetTimer(self->window, leaveTimerId, 260, nullptr);
+                    SetTimer(self->window, leaveTimerId, 340, nullptr);
                 self->syncAnimTimer();
                 self->invalidate();
             }
@@ -2117,6 +2235,7 @@ struct GameOverlay::View {
                 return DLGC_WANTMESSAGE;
         }
         if (msg == WM_KEYDOWN) {
+            self->keyboard = true;
             self->cancelHelp();
             if (wp == VK_ESCAPE) { PostMessageW(self->owner, kOverlayLock, 0, 0); return 0; }
             if (wp == VK_RETURN) { if (!(lp & (1L << 30))) self->activate(id); return 0; }
@@ -2176,10 +2295,12 @@ struct GameOverlay::View {
                 auto* e = self->entryFor(id);
                 if (!e)
                     e = self->entryFor(id, true);
-                if (e && self->hasOptions(*e))
-                    self->showOptions(*e, false);
-                else
+                if (e && self->hasOptions(*e)) {
+                    if (!hudOptionsOpen(w, e->id))
+                        self->showOptions(*e, false);
+                } else {
                     closeHudOptions(w);
+                }
                 return 0;
             }
             if (wp == leaveTimerId) {
@@ -2523,6 +2644,15 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
     const bool uiLangChanged = v.options.uiLanguage != options.uiLanguage;
     changed |= uiLangChanged;
     v.options.uiLanguage = options.uiLanguage;
+    const auto& curTheme = theme::current();
+    const bool themeChanged = v.activeThemePack != curTheme.themePack || v.activeHudTheme != curTheme.hudTheme;
+    if (themeChanged) {
+        v.activeThemePack = curTheme.themePack;
+        v.activeHudTheme = curTheme.hudTheme;
+        v.cachedEditorWidth = 0;
+        changed = true;
+    }
+    v.options.themePack = theme::activePackIndex();
     changed |= v.commands.runningOneTime != commands.runningOneTime || v.commands.launchingGame != commands.launchingGame;
     const bool hostPageChanged = commands.page != v.commands.page;
     const bool debugChanged = commands.debug != v.commands.debug;

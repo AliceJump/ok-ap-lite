@@ -193,9 +193,9 @@ void exerciseTaskLocks(HWND window) {
     requireFeedback(SendMessageW(window,kResetTaskOptions,static_cast<WPARAM>(TaskGroup::starLink),0),
         "host did not reset the selected trigger");
     const auto saved=loadAppSettings();
-    requireFeedback(!saved.tasks.star && saved.tasks.pickup && saved.tasks.dialogs &&
+    requireFeedback(saved.tasks.star && saved.tasks.pickup && saved.tasks.dialogs &&
         !groupModified(saved.options,TaskGroup::starLink) && saved.options.get(id)==value,
-        "task reset affected unrelated settings or failed to save its switch");
+        "task reset affected unrelated settings or turned off parent switch");
 }
 void exerciseMissingComponents(HWND window,const FeedbackProfile& profile) {
     const auto empty=profile.root+L"\\empty-component-store";

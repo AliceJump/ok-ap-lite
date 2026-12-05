@@ -32,6 +32,7 @@ constexpr int taskRows = static_cast<int>(std::size(trayTasks));
 constexpr int commandRows[]{kPanelPauseId, kPanelOverlayId, pinRow, exitRow};
 constexpr const wchar_t* categoryNames[]{L"常驻",L"日常",L"管理"};
 constexpr int sideBackId=1450, choiceFirst=1500, groupFirst=1600;
+constexpr int kOverlayUnlockRow = 2960, kOverlayResetPosRow = 2961;
 constexpr int categoryCount=static_cast<int>(std::size(categoryNames));
 constexpr UINT closeInactive = WM_APP + 80, closeAfterLeave = 1, switchAfterHover = 2;
 constexpr UINT_PTR settleFocus = 3;
@@ -65,6 +66,7 @@ Popup root, side, choices, branch;
 Popup* fieldErrorPane{};
 menu::RotaryState headerRotary;
 int headerClickZone{};
+bool headerPressedExpanded{};
 POINT lastCursorPos{};
 bool hasLastCursor{};
 struct HudAnchor {
@@ -89,7 +91,9 @@ menu::InlineEdit inlineField;
 std::wstring fieldError;
 int sideOwnerRow{};
 OptionList sideItems;
-bool showReset{};
+bool showReset{}, resetArmed{};
+std::wstring activeThemePack;
+theme::ModeOverride activeHudTheme{theme::ModeOverride::autoMode};
 menu::OutsideClicks outside;
 menu::HoverTip help;
 HWND helpRow{};
@@ -149,7 +153,7 @@ TaskGroup groupFor(int id) {
 }
 bool sideLocked() { return optionsLocked(groupFor(sideOwnerRow),switches,commands); }
 bool hasOptions(int id) {
-    return groupFor(id)!=TaskGroup::none || panel::compactManager(id);
+    return groupFor(id)!=TaskGroup::none || panel::compactManager(id) || id == kPanelOverlayId;
 }
 int bodyCount() {
     if(page==PanelPage::daily) return static_cast<int>(panel::dailyItemCount(commands.debug));
@@ -237,15 +241,12 @@ const wchar_t* sourceRowText(int id) {
     if(const auto* d=detail(id))return d->label.c_str();
     if(id==static_cast<int>(OptionId::LaunchGame) && commands.launchingGame) return L"取消启动";
     if(id==firstPageId) return categoryNames[static_cast<int>(page)];
-    if(id==kResetOptionsRow) return L"恢复默认";
+    if(id==kResetOptionsRow) return resetArmed ? L"确认恢复默认" : L"恢复默认";
     if(id==sideBackId) return L"返回";
     if(id>=choiceFirst) { const auto* c=choice(id); return c ? (id>=groupFirst ? c->group : c->label) : L""; }
     if(const auto* item=extraItem(id)) return item->name;
     if (const auto* task = taskForRow(id)) return task->name;
-    if (id == kPanelOverlayId) {
-        if (!commands.overlayEnabled) return L"开浮层";
-        return commands.overlayEditing ? L"关浮层" : L"解锁";
-    }
+    if (id == kPanelOverlayId) return L"游戏浮层";
     if (id == kPanelPauseId) return commands.paused ? L"继续" : L"暂停";
     if (id == pinRow) return L"固定";
     if (id == exitRow) return L"退出";
@@ -262,10 +263,10 @@ const wchar_t* commandHelp(const wchar_t* description, bool shortcutAvailable, c
     return helpText.c_str();
 }
 
-const wchar_t* rowHelp(int id) {
+const wchar_t* rowHelp(HWND targetRow, int id) {
     static std::wstring helpText;
     auto decorate = [&](const wchar_t* body, const wchar_t* errorWhy = nullptr) -> const wchar_t* {
-        const Popup* pane = helpRow ? level(GetParent(helpRow)) : nullptr;
+        const Popup* pane = targetRow ? level(GetParent(targetRow)) : nullptr;
         const bool squeezed = pane && pane->squeezedRows.count(id) != 0;
         const auto* d = detail(id);
         const auto* spec = optionSpec(static_cast<OptionId>(id));
@@ -278,36 +279,46 @@ const wchar_t* rowHelp(int id) {
                 val = t && !t->empty() ? L"已设置" : L"未设置";
             } else if (spec->editor == EditorKind::value) val = optionNumberText(*spec, options.get(spec->id));
         }
-        if (!squeezed && !errorWhy && val.empty()) return body;
-        // Preserve raw description verbatim when unsqueezed & without error/value override?
-        // Only enrich when squeezed, has error, or displays a constrained trailing value.
         if (!squeezed && !errorWhy) return body;
         helpText.clear();
         const wchar_t* title = rowText(id);
         if (title && *title) {
             helpText += title;
-            if (!val.empty()) { helpText += L" ("; helpText += val; helpText += L")"; }
-            helpText += L"\n";
+            if (!val.empty()) {
+                helpText += L"：";
+                helpText += val;
+            }
+            if ((errorWhy && *errorWhy) || (body && *body)) helpText += L"\n";
         }
         if (errorWhy && *errorWhy) {
             helpText += errorWhy;
             if (body && *body) helpText += L"\n";
         }
-        if (body && *body) helpText += i18n::tr(body);
-        return helpText.c_str();
+        if (body && *body) helpText += d ? body : i18n::tr(body);
+        return helpText.empty() ? nullptr : helpText.c_str();
     };
     if(auto required=missing(id)) {
         static std::wstring why;
-        why=components::missingReason(required);return why.c_str();
+        why=components::missingReason(required);
+        return decorate(why.c_str());
     }
     if(const auto* d=detail(id))return decorate(d->help.empty()?nullptr:d->help.c_str());
     if(id==firstPageId) {
         static constexpr const wchar_t* next[]{L"当前为常驻任务，点击切换到日常。",L"当前为日常任务，点击切换到管理。",L"当前为管理，点击切换到常驻任务。"};
-        return next[static_cast<int>(page)];
+        helpText = i18n::tr(L"状态");
+        helpText += L"：";
+        helpText += i18n::tr(*status ? status : L"待机");
+        if (!commands.lockKeyAvailable || !commands.pauseKeyAvailable) {
+            helpText += L" · ";
+            helpText += i18n::tr(L"快捷键被占用");
+        }
+        helpText += L"\n";
+        helpText += i18n::tr(next[static_cast<int>(page)]);
+        return helpText.c_str();
     }
-    if(id==kResetOptionsRow) return L"恢复此任务的默认设置，包括隐藏的调节参数。";
+    if(id==kResetOptionsRow) return resetArmed ? L"再次点击恢复此任务的默认设置。" : L"恢复此任务的默认设置，包括隐藏的调节参数。";
     if(id==sideBackId) return L"返回上一级选项。";
-    if(id>=choiceFirst) return rowText(id);
+    if(id>=choiceFirst) return decorate(nullptr);
     if(const auto* item=extraItem(id)) return decorate(item->help);
     if (const auto* task = taskForRow(id)) {
         const wchar_t* err = nullptr;
@@ -320,11 +331,8 @@ const wchar_t* rowHelp(int id) {
         return decorate(task->description, err);
     }
     if (id == kPanelOverlayId) {
-        const wchar_t* description = L"在游戏内打开半透明状态条，选择任务或调整设置。";
-        if (commands.overlayEnabled) description = commands.overlayEditing
-            ? L"关闭状态条并记住此选择。"
-            : L"解锁后可以拖动状态条、选择任务或调整设置。";
-        return commandHelp(description, commands.lockKeyAvailable, L"Ctrl+Alt+F10 可锁定或解锁。");
+        return commandHelp(L"在游戏内显示半透明状态胶囊；右侧展开可解锁编辑或重置位置。",
+                           commands.lockKeyAvailable, L"Ctrl+Alt+F10 可锁定或解锁。");
     }
     if (id == kPanelPauseId) return commandHelp(commands.paused ? L"恢复当前已开启任务的自动操作。"
         : L"暂停所有任务的自动操作，保留每项任务的开关设置。", commands.pauseKeyAvailable, L"快捷键 Ctrl+Alt+F11。");
@@ -368,7 +376,7 @@ void scheduleHelp(HWND row) {
     const auto now = GetTickCount64();
     const bool reshow = helpHiddenAt && (now - helpHiddenAt <= 180);
     cancelHelp(true);
-    if (!timerWindow() || !rowHelp(GetDlgCtrlID(row))) return;
+    if (!timerWindow() || !rowHelp(row, GetDlgCtrlID(row))) return;
     helpRow = row;
     helpFastReshow = reshow;
     const UINT delay = reshow ? 60u : helpDelayMs;
@@ -386,7 +394,7 @@ void showHelp(bool fadeIn = true) {
             avoid = &exclude;
         }
     }
-    if (!help.show(helpRow, helpCursor, rowHelp(GetDlgCtrlID(helpRow)), pane?paneColors(*pane):palette, fadeIn, avoid)) {
+    if (!help.show(helpRow, helpCursor, rowHelp(helpRow, GetDlgCtrlID(helpRow)), pane?paneColors(*pane):palette, fadeIn, avoid)) {
         cancelHelp();
         return;
     }
@@ -484,9 +492,26 @@ int rowHeightAt(const Popup& pane, int index) {
     return rowHeight();
 }
 
+bool showStatusBanner() {
+    if (commands.settingsSaveFailed || !commands.lockKeyAvailable || !commands.pauseKeyAvailable) return true;
+    if (statusTone == menu::StatusTone::warn || commands.runningOneTime != 0) return true;
+    if (!*status) return false;
+    return std::wcscmp(status, L"待机") != 0 && std::wcscmp(status, L"已连接") != 0 &&
+           std::wcscmp(status, L"等待游戏") != 0 && std::wcscmp(status, L"已暂停") != 0 &&
+           std::wcscmp(status, L"正在编辑浮层") != 0;
+}
+
+const wchar_t* bannerText() {
+    if (commands.settingsSaveFailed) return i18n::tr(L"设置保存失败");
+    if ((!commands.lockKeyAvailable || !commands.pauseKeyAvailable) && statusTone != menu::StatusTone::warn)
+        return i18n::tr(L"快捷键被占用");
+    return i18n::tr(status);
+}
+
 int rowTop(const Popup& pane, int i) {
     const bool primary = &pane == &root;
-    int top = inset + (primary && pinned ? 10 : 0) + (primary ? (menuDensity==MenuDensity::touch ? 32 : 24) : 0);
+    int top = inset + (primary && pinned ? 10 : 0) +
+              (primary ? (menuDensity==MenuDensity::touch ? 32 : 24) + (showStatusBanner() ? 22 : 0) : 0);
     for (int k = 0; k < i; ++k) {
         top += rowHeightAt(pane, k);
         if (primary && k == bodyCount() - 1) top += 7;
@@ -667,7 +692,7 @@ int measureWidth(const Popup& pane) {
     for (int i = 0; i < n; ++i) {
         const int id = idAt(pane, i);
         const auto* data=detail(id);
-        const int labelW = ui::textWidth(pane.font,rowText(id),data!=nullptr);
+        const int labelW = ui::textWidth(pane.font,rowText(id),data!=nullptr) + 2;
         if(data){
             const bool singleText=data->kind==TrayRowKind::text && !data->multiline;
             const int valueWidth=data->value.empty()?0:ui::textWidth(pane.smallFont,data->value.c_str(),true);
@@ -689,6 +714,9 @@ int measureWidth(const Popup& pane) {
             maxRowW=std::max(maxRowW,labelW+ui::textWidth(pane.smallFont,name)+px(pane.hwnd,59));
         }
     }
+    if (&pane != &root && showReset) {
+        maxRowW = std::max(maxRowW, ui::textWidth(pane.font, i18n::tr(L"确认恢复默认")) + px(pane.hwnd, 38));
+    }
     if (&pane != &root && *note(pane)) {
         maxRowW = std::max(maxRowW, ui::textWidth(pane.smallFont ? pane.smallFont : pane.font, note(pane)) + px(pane.hwnd, 26));
     }
@@ -697,8 +725,10 @@ int measureWidth(const Popup& pane) {
     return std::clamp(maxRowW,px(pane.hwnd,minimum),px(pane.hwnd,maximum));
 }
 
+RECT helpExcludeRect(Popup* pane);
+
 void place(Popup& pane, bool holdPosition = false) {
-    if (help.window()) cancelHelp();
+    if (help.window() && helpRow && GetParent(helpRow) == pane.hwnd) cancelHelp();
     pane.motion.finish(pane.hwnd);
     POINT anchor = rootAnchor;
     RECT parent{};
@@ -758,6 +788,10 @@ void place(Popup& pane, bool holdPosition = false) {
     SetWindowPos(pane.hwnd, HWND_TOPMOST, std::clamp<LONG>(x, work.left, work.right - width),
                  std::clamp<LONG>(y, work.top, work.bottom - h), width, h, SWP_NOACTIVATE);
     layout(pane);
+    if (help.window() && helpRow && IsWindowVisible(pane.hwnd)) {
+        const RECT ex = helpExcludeRect(level(GetParent(helpRow)));
+        help.moveTo(helpCursor, IsRectEmpty(&ex) ? nullptr : &ex);
+    }
 }
 
 void scrollTo(Popup& pane, int y) {
@@ -797,7 +831,7 @@ void stopHoverTimer() {
     hoverAnchor=nullptr;
 }
 void armLeaveTimer() {
-    if (timerWindow() && side.hwnd && !keyboard) SetTimer(timerWindow(), closeAfterLeave, 200, nullptr);
+    if (timerWindow() && side.hwnd && !keyboard) SetTimer(timerWindow(), closeAfterLeave, 320, nullptr);
 }
 
 void closePane(Popup& pane,bool focus=false) {
@@ -817,6 +851,7 @@ void closePane(Popup& pane,bool focus=false) {
 }
 void closeSide(bool focus=false) {
     stopHoverTimer();stopLeaveTimer();
+    resetArmed = false;
     closePane(side,focus);fieldError.clear();
 }
 bool createPane(Popup& pane, POINT anchor);
@@ -840,9 +875,14 @@ bool componentDetails(int owner,std::vector<TrayDetailRow>& out) {
                         badge = static_cast<std::uint8_t>(menu::RightBadge::updateDot);
                 }
             }
+            std::wstring val;
+            if (busy) val = i18n::tr(L"处理中");
+            else if (installed) val = i18n::tr(L"已安装");
+            else val = size;
             if (busy) badge = static_cast<std::uint8_t>(menu::RightBadge::updateDot);
+            else if (installed && badge == 0) badge = static_cast<std::uint8_t>(menu::RightBadge::okDot);
             out.push_back({componentRowId(pack.id),TrayRowKind::branch,i18n::tr(pack.name.c_str()),
-                           busy ? std::wstring(i18n::tr(L"处理中")) : std::wstring{}, std::move(helpStr), installed, false, false, false, badge});
+                           std::move(val), std::move(helpStr), installed, false, false, false, badge});
         }
         return true;
     }
@@ -863,6 +903,18 @@ bool componentDetails(int owner,std::vector<TrayDetailRow>& out) {
     return true;
 }
 bool detailList(int row,std::vector<TrayDetailRow>& out) {
+    if(row==kPanelOverlayId){
+        out.push_back({kOverlayUnlockRow,TrayRowKind::action,
+                       i18n::tr(commands.overlayEditing ? L"锁定浮层" : L"解锁浮层"),
+                       commands.lockKeyAvailable ? L"Ctrl+Alt+F10" : std::wstring{},
+                       i18n::tr(commands.overlayEditing ? L"锁定面板并恢复操作游戏。" : L"解锁后可以拖动状态条、选择任务或调整设置。"),
+                       false,false});
+        out.push_back({kOverlayResetPosRow,TrayRowKind::action,
+                       i18n::tr(L"重置浮层位置"),{},
+                       i18n::tr(L"将游戏内浮层恢复到左侧默认位置。"),
+                       false,false});
+        return true;
+    }
     if(componentDetails(row,out) || (extension.children && extension.children(extension.context,row,out)))return true;
     if(!panel::compactManager(row))return false;
     const auto missing=components::missingRow(row,options,commands);
@@ -881,7 +933,7 @@ void openNext(Popup& parent,int id,bool focus) {
         std::vector<int> rows;
         OptionList optionsList;
         auto field=choiceId;
-        const bool dynamic=panel::compactManager(id) || detail(id);
+        const bool dynamic=panel::compactManager(id) || id==kPanelOverlayId || detail(id);
         if(dynamic){
             if(!detailList(id,details) || details.empty()){closePane(*next);return;}
         }else if(&parent==&root){
@@ -908,11 +960,12 @@ void openNext(Popup& parent,int id,bool focus) {
             if(auto* nested=childOf(*next);nested && nested->hwnd)closePane(*nested);
             for(int i=0;i<count(*next);++i)previous.push_back(idAt(*next,i));
             refocus=GetFocus() && IsChild(next->hwnd,GetFocus());
-            invalidate(parentRow(parent,next->ownerRow));cancelHelp();
+            invalidate(parentRow(parent,next->ownerRow));
+            if (helpRow && GetParent(helpRow) == next->hwnd) cancelHelp();
         }
         next->details=std::move(details);next->rows=std::move(rows);next->ownerRow=id;next->scroll=0;
         choiceId=field;
-        if(&parent==&root){sideOwnerRow=id;sideItems=optionsList;showReset=!dynamic && groupModified(options,groupFor(id));fieldError.clear();}
+        if(&parent==&root){sideOwnerRow=id;sideItems=optionsList;showReset=!dynamic && groupModified(options,groupFor(id));resetArmed=false;fieldError.clear();}
         if(reuse){
             for(int i=0;i<count(*next);++i){
                 int current=idAt(*next,i);
@@ -1079,12 +1132,16 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 const float sc = static_cast<float>(GetDpiForWindow(w)) / 96.0f;
                 const int zone = headerRotary.zoneAt(GET_X_LPARAM(lp), static_cast<int>(std::lround(20.0f * sc)),
                                                      rc.right - static_cast<int>(std::lround(2.0f * sc)), sc);
+                if (headerRotary.hotZone != zone) {
+                    headerRotary.hotZone = zone;
+                    invalidate(root.hwnd);
+                }
                 if (zone == 0) {
                     headerRotary.lockedZone = 0;
                     headerRotary.pendingZone = 0;
                     headerRotary.dwellStart = 0;
                     if (timerWindow()) KillTimer(timerWindow(), rotaryDwellTimer);
-                } else if (zone != headerRotary.lockedZone && now >= headerRotary.cooldownUntil &&
+                } else if (cfg.ringAutoCenterMs > 0 && zone != headerRotary.lockedZone && now >= headerRotary.cooldownUntil &&
                            (zone != headerRotary.pendingZone || !headerRotary.dwellStart)) {
                     headerRotary.pendingZone = zone;
                     headerRotary.dwellStart = now;
@@ -1102,7 +1159,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             const RECT* avoid = IsRectEmpty(&ex) ? nullptr : &ex;
             if (helpRow == w) {
                 help.moveTo(helpCursor, avoid);
-            } else if (rowHelp(id)) {
+            } else if (rowHelp(w, id)) {
                 KillTimer(timerWindow(), hoverHelpDelay);
                 KillTimer(timerWindow(), hoverHelpExpiry);
                 helpRow = w;
@@ -1116,6 +1173,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     } else if (msg == WM_MOUSELEAVE || msg == WM_NCDESTROY) {
         if (id == firstPageId) {
             headerRotary.hovered = false;
+            headerRotary.hotZone = 0;
             headerRotary.pendingZone = 0;
             headerRotary.dwellStart = 0;
             if (timerWindow()) {
@@ -1152,7 +1210,9 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         pressedRow = w;
         pressedSplit = inSplit(w, GET_X_LPARAM(lp));
         headerClickZone = 0;
+        headerPressedExpanded = false;
         if (id == firstPageId && headerRotary.expanded) {
+            headerPressedExpanded = true;
             RECT rc{};
             GetClientRect(w, &rc);
             const float sc = static_cast<float>(GetDpiForWindow(w)) / 96.0f;
@@ -1166,6 +1226,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         const auto result = CallWindowProcW(originalButton, w, msg, wp, lp);
         splitClick = false;
         headerClickZone = 0;
+        headerPressedExpanded = false;
         return result;
     } else if (msg == WM_GETDLGCODE) {
         auto* key = reinterpret_cast<const MSG*>(lp);
@@ -1259,6 +1320,25 @@ void paintExtras(Popup& pane, HDC dc, bool printing) {
         menu::drawRotaryHeader(dc, hdrRect, pane.hwnd, palette, material, labels, headerRotary, lamp, true, pageErrors,
                                pane.font, pane.smallFont ? pane.smallFont : pane.font,
                                keyboard && GetFocus() == category, GetTickCount64(), animationsAllowed(), opacity);
+        if (showStatusBanner()) {
+            const float sc = static_cast<float>(GetDpiForWindow(pane.hwnd)) / 96.0f;
+            const RECT ban{px(pane.hwnd, inset), hdrRect.bottom + px(pane.hwnd, 2),
+                           r.right - px(pane.hwnd, inset), hdrRect.bottom + px(pane.hwnd, 20)};
+            ui::Canvas bc(dc, pane.frame.pixels(), pane.frame.width(), pane.frame.height());
+            const bool err = commands.settingsSaveFailed || !commands.lockKeyAvailable || !commands.pauseKeyAvailable ||
+                             statusTone == menu::StatusTone::warn;
+            const COLORREF banCol = palette.highContrast
+                ? GetSysColor(COLOR_HIGHLIGHT)
+                : (err ? (palette.error != CLR_INVALID ? palette.error : RGB(248, 113, 113))
+                       : (palette.accent != CLR_INVALID ? palette.accent : RGB(63, 169, 245)));
+            const unsigned banAlpha = static_cast<unsigned>(std::lround((palette.highContrast ? 255.0f : 34.0f) * opacity));
+            bc.fillRound(ban, 4.0f * sc, banCol, banAlpha);
+            const COLORREF txtCol = palette.highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : banCol;
+            bc.text({ban.left + px(pane.hwnd, 6), ban.top, ban.right - px(pane.hwnd, 6), ban.bottom},
+                    bannerText(), pane.smallFont ? pane.smallFont : pane.font, txtCol,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    static_cast<unsigned>(std::lround(255.0f * opacity)), true);
+        }
         const int sepY = rowBounds(root,bodyCount(),r.right).top - px(pane.hwnd,4);
         RECT line{px(pane.hwnd, 10), sepY, r.right - px(pane.hwnd, 10), sepY + 1};
         menu::paintRule(dc, line, palette, material, opacity);
@@ -1356,9 +1436,13 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
             look.literal=true;
             const bool isComponentPack = id >= firstPack && id < firstPack + 32;
             if (isComponentPack) {
+                look.mark = menu::RowMark::none;
+            } else if (d->kind == TrayRowKind::toggle) {
                 look.mark = d->checked ? menu::RowMark::boxOn : menu::RowMark::boxOff;
+            } else if (d->kind == TrayRowKind::choice) {
+                look.mark = d->checked ? menu::RowMark::radioOn : menu::RowMark::radioOff;
             } else {
-                look.mark=(d->kind==TrayRowKind::toggle || d->kind==TrayRowKind::choice) && d->checked?menu::RowMark::check:menu::RowMark::none;
+                look.mark = menu::RowMark::none;
             }
             look.trailing=d->value.empty() ? (d->kind==TrayRowKind::text ? i18n::tr(L"输入") : nullptr) : d->value.c_str();
             look.trailingFont=pane.smallFont;
@@ -1393,22 +1477,41 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
             look.mark=commands.runningOneTime==job ? menu::RowMark::pause : menu::RowMark::play;
             look.disabled=commands.runningOneTime && commands.runningOneTime!=job;
             if (commands.runningOneTime == job) look.rightBadge = menu::RightBadge::runningDot;
-        } else if (id == kPanelPauseId || id == kPanelOverlayId) {
+        } else if (extraItem(id)) {
+            look.mark = menu::RowMark::none;
+        } else if (id == kPanelOverlayId) {
+            look.mark = commands.overlayEnabled ? menu::RowMark::boxOn : menu::RowMark::boxOff;
+            if (commands.overlayEnabled && commands.overlayEditing) {
+                value = i18n::tr(L"编辑中");
+                look.trailing = value.c_str();
+                look.trailingFont = pane.smallFont;
+                look.trailingColor = palette.light ? RGB(194, 124, 18) : RGB(242, 180, 90);
+            }
+        } else if (id == kPanelPauseId) {
             const COLORREF amber = palette.light ? RGB(194, 124, 18) : RGB(242, 180, 90);
-            const bool pauseRow = id == kPanelPauseId;
-            look.mark = pauseRow
-                ? (commands.paused ? menu::RowMark::play : menu::RowMark::pause)
-                : menu::RowMark::overlay;
-            if (pauseRow && commands.paused && !palette.highContrast) look.markColor = amber;
+            look.mark = commands.paused ? menu::RowMark::play : menu::RowMark::pause;
+            if (commands.paused && !palette.highContrast) look.markColor = amber;
         } else if (id == pinRow) {
             look.mark = pinned ? menu::RowMark::check : menu::RowMark::none;
         } else if (id == exitRow) {
+            look.mark = menu::RowMark::none;
+        } else if (id == kResetOptionsRow) {
+            look.mark = menu::RowMark::none;
+            if (resetArmed && !palette.highContrast) {
+                look.trailing = L"!";
+                look.trailingFont = pane.smallFont;
+                look.trailingColor = palette.warn != CLR_INVALID ? palette.warn : (palette.light ? RGB(194, 124, 18) : RGB(242, 180, 90));
+            }
+        } else if (id >= choiceFirst && id < groupFirst) {
+            look.mark = checked(id) ? menu::RowMark::radioOn : menu::RowMark::radioOff;
+        } else if (id >= groupFirst) {
             look.mark = menu::RowMark::none;
         } else if(id==sideBackId) {
             look.mark=menu::RowMark::back;
         } else if (const auto* spec=optionSpec(static_cast<OptionId>(id)); spec && spec->editor==EditorKind::command) {
             look.mark = menu::RowMark::none;
         } else if (const auto* spec = optionSpec(static_cast<OptionId>(id)); spec && !spec->isToggle()) {
+            look.mark = menu::RowMark::none;
             if(spec->editor==EditorKind::choice) value=options.choiceLabel(spec->id);
             else if(spec->editor==EditorKind::text) {
                 const auto* text=options.text(spec->id);
@@ -1416,8 +1519,10 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
             } else value=optionNumberText(*spec,options.get(spec->id));
             look.trailing = value.c_str();
             look.trailingFont = pane.smallFont;
+        } else if (const auto* spec = optionSpec(static_cast<OptionId>(id)); spec && spec->isToggle()) {
+            look.mark = checked(id) ? menu::RowMark::boxOn : menu::RowMark::boxOff;
         } else {
-            look.mark = checked(id) ? menu::RowMark::check : menu::RowMark::none;
+            look.mark = menu::RowMark::none;
         }
 
         if (id == kScheduleRow && commands.scheduleActive && look.rightBadge == menu::RightBadge::none) {
@@ -1441,6 +1546,22 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
         const int saved=body ? SaveDC(dc) : 0;
         if(saved) IntersectClipRect(dc,viewport.left,viewport.top,viewport.right,viewport.bottom);
         menu::drawMenuRow(item, palette, pane.material && !printing, look, pane.font, opacity);
+        if (inlineField.row == row && inlineField.window && !inlineField.isMultilineRow(row) && pane.frame.pixels()) {
+            RECT input{};
+            GetWindowRect(inlineField.window, &input);
+            MapWindowPoints(nullptr, pane.hwnd, reinterpret_cast<POINT*>(&input), 2);
+            const float sc = static_cast<float>(GetDpiForWindow(pane.hwnd)) / 96.0f;
+            const RECT box{std::max<LONG>(bounds.left, input.left - px(pane.hwnd, 3)),
+                           std::max<LONG>(bounds.top + 1, input.top - 1),
+                           std::min<LONG>(bounds.right - 1, input.right + px(pane.hwnd, 3)),
+                           std::min<LONG>(bounds.bottom - 1, input.bottom + 1)};
+            ui::Canvas c(dc, pane.frame.pixels(), pane.frame.width(), pane.frame.height());
+            const COLORREF accCol = palette.accent != CLR_INVALID ? palette.accent : RGB(63, 169, 245);
+            const COLORREF errCol = palette.error != CLR_INVALID ? palette.error : RGB(248, 113, 113);
+            const bool hasErr = !fieldError.empty() || rowHasError(id);
+            c.fillRound(box, 4.0f * sc, palette.surface, 255);
+            c.strokeRound(box, 4.0f * sc, std::max(1.0f, sc), hasErr ? errCol : accCol, 220);
+        }
         if (rowSqueezed) pane.squeezedRows.insert(id);
         if(saved) RestoreDC(dc,saved);
     }
@@ -1541,10 +1662,39 @@ bool startField(Popup& p,int id,bool resume=false) {
 }
 void choose(HWND w, int id) {
     auto* pane=level(w);if(!pane)return;
-    if(inlineField.window && inlineField.row!=GetDlgItem(w,id) && !finishInline(true,false,false))return;
+    if(inlineField.window && inlineField.row!=GetDlgItem(w,id) && !finishInline(true,true,false))return;
+    if(id != kResetOptionsRow && resetArmed) {
+        resetArmed = false;
+        if(side.hwnd) {
+            if(HWND r = GetDlgItem(side.hwnd, kResetOptionsRow)) SetWindowTextW(r, rowText(kResetOptionsRow));
+            invalidate(side.hwnd);
+        }
+    }
     if(id==firstPageId){
-        if (headerClickZone != 0) rotateHeader(headerClickZone, true);
-        else cyclePage(1);
+        if (headerPressedExpanded) {
+            if (headerClickZone != 0) rotateHeader(headerClickZone, true);
+            else {
+                const ULONGLONG now = GetTickCount64();
+                headerRotary.expandStartVal = headerRotary.currentExpand(now, theme::current().headerTransitionMs, animationsAllowed());
+                headerRotary.expanded = false;
+                headerRotary.lockedZone = 0;
+                headerRotary.expandAnimStart = now;
+                invalidate(root.hwnd);
+                syncRowAnimTimer();
+            }
+        } else {
+            cyclePage(1);
+        }
+        return;
+    }
+    if(id==kOverlayUnlockRow) {
+        SendMessageW(host, kPanelOverlay, 1, 0);
+        refreshDetails();
+        return;
+    }
+    if(id==kOverlayResetPosRow) {
+        SendMessageW(host, kPanelOverlay, 2, 0);
+        closeSide();
         return;
     }
     if(auto* d=detail(id)){
@@ -1570,7 +1720,17 @@ void choose(HWND w, int id) {
         return;
     }
     if(pane==&side && id==kResetOptionsRow){
-        if(showReset && !sideLocked())SendMessageW(host,kResetTaskOptions,static_cast<WPARAM>(groupFor(sideOwnerRow)),0);
+        if(showReset && !sideLocked()) {
+            if(!resetArmed) {
+                resetArmed = true;
+                if(HWND r = GetDlgItem(side.hwnd, kResetOptionsRow)) SetWindowTextW(r, rowText(kResetOptionsRow));
+                place(side);
+                invalidate(side.hwnd);
+            } else {
+                resetArmed = false;
+                SendMessageW(host,kResetTaskOptions,static_cast<WPARAM>(groupFor(sideOwnerRow)),0);
+            }
+        }
         return;
     }
     if(pane==&root && hasOptions(id) && (splitClick || (page==PanelPage::manage))){openSide(id,keyboard);return;}
@@ -1582,8 +1742,12 @@ void choose(HWND w, int id) {
     }else if(auto* task=taskForRow(id)){
         if(id!=sideOwnerRow)closeSide();
         SendMessageW(host,kPanelToggle,task->id,0);
-    }else if(id==kPanelOverlayId||id==kPanelPauseId){
-        closeSide();SendMessageW(host,id==kPanelOverlayId?kPanelOverlay:kPanelPause,0,0);
+    }else if(id==kPanelOverlayId){
+        if(sideOwnerRow!=kPanelOverlayId)closeSide();
+        SendMessageW(host,kPanelOverlay,0,0);
+        if(side.hwnd && sideOwnerRow==kPanelOverlayId)refreshDetails();
+    }else if(id==kPanelPauseId){
+        closeSide();SendMessageW(host,kPanelPause,0,0);
     }else if(id==pinRow)SendMessageW(host,kPanelPin,0,0);
     else if(id==exitRow)PostMessageW(host,kPanelExit,0,0);
     else if(pane==&side){
@@ -1980,7 +2144,8 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
     static unsigned generation{};
     const bool languageChanged=options.uiLanguage!=settings.uiLanguage || generation!=i18n::generation;
     generation=i18n::generation;
-    const bool hadNote = *note(side) != 0, priorPinned = pinned, hadStatus = *status != 0;
+    const bool hadNote = *note(side) != 0, priorPinned = pinned, hadBanner = showStatusBanner();
+    const std::wstring priorBanner = hadBanner ? bannerText() : std::wstring{};
     const bool componentsChanged=commands.installedComponents!=current.installedComponents || commands.busyComponent!=current.busyComponent;
     const bool overlayChanged = commands.overlayEnabled != current.overlayEnabled ||
         commands.overlayEditing != current.overlayEditing || commands.lockKeyAvailable != current.lockKeyAvailable;
@@ -1990,9 +2155,20 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
     switches = tasks;
     pinned = fixed;
     options = settings;
+    options.themePack = theme::activePackIndex();
     commands = current;
     if(updateTitle)parseStatus(title);
     if (!root.hwnd && !hud.editor) return;
+    const auto& curTheme = theme::current();
+    const bool themeChanged = activeThemePack != curTheme.themePack || activeHudTheme != curTheme.hudTheme;
+    if (themeChanged) {
+        activeThemePack = curTheme.themePack;
+        activeHudTheme = curTheme.hudTheme;
+        if (root.hwnd && !hud.editor) {
+            palette = menu::palette();
+            for (auto* p : {&root, &side, &choices, &branch}) if (p->hwnd) setMaterial(*p);
+        }
+    }
     const int rows = bodyCount();
     const bool rootRowsChanged = root.hwnd && priorRows != rows;
     if (rootRowsChanged) {
@@ -2030,6 +2206,7 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
                 if(GetFocus()==row)SetFocus(GetDlgItem(side.hwnd,static_cast<int>(sideItems[0])));
                 if(helpRow==row)cancelHelp();
                 DestroyWindow(row);
+                resetArmed = false;
             }
             showReset=resetNeeded;
             sideRowsChanged=true;
@@ -2086,7 +2263,9 @@ static void updatePanels(const TaskSwitches& tasks,const wchar_t* title,bool fix
         RECT r{};
         return side.hwnd && GetWindowRect(side.hwnd, &r) && (r.right - r.left) != measureWidth(side);
     }();
-    if (root.hwnd && (rootRowsChanged || hadStatus != (*status != 0) || priorPinned != pinned || rootWidthChanged)) {
+    const bool nowBanner = showStatusBanner();
+    const bool bannerChanged = (hadBanner != nowBanner) || (nowBanner && priorBanner != bannerText());
+    if (root.hwnd && (rootRowsChanged || bannerChanged || priorPinned != pinned || rootWidthChanged)) {
         place(root, true);
         if (side.hwnd) place(side);
     }
@@ -2126,6 +2305,9 @@ bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wc
     trayIcon = iconBounds ? *iconBounds : RECT{};
     updateTrayPanel(tasks, title, fixed, settings, current);
     if (!root.hwnd) {
+        const auto& curTheme = theme::current();
+        activeThemePack = curTheme.themePack;
+        activeHudTheme = curTheme.hudTheme;
         palette = menu::palette();
         page=current.page;
         headerRotary={};

@@ -138,7 +138,7 @@ float RotaryState::currentExpand(ULONGLONG now, int transitionMs, bool animation
 
 int RotaryState::zoneAt(int clientX, int left, int right, float scale) const {
     const float center = (left + right) * 0.5f;
-    const float deadHalf = std::min(16.0f * scale, std::max(8.0f * scale, (right - left) * 0.16f));
+    const float deadHalf = std::min(20.0f * scale, std::max(12.0f * scale, (right - left) * 0.18f));
     const float dx = static_cast<float>(clientX) - center;
     if (dx < -deadHalf) return -1;
     if (dx > deadHalf) return 1;
@@ -191,7 +191,8 @@ Palette palette() {
     }
     if (lib) FreeLibrary(lib);
     const auto& cfg = theme::current();
-    const bool isLight = light != 0;
+    const bool isLight = cfg.hudTheme == theme::ModeOverride::light ||
+                         (cfg.hudTheme == theme::ModeOverride::autoMode && light != 0);
     Palette out = isLight
         ? Palette{RGB(245, 248, 253), RGB(26, 38, 53), RGB(205, 214, 228), RGB(220, 228, 240),
                   RGB(88, 104, 124), false, true, transparency != 0,
@@ -389,6 +390,30 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
                 }
                 break;
             }
+            case RowMark::radioOff: {
+                const float r = 5.0f * scale;
+                const RECT ring{
+                    static_cast<LONG>(std::lround(cx - r)),
+                    static_cast<LONG>(std::lround(cy - r)),
+                    static_cast<LONG>(std::lround(cx + r)),
+                    static_cast<LONG>(std::lround(cy + r))
+                };
+                canvas.strokeRound(ring, r, 1.25f * scale, p.muted, 210);
+                break;
+            }
+            case RowMark::radioOn: {
+                const float r = 5.0f * scale;
+                const RECT ring{
+                    static_cast<LONG>(std::lround(cx - r)),
+                    static_cast<LONG>(std::lround(cy - r)),
+                    static_cast<LONG>(std::lround(cx + r)),
+                    static_cast<LONG>(std::lround(cy + r))
+                };
+                const COLORREF fill = p.highContrast ? GetSysColor(COLOR_HIGHLIGHT) : accentOf(p);
+                canvas.strokeRound(ring, r, 1.35f * scale, fill, 255);
+                canvas.fillCircle(cx, cy, 2.6f * scale, fill, 255);
+                break;
+            }
             case RowMark::pause: {
                 const float barW = 2.0f * scale, barH = 7.0f * scale, gap = 2.0f * scale;
                 const float top = cy - barH * 0.5f;
@@ -435,28 +460,32 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
         : static_cast<int>(std::lround((hasAvatar ? 24.0f : 21.0f) * scale));
 
     int trailingReserved = 0;
+    bool trailingSqueezed = false;
     if (look.trailing && *look.trailing) {
         HFONT trFont = look.trailingFont ? look.trailingFont : font;
         const int naturalTw = ui::textWidth(trFont, look.trailing, look.literal);
         const int availRow = std::max(0, cursorRight - textLeft);
         // Priority to value display ("吞左标题"), while capping extreme path strings if a title exists.
         const int maxTrW = (look.label && *look.label) ? std::max(static_cast<int>(std::lround(36.0f * scale)), availRow * 70 / 100) : availRow;
-        const int tw = std::min(naturalTw + 2, std::min(availRow, maxTrW));
+        const int tw = std::min(naturalTw + 4, std::min(availRow, maxTrW));
         const int trLeft = std::max(textLeft, cursorRight - tw);
+        const int drawnTrW = cursorRight - trLeft;
+        trailingSqueezed = (naturalTw + 2 > drawnTrW);
         const COLORREF trInk = highlighted && p.highContrast
             ? GetSysColor(COLOR_HIGHLIGHTTEXT)
             : (p.light && !p.highContrast && !material ? p.ink
                : (look.trailingColor != CLR_INVALID ? look.trailingColor : p.muted));
         canvas.text({trLeft, 0, cursorRight, h}, look.trailing, trFont, trInk,
                     DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX, 255, look.literal);
-        trailingReserved = (cursorRight - trLeft) + static_cast<int>(std::lround(6.0f * scale));
+        trailingReserved = drawnTrW + static_cast<int>(std::lround(6.0f * scale));
         cursorRight -= trailingReserved;
     }
 
     const int textRight = std::max(textLeft, std::min(cursorRight, w - splitW - rightPad - look.editInset));
     const int availLabelW = std::max(0, textRight - textLeft);
     const int natLabelW = (look.label && *look.label) ? ui::textWidth(font, look.label, look.literal) : 0;
-    const bool squeezed = (look.label && *look.label && natLabelW > availLabelW);
+    const bool labelSqueezed = (look.label && *look.label && natLabelW + 2 > availLabelW);
+    const bool squeezed = labelSqueezed || trailingSqueezed;
     if (look.outSqueezed) *look.outSqueezed = squeezed;
 
     if (look.label && *look.label && availLabelW > 0) {
@@ -465,7 +494,7 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
     }
 
     // Zero-offset tiny '!' indicator inside the fixed left gutter when a title is squeezed.
-    if (squeezed && look.showSqueezedExclaim && theme::current().showSqueezedBadge && !p.highContrast && !hasAvatar) {
+    if (labelSqueezed && look.showSqueezedExclaim && theme::current().showSqueezedBadge && !p.highContrast && !hasAvatar) {
         drawSqueezedExclaim(canvas, cx, cy, scale, p, look.mark != RowMark::none, 255);
     }
 
@@ -603,8 +632,15 @@ void drawRotaryHeader(HDC dc, const RECT& bounds, HWND window, const Palette& p,
                 const int ww = ui::textWidth(smallFont, lbl) + static_cast<int>(std::lround(8.0f * s));
                 const int wl = static_cast<int>(std::lround(wcx - ww * 0.5f));
                 const int wr = static_cast<int>(std::lround(wcx + ww * 0.5f));
-                const unsigned wingA = static_cast<unsigned>(std::lround(150.0f * exp));
-                c.text({wl, 0, wr, h}, lbl, smallFont, p.muted,
+                const bool wingHot = rotary.hovered && rotary.hotZone == rel;
+                if (wingHot) {
+                    c.fillRound({wl, static_cast<LONG>(std::lround(2.5f * s)), wr, h - static_cast<LONG>(std::lround(2.5f * s))},
+                                4.5f * s, p.hover,
+                                p.highContrast ? 200u : static_cast<unsigned>(std::lround(130.0f * exp)));
+                }
+                const COLORREF wingCol = wingHot ? (p.highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : p.ink) : p.muted;
+                const unsigned wingA = static_cast<unsigned>(std::lround((wingHot ? 235.0f : 170.0f) * exp));
+                c.text({wl, 0, wr, h}, lbl, smallFont, wingCol,
                        DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, wingA);
                 if (pageErrors[idx]) {
                     const float pipX = std::clamp(static_cast<float>(wr) - 2.0f * s, static_cast<float>(vpLeft) + 2.0f * s, static_cast<float>(vpRight) - 2.0f * s);

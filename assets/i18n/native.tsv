@@ -96,3 +96,18 @@ Ctrl+Alt+F10 可锁定或解锁。	Ctrl+Alt+F10 locks or unlocks the HUD.	Ctrl+A
 锁定	Lock	ロック	잠그기	Bloquear	鎖定
 最小值	Minimum	最小値	최솟값	Mínimo	最小值
 范围	Range	範囲	범위	Intervalo	範圍
+游戏浮层	Game HUD	ゲーム HUD	게임 HUD	HUD del juego	遊戲浮層
+编辑中	Editing	編集中	편집 중	Editando	編輯中
+解锁浮层	Unlock HUD	HUD をロック解除	HUD 잠금 해제	Desbloquear HUD	解鎖浮層
+重置浮层位置	Reset HUD position	HUD の位置をリセット	HUD 위치 초기화	Restablecer posición del HUD	重設浮層位置
+浮层位置已重置	HUD position reset	HUD の位置をリセットしました	HUD 위치를 초기화했습니다	Posición del HUD restablecida	已重設浮層位置
+将游戏内浮层恢复到左侧默认位置。	Restore the in-game HUD to its default position on the left.	ゲーム内 HUD を左側の既定位置に戻します。	게임 내 HUD를 왼쪽 기본 위치로 되돌립니다.	Restablece el HUD del juego a su posición predeterminada a la izquierda.	將遊戲內浮層恢復到左側預設位置。
+在游戏内显示半透明状态胶囊；右侧展开可解锁编辑或重置位置。	Show the translucent status capsule in-game; expand on the right to unlock editing or reset position.	ゲーム内に半透明のステータスカプセルを表示します。右側から編集ロック解除や位置リセットができます。	게임 화면에 반투명 상태 캡슐을 표시합니다. 오른쪽 메뉴에서 편집 잠금 해제나 위치 초기화를 할 수 있습니다.	Muestra la cápsula de estado translúcida en el juego; despliega a la derecha para desbloquear o restablecer su posición.	在遊戲內顯示半透明狀態膠囊；右側展開可解鎖編輯或重設位置。
+确认恢复默认	Confirm reset	初期値に戻す（確認）	기본값 복원 확인	Confirmar restablecimiento	確認還原預設值
+再次点击恢复此任务的默认设置。	Click again to restore this task’s default settings.	もう一度クリックするとこのタスクの設定を初期値に戻します。	다시 클릭하면 이 작업의 기본 설정을 복원합니다.	Vuelve a hacer clic para restablecer los ajustes predeterminados de esta tarea.	再次點選以還原此任務的預設值。
+界面主题	Interface theme	UI テーマ	인터페이스 테마	Tema de interfaz	介面主題
+选择托盘与浮层的配色和动效主题。	Choose the color palette and animation theme for the tray and HUD.	トレイと HUD の配色・アニメーションテーマを選択します。	트레이와 HUD의 색상 및 애니메이션 테마를 선택합니다.	Elige la paleta de colores y animaciones para la bandeja y el HUD.	選擇托盤與浮層的配色與動效主題。
+樱落暮色	Sakura Dusk	桜暮れ	벚꽃 황혼	Crepúsculo Sakura	櫻落暮色
+极夜霓虹	Midnight Neon	極夜ネオン	극야 네온	Neón Nocturno	極夜霓虹
+珍珠浅色	Pearl Light	パールライト	진주 라이트	Luz Perla	珍珠淺色
+状态	Status	状態	상태	Estado	狀態

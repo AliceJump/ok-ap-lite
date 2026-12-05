@@ -157,7 +157,8 @@ void mergeIniFile(const fs::path& file, Config& cfg, std::wstring& imageFile) {
     if (eq(hdrMode, L"step")) cfg.headerMode = HeaderMode::step;
     else if (eq(hdrMode, L"ring")) cfg.headerMode = HeaderMode::ring;
     readInt(file, L"Header", L"HoverDelayMs", 0, 600, cfg.ringHoverDelayMs);
-    readInt(file, L"Header", L"AutoCenterMs", 80, 1200, cfg.ringAutoCenterMs);
+    readInt(file, L"Header", L"AutoCenterMs", 0, 1200, cfg.ringAutoCenterMs);
+    if (cfg.ringAutoCenterMs > 0 && cfg.ringAutoCenterMs < 80) cfg.ringAutoCenterMs = 80;
     readInt(file, L"Header", L"TransitionMs", 0, 1000, cfg.headerTransitionMs);
 
     readInt(file, L"Capsule", L"IdleFadeMs", 500, 60000, cfg.idleFadeMs);
@@ -187,15 +188,17 @@ void mergeIniFile(const fs::path& file, Config& cfg, std::wstring& imageFile) {
     readPalette(file, L"Palette.Light", cfg.light);
 }
 
+std::mutex cacheMu;
+bool forceReload = false;
+
 } // namespace
 
 const Config& current() {
-    static std::mutex mu;
     static Config cached;
     static fs::path cachedRoot, cachedMainIni, cachedPackIni, cachedImgPath;
     static FileStamp mainStamp{}, packStamp{}, imgStamp{};
 
-    std::lock_guard lock(mu);
+    std::lock_guard lock(cacheMu);
     const fs::path root = files::dataRoot();
     const fs::path mainIni = root.empty() ? fs::path{} : (root / L"theme.ini");
     const FileStamp curMain = stampOf(mainIni);
@@ -224,10 +227,11 @@ const Config& current() {
     }
     const FileStamp curImg = stampOf(expectedImgPath);
 
-    if (root == cachedRoot && mainIni == cachedMainIni && packIni == cachedPackIni &&
+    if (!forceReload && root == cachedRoot && mainIni == cachedMainIni && packIni == cachedPackIni &&
         expectedImgPath == cachedImgPath && curMain == mainStamp && curPack == packStamp && curImg == imgStamp) {
         return cached;
     }
+    forceReload = false;
 
     Config next;
     next.themePack = pack;
@@ -301,14 +305,14 @@ ThemePack=default
 ; CapsuleTheme=auto      ; auto | dark | light（游戏内胶囊深浅模式）
 
 [Layout]
-; MaxMenuWidth=180       ; 面板最大宽度 (110-360 px)
+; MaxMenuWidth=220       ; 面板最大宽度 (110-360 px)
 ; MinMenuWidth=114       ; 面板最小宽度 (96-240 px)
-; ShowSqueezedBadge=1    ; 标题被省略时在左侧显示感叹号提示 (0/1)
+; ShowSqueezedBadge=0    ; 标题被省略时在左侧显示感叹号提示 (0/1)
 
 [Header]
 ; Mode=ring              ; ring（三态圆环转盘）| step（直接点击切换）
 ; HoverDelayMs=80        ; 顶栏悬停展开延迟 (0-600 ms)
-; AutoCenterMs=240       ; 指向左右翼自动居中延迟 (80-1200 ms)
+; AutoCenterMs=0         ; 指向左右翼自动居中延迟 (0 表示仅点击/滚轮切换，80-1200 ms)
 ; TransitionMs=400       ; 转盘与页面过渡时长 (0-1000 ms)
 
 [Capsule]
@@ -483,6 +487,37 @@ void ensureDefaults() {
     writeIniIfMissing(root / L"themes" / L"sakura" / L"theme.ini", kSakuraThemeIni);
     writeIniIfMissing(root / L"themes" / L"neon" / L"theme.ini", kNeonThemeIni);
     writeIniIfMissing(root / L"themes" / L"pearl" / L"theme.ini", kPearlThemeIni);
+}
+
+int activePackIndex() {
+    const auto& pack = current().themePack;
+    if (eq(pack, L"sakura")) return 1;
+    if (eq(pack, L"neon")) return 2;
+    if (eq(pack, L"pearl")) return 3;
+    return 0;
+}
+
+bool selectThemePack(int index) {
+    const wchar_t* value = nullptr;
+    switch (index) {
+        case 0: value = L"default"; break;
+        case 1: value = L"sakura"; break;
+        case 2: value = L"neon"; break;
+        case 3: value = L"pearl"; break;
+        default: return false;
+    }
+    const fs::path root = files::dataRoot();
+    if (root.empty()) return false;
+    ensureDefaults();
+    const fs::path mainIni = root / L"theme.ini";
+    if (!WritePrivateProfileStringW(L"General", L"ThemePack", value, mainIni.c_str())) return false;
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, mainIni.c_str());
+    {
+        std::lock_guard lock(cacheMu);
+        forceReload = true;
+    }
+    (void)current();
+    return true;
 }
 
 } // namespace lite::theme

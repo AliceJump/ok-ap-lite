@@ -706,10 +706,10 @@ void testPages(Host& state, HWND panel) {
             "choice did not keep anchored options");
     SendDlgItemMessageW(panel, firstDailyId, WM_KEYDOWN, VK_RIGHT, 0);
     select(OptionId::DailyMulti);
-    require(field(OptionId::AccountList), "missing account list");
+    require(!field(OptionId::AccountList) && field(OptionId::AccountOverrides), "missing unified account configuration");
     select(OptionId::DailyIndependent);
     require(field(OptionId::AccountOverrides), "missing account overrides");
-    select(OptionId::AccountList);
+    select(OptionId::AccountOverrides);
     require(hudOptionsOpen(panel, kAccountsRow) && !FindWindowW(L"OkApAccountManager", nullptr),
             "account command left HUD");
     require(state.commands.page == PanelPage::manage && !GetDlgItem(panel, firstDailyId),
@@ -774,6 +774,7 @@ void testPages(Host& state, HWND panel) {
     require(!state.resets, "running collector accepted reset");
     state.commands.overlayEditing = true;
     state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
+    click(panel,kResetOptionsRow);
     click(panel,kResetOptionsRow);
     require(state.resets == 1 && state.options.collection.miningBlacklist.empty() &&
                 !hudField(panel, kResetOptionsRow) &&
@@ -843,8 +844,8 @@ void testLocalizedHud(Host& state,HWND owner,HWND game) {
     show(true);
     const UINT dpi=GetDpiForWindow(state.overlay.editorWindow());
     const auto base=bounds(state.overlay.editorWindow());
-    require(base.right-base.left>=MulDiv(114,dpi,96) && base.right-base.left<=MulDiv(180,dpi,96),
-            "default Chinese layout exceeded [114, 180] dip bounds");
+    require(base.right-base.left>=MulDiv(114,dpi,96) && base.right-base.left<=MulDiv(220,dpi,96),
+            "default Chinese layout exceeded [114, 220] dip bounds");
     for(bool jp:{false,true}) {
         state.overlay.hide();japaneseHud=jp;i18n::lookup=testTranslation;
         state.options.uiLanguage=jp?4:3;show(true);auto panel=state.overlay.editorWindow();

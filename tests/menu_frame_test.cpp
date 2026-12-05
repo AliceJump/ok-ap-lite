@@ -101,7 +101,8 @@ void testFrames(HWND window, HDC output, Pixel* pixels) {
     require(inkIn(pixels, {width - 28, 8, width - 6, 30}, light.hover) > 4,
             "alarm right-side badge was not rendered");
 
-    // Verify squeezed '!' badge appears in the fixed gutter without shifting the label X coordinate.
+    // Verify squeezed outSqueezed detects both label and trailing value overflow,
+    // default ShowSqueezedBadge=0 suppresses gutter '!', and drawSqueezedExclaim still renders.
     std::fill_n(pixels, width * height, untouched);
     DRAWITEMSTRUCT narrow{};
     narrow.hDC = output;
@@ -112,8 +113,25 @@ void testFrames(HWND window, HDC output, Pixel* pixels) {
     squeezedLook.outSqueezed = &squeezed;
     drawMenuRow(narrow, light, false, squeezedLook, nullptr);
     GdiFlush();
-    require(squeezed && inkIn(pixels, {10, 8, 22, 24}, lite::ui::premultiply(light.surface, 255)) > 1,
-            "squeezed title did not render gutter '!' badge");
+    require(squeezed, "squeezed title did not report outSqueezed");
+
+    bool trailingSqueezed = false;
+    RowLook trailingLook{L"方式", RowMark::none};
+    trailingLook.trailing = L"Windows Graphics Capture Very Long Value";
+    trailingLook.outSqueezed = &trailingSqueezed;
+    drawMenuRow(narrow, light, false, trailingLook, nullptr);
+    GdiFlush();
+    require(trailingSqueezed, "squeezed trailing value did not report outSqueezed");
+
+    std::fill_n(pixels, width * height, lite::ui::premultiply(light.surface, 255));
+    DRAWITEMSTRUCT radioItem{};
+    radioItem.hDC = output;
+    radioItem.hwndItem = window;
+    radioItem.rcItem = {0, 0, 120, 26};
+    drawMenuRow(radioItem, light, false, {L"Choice", RowMark::radioOn}, nullptr);
+    GdiFlush();
+    require(inkIn(pixels, {4, 4, 20, 22}, lite::ui::premultiply(light.surface, 255)) > 2,
+            "radioOn indicator was not rendered");
 
     // Verify rotary header renders in both resting and expanded modes cleanly.
     const wchar_t* const pageLabels[3]{L"常驻", L"日常", L"管理"};

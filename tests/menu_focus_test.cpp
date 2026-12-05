@@ -50,9 +50,17 @@ LRESULT CALLBACK hostProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     }
     if (message == kPanelOverlay || message == kPanelPause) {
         if (message == kPanelOverlay) {
-            const bool edit = !(state->commands.overlayEnabled && state->commands.overlayEditing);
-            state->commands.overlayEnabled = edit;
-            state->commands.overlayEditing = edit;
+            if (w == 1) {
+                const bool edit = !state->commands.overlayEditing;
+                state->commands.overlayEnabled = true;
+                state->commands.overlayEditing = edit;
+            } else if (w == 2) {
+                // Reset position action
+            } else {
+                const bool nextOn = !state->commands.overlayEnabled;
+                state->commands.overlayEnabled = nextOn;
+                if (!nextOn) state->commands.overlayEditing = false;
+            }
             ++state->overlayChanges;
         } else {
             state->commands.paused = !state->commands.paused;
@@ -210,8 +218,12 @@ void testHoverHelp(HWND host, TestHost& state) {
         if (id == kPanelOverlayId || id == kPanelPauseId) {
             const UINT command = id == kPanelOverlayId ? kPanelOverlay : kPanelPause;
             SendMessageW(host, command, 0, 0);
-            require(visibleTip() && textOf(visibleTip()) != content, "external action left stale command help visible");
-            require(textOf(row) == (id == kPanelOverlayId ? L"关浮层" : L"继续"), "command label did not update");
+            if (id == kPanelPauseId) {
+                require(visibleTip() && textOf(visibleTip()) != content, "external action left stale command help visible");
+                require(textOf(row) == L"继续", "command label did not update");
+            } else {
+                require(textOf(row) == L"游戏浮层", "overlay row label changed unexpectedly");
+            }
             SendMessageW(host, command, 0, 0);
             require(visibleTip() && textOf(visibleTip()) == content, "restored command showed stale help");
             bool& available = id == kPanelOverlayId ? state.commands.lockKeyAvailable : state.commands.pauseKeyAvailable;
@@ -256,10 +268,10 @@ void testHoverHelp(HWND host, TestHost& state) {
         GetWindowRect(root, &rootBox);
         GetWindowRect(sub, &subBox);
         const int minW = MulDiv(114, dpi, 96);
-        const int ceilingW = MulDiv(180, dpi, 96);
+        const int ceilingW = MulDiv(220, dpi, 96);
         require(rootBox.right - rootBox.left >= minW && rootBox.right - rootBox.left <= ceilingW &&
                 subBox.right - subBox.left >= minW && subBox.right - subBox.left <= ceilingW,
-                "tray panels exceeded v0.2.0 [114, 180] dip bounds");
+                "tray panels exceeded [114, 220] dip bounds");
     }
 
     for (auto option : visibleStarOptions) {
@@ -298,6 +310,35 @@ void testHoverHelp(HWND host, TestHost& state) {
     }
     SendMessageW(story, BM_CLICK, 0, 0);
     require(!visibleTip(), "clicking a task kept its tooltip open");
+    // Hovering an expandable row must keep its tooltip alive past the 100ms submenu open.
+    SendMessageW(star, WM_MOUSEMOVE, 0, MAKELPARAM(12, 12));
+    dispatchHoverTimers(650);
+    require(visibleSubmenu() && visibleTip() &&
+            textOf(visibleTip()).find(trayTasks[1].description) != std::wstring::npos,
+            "submenu auto-open cancelled hover tooltip on expandable row");
+    SendMessageW(star, WM_MOUSELEAVE, 0, 0);
+
+    // Rotary header: hovering must NOT auto-switch pages; clicking wings switches -1/+1, center pill stays put.
+    HWND header = GetDlgItem(root, firstPageId);
+    RECT hdrRc{};
+    GetClientRect(header, &hdrRc);
+    SendMessageW(header, WM_MOUSEMOVE, 0, MAKELPARAM(hdrRc.right - 8, hdrRc.bottom / 2));
+    dispatchHoverTimers(450);
+    require(state.commands.page == PanelPage::triggers, "rotary header auto-switched page on hover");
+    SendMessageW(header, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(hdrRc.right / 2, hdrRc.bottom / 2));
+    SendMessageW(header, WM_LBUTTONUP, 0, MAKELPARAM(hdrRc.right / 2, hdrRc.bottom / 2));
+    require(state.commands.page == PanelPage::triggers, "clicking expanded center pill unexpectedly switched page");
+    SendMessageW(header, WM_MOUSEMOVE, 0, MAKELPARAM(hdrRc.right - 8, hdrRc.bottom / 2));
+    dispatchHoverTimers(120);
+    SendMessageW(header, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(hdrRc.right - 8, hdrRc.bottom / 2));
+    SendMessageW(header, WM_LBUTTONUP, 0, MAKELPARAM(hdrRc.right - 8, hdrRc.bottom / 2));
+    require(state.commands.page == PanelPage::daily, "clicking right wing did not advance page");
+    SendMessageW(header, WM_MOUSEMOVE, 0, MAKELPARAM(24, hdrRc.bottom / 2));
+    dispatchHoverTimers(120);
+    SendMessageW(header, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(24, hdrRc.bottom / 2));
+    SendMessageW(header, WM_LBUTTONUP, 0, MAKELPARAM(24, hdrRc.bottom / 2));
+    require(state.commands.page == PanelPage::triggers, "clicking left wing did not go back one page");
+
     enter(story);
     hideTrayPanel();
     dispatchHoverTimers(650);
@@ -412,6 +453,52 @@ std::vector<DWORD> statusPixels(HWND root, HWND header) {
     return result;
 }
 
+bool rowHasLeftMark(HWND pane, HWND row) {
+    RECT client{}, rc = windowBounds(row);
+    GetClientRect(pane, &client);
+    MapWindowPoints(nullptr, pane, reinterpret_cast<POINT*>(&rc), 2);
+    require(client.right > 0 && client.bottom > 0 && rc.right > rc.left && rc.bottom > rc.top,
+            "empty pane or row bounds for left mark check");
+    HDC dc = CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};
+    auto& h = info.bmiHeader;
+    h.biSize = sizeof(h);
+    h.biWidth = client.right;
+    h.biHeight = -client.bottom;
+    h.biPlanes = 1;
+    h.biBitCount = 32;
+    h.biCompression = BI_RGB;
+    void* pixels{};
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    require(dc && bitmap && pixels, "left-mark bitmap unavailable");
+    const auto old = SelectObject(dc, bitmap);
+    SendMessageW(pane, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+    GdiFlush();
+    const int dpi = static_cast<int>(GetDpiForWindow(pane));
+    const int x0 = std::clamp<int>(rc.left + MulDiv(5, dpi, 96), 0, client.right);
+    const int x1 = std::clamp<int>(rc.left + MulDiv(17, dpi, 96), x0, client.right);
+    const int y0 = std::clamp<int>(rc.top + MulDiv(6, dpi, 96), 0, client.bottom);
+    const int y1 = std::clamp<int>(rc.bottom - MulDiv(6, dpi, 96), y0, client.bottom);
+    const int refX = std::clamp<int>(rc.left + MulDiv(19, dpi, 96), 0, client.right - 1);
+    const int refY = std::clamp<int>((rc.top + rc.bottom) / 2, 0, client.bottom - 1);
+    const auto* buf = static_cast<const DWORD*>(pixels);
+    const DWORD bg = buf[static_cast<std::size_t>(refY) * client.right + refX];
+    bool hasMark = false;
+    for (int y = y0; y < y1 && !hasMark; ++y) {
+        const auto* line = buf + static_cast<std::size_t>(y) * client.right;
+        for (int x = x0; x < x1; ++x) {
+            if (line[x] != bg) {
+                hasMark = true;
+                break;
+            }
+        }
+    }
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    return hasMark;
+}
+
 void testCategoriesAndChoices(HWND host, TestHost& state) {
     state = {};
     state.options.setText(OptionId::PickupRules, L"晨花\n矿石");
@@ -447,7 +534,13 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
                 "category switch did not replace the body and close its side menu");
     };
     permanent();
-    const auto task = windowBounds(requiredRow(root, 201)), head = windowBounds(header);
+    auto clientBounds = [](HWND parent, HWND child) {
+        RECT r = windowBounds(child);
+        MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&r), 2);
+        return r;
+    };
+    const auto task = clientBounds(root, requiredRow(root, 201)), head = clientBounds(root, header);
+    require(rowHasLeftMark(root, requiredRow(root, 201)), "unchecked task row lost its checkbox");
     const auto dpi = GetDpiForWindow(root);
     require(textOf(header).find(L"常驻") != std::wstring::npos && head.left == task.left &&
                 head.right == task.right && head.bottom <= task.top &&
@@ -459,7 +552,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
         state.commands.paused = (step == 2);
         state.commands.settingsSaveFailed = (step == 3);
         updateTrayPanel(state.tasks, L"ok-ap", state.pinned, state.options, state.commands);
-        const auto area = windowBounds(header);
+        const auto area = clientBounds(root, header);
         require(EqualRect(&head, &area), "changing lamp state moved the rotary header");
         auto shown = statusPixels(root, header);
         require(std::find(statuses.begin(), statuses.end(), shown) == statuses.end(),
@@ -539,9 +632,16 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     HWND firstList=FindWindowW(L"OkApTaskChoices",nullptr);
     require(firstList && GetWindow(firstList,GW_OWNER)==side && GetDlgItem(firstList,groupBase) && GetDlgItem(firstList,group) && !GetDlgItem(side, valueBase),
             "commission categories absent");
+    require(!rowHasLeftMark(side, requiredRow(side, static_cast<int>(OptionId::CommissionStage))),
+            "choice option row unexpectedly drew a left mark");
+    require(!rowHasLeftMark(firstList, requiredRow(firstList, groupBase)) &&
+            !rowHasLeftMark(firstList, requiredRow(firstList, group)),
+            "commission group cascade row unexpectedly drew a checkbox or mark");
     sideClick(group);
     HWND groupList=FindWindowW(L"OkApTaskChoiceGroup",nullptr);
     require(groupList && GetWindow(groupList,GW_OWNER)==firstList && GetDlgItem(groupList, value) && !GetDlgItem(groupList, valueBase), "another category leaked into the stage list");
+    require(rowHasLeftMark(groupList, requiredRow(groupList, value)),
+            "commission choice leaf row lost its radio mark");
     SendMessageW(requiredRow(groupList,value),WM_KEYDOWN,VK_LEFT,0);
     require(GetDlgItem(firstList, group) && !IsWindow(groupList), "return skipped the stage category");
     sideClick(group);
@@ -553,6 +653,10 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     require(GetDlgItem(root, kCharactersRow) && GetDlgItem(root, kAccountsRow) && GetDlgItem(root, kGeneralRow) &&
                 !GetDlgItem(root, firstDailyId),
             "management content did not replace daily jobs");
+    for (int mgmtId : {kComponentsRow, kCharactersRow, kAccountsRow, kScheduleRow, kImportRow, kExportLogsRow, kGeneralRow}) {
+        require(!rowHasLeftMark(root, requiredRow(root, mgmtId)),
+                "management row unexpectedly drew a checkbox or mark");
+    }
     SendDlgItemMessageW(root, kGeneralRow, WM_KEYDOWN, VK_RIGHT, 0);
     side = visibleSubmenu();
     require(side != nullptr, "general options did not open lateral menu");
@@ -614,6 +718,9 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     const auto waypoints=optionChoices(OptionId::TeleportPoint);
     const auto home=std::find_if(waypoints.begin(),waypoints.end(),[](auto& p){return std::wstring_view(p.group)==L"家园";});
     require(home!=waypoints.end(),"home map group missing");
+    HWND mapGroups = FindWindowW(L"OkApTaskChoices", nullptr);
+    require(mapGroups && !rowHasLeftMark(mapGroups, requiredRow(mapGroups, groupBase + home->value)),
+            "teleport group cascade row unexpectedly drew a checkbox or mark");
     sideClick(groupBase+home->value);
     sideClick(valueBase+home->value);
     require(state.options.debug.teleportPoint==lite::waypoints::destinations[home->value].key &&
@@ -684,12 +791,15 @@ void exercise(HWND host, HWND other, TestHost& state) {
     require(rowsIn(root) == static_cast<int>(std::size(trayTasks)) + 5 && overlay && pause && GetDlgItem(root, 203) && GetDlgItem(root, 204)
             && GetDlgItem(root, 104) && GetDlgItem(root, 105),
             "context commands collide with task rows");
-    require(textOf(overlay) == L"解锁" && SendMessageW(overlay, BM_GETCHECK, 0, 0) == BST_CHECKED &&
+    require(textOf(overlay) == L"游戏浮层" && SendMessageW(overlay, BM_GETCHECK, 0, 0) == BST_CHECKED &&
             textOf(pause) == L"暂停" && SendMessageW(pause, BM_GETCHECK, 0, 0) == BST_UNCHECKED,
             "menu did not use initial command state");
-    SendMessageW(overlay, BM_CLICK, 0, 0);
-    require(state.overlayChanges == 1 && state.commands.overlayEditing && textOf(overlay) == L"关浮层",
-            "locked overlay could not be unlocked using the menu");
+    SendMessageW(overlay, WM_KEYDOWN, VK_RIGHT, 0);
+    HWND ovSub = visibleSubmenu();
+    require(ovSub && GetDlgItem(ovSub, 2960) && GetDlgItem(ovSub, 2961), "overlay split submenu missing actions");
+    SendMessageW(GetDlgItem(ovSub, 2960), BM_CLICK, 0, 0);
+    require(state.overlayChanges == 1 && state.commands.overlayEditing && textOf(GetDlgItem(ovSub, 2960)) == L"锁定浮层",
+            "locked overlay could not be unlocked using the submenu");
     SendMessageW(overlay, BM_CLICK, 0, 0);
     SendMessageW(GetDlgItem(root, 203), BM_CLICK, 0, 0);
     const TaskSwitches selected = state.tasks;
@@ -698,7 +808,7 @@ void exercise(HWND host, HWND other, TestHost& state) {
     SendMessageW(pause, WM_KEYDOWN, VK_RETURN, 1L << 30);
     SendMessageW(pause, WM_KEYUP, VK_RETURN, 0);
     require(state.overlayChanges == 2 && state.pauseChanges == 1 && !state.commands.overlayEnabled && state.commands.paused &&
-            textOf(overlay) == L"开浮层" && SendMessageW(overlay, BM_GETCHECK, 0, 0) == BST_UNCHECKED &&
+            SendMessageW(overlay, BM_GETCHECK, 0, 0) == BST_UNCHECKED &&
             textOf(pause) == L"继续" && SendMessageW(pause, BM_GETCHECK, 0, 0) == BST_CHECKED,
             "mouse and keyboard commands did not update independently");
     require(sameSelections(selected, state.tasks) && state.toggles == 7, "pause changed saved task switches");
@@ -838,6 +948,9 @@ void testScopedReset(HWND host, TestHost& state) {
     require(state.options.star.green!=original,"running task accepted an option change");
     state.commands.runningGroups=0;
     refreshHost(state);
+    SendMessageW(GetDlgItem(sub,kResetOptionsRow),BM_CLICK,0,0);
+    require(state.options.star.green!=original && textOf(GetDlgItem(sub,kResetOptionsRow))==L"确认恢复默认",
+            "first reset click did not arm inline confirmation");
     SendMessageW(GetDlgItem(sub,kResetOptionsRow),BM_CLICK,0,0);
     require(state.options.star.green==original && !GetDlgItem(sub,kResetOptionsRow) &&
             GetDlgItem(root,kPanelPauseId) && GetDlgItem(root,kPanelOverlayId),"reset disturbed fixed tray controls");
