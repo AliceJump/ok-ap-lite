@@ -71,7 +71,7 @@ $orderView = @('src/orders/observation.cpp','src/orders/image.cpp','src/orders/n
 $orderPlan = @('src/orders/planner.cpp','src/orders/workflow.cpp')
 $orderFiles = $orderView + $orderPlan + @('src/orders/workshop.cpp','src/orders/screen.cpp','src/orders/channel.cpp','src/orders/task.cpp')
 $mapFiles = @('src/map/catalog.cpp','src/map/labels.cpp','src/map/observation.cpp','src/map/teleport.cpp')
-$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/theme_config.cpp',
+$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/tray_guide.cpp', 'src/theme_config.cpp',
         'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/account_flyout.cpp','src/schedule/flyout.cpp','src/combat/character_flyout.cpp',
         'src/management/bridge.cpp','src/management/provider.cpp','src/maintenance.cpp',

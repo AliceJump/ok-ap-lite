@@ -157,6 +157,7 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
         visit(o.launchDX11);
         return true;
     case OptionId::AutoStartGame:visit(o.autoStartGame);return true;
+    case OptionId::AutoRecordGamePath:visit(o.autoRecordGamePath);return true;
     case OptionId::SystemNotifications:visit(o.systemNotifications);return true;
     case OptionId::ExitWhenGameExits:visit(o.exitWhenGameExits);return true;
     case OptionId::MuteWhenBackground:visit(o.muteWhenBackground);return true;
@@ -997,6 +998,14 @@ bool saveAppSettings(const AppSettings& settings) {
     if (!guard)
         return false;
     return writeSettingsIni(settings.options, settings.tasks, settings.pinned);
+}
+
+bool hasSavedSettingsFile() {
+    const auto folder = appFolder(false);
+    if (folder.empty()) return false;
+    const auto path = folder + L"\\settings.ini";
+    const DWORD attr = GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 void ensureSettingsGuide() {

@@ -112,8 +112,17 @@ void testPreferences() {
     const auto migrated = loadAppSettings();
     require(migrated.options.star.requireArc && !migrated.options.star.clickLog &&
                 !migrated.options.star.drawDebug && migrated.options.star.cooldownMs == 417 &&
+                migrated.options.autoRecordGamePath &&
                 saveAppSettings(migrated),
-            "legacy Star Link settings were lost");
+            "legacy Star Link or auto-record settings were lost");
+    require(WritePrivateProfileStringW(L"General", L"AutoRecordGamePath", L"", settingsPath.c_str()) &&
+                loadTaskOptions().autoRecordGamePath,
+            "blank AutoRecordGamePath did not fall back to default true");
+    require(WritePrivateProfileStringW(L"General", L"AutoRecordGamePath", L"0", settingsPath.c_str()) &&
+                !loadTaskOptions().autoRecordGamePath,
+            "explicit AutoRecordGamePath=0 was not respected");
+    require(WritePrivateProfileStringW(L"General", L"AutoRecordGamePath", nullptr, settingsPath.c_str()),
+            "could not restore missing AutoRecordGamePath");
     wchar_t custom[8]{};
     require(GetPrivateProfileStringW(L"Custom", L"Untouched", L"", custom, 8, settingsPath.c_str()) == 4 &&
                 std::wcscmp(custom, L"kept") == 0,

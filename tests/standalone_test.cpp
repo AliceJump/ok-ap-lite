@@ -410,15 +410,40 @@ void shellRecovery(const Context& c) {
     // Only a successful NIM_SETVERSION lets this v4-only select through.
     check(PostMessageW(owner, WM_APP + 2, MAKEWPARAM(320, 240), MAKELPARAM(NIN_KEYSELECT, 1)) != FALSE,
           "v4 select");
+    HWND recoveredMenu{};
     check(until(
               [&] {
                   auto menu = FindWindowW(L"OkApTaskFlyout", nullptr);
                   DWORD pid{};
-                  return menu && GetWindowThreadProcessId(menu, &pid) && pid == app.pi.dwProcessId &&
-                         IsWindowVisible(menu);
+                  if (menu && GetWindowThreadProcessId(menu, &pid) && pid == app.pi.dwProcessId &&
+                      IsWindowVisible(menu)) {
+                      recoveredMenu = menu;
+                      return true;
+                  }
+                  return false;
               },
               2500),
           "recovered icon could not open the tray menu");
+    closeMenu(app, recoveredMenu);
+    {
+        Child wake(c.exe, L"", c.name);
+        check(wake.finish() == 0, "repeat launch wakeup caller did not exit cleanly");
+    }
+    HWND wokenMenu{};
+    check(until(
+              [&] {
+                  auto menu = FindWindowW(L"OkApTaskFlyout", nullptr);
+                  DWORD pid{};
+                  if (menu && GetWindowThreadProcessId(menu, &pid) && pid == app.pi.dwProcessId &&
+                      IsWindowVisible(menu)) {
+                      wokenMenu = menu;
+                      return true;
+                  }
+                  return false;
+              },
+              2500),
+          "repeat launch with active tray did not wake the tray menu");
+    closeMenu(app, wokenMenu);
     check(PostMessageW(owner, WM_CLOSE, 0, 0) != FALSE, "close private resident");
     check(until([&] { return WaitForSingleObject(app.pi.hProcess, 0) == WAIT_OBJECT_0; }, 4000) &&
               app.finish() == 0 && bar.deletes == 1,

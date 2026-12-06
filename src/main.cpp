@@ -43,6 +43,7 @@
 #include "star_link.h"
 #include "tray_panel.h"
 #include "tray_details.h"
+#include "tray_guide.h"
 #include "native_picker.h"
 
 #include <algorithm>
@@ -63,6 +64,7 @@ constexpr UINT kTrayCallback = WM_APP + 2;
 constexpr UINT kLegacyLaunchNotice = WM_APP + 3;
 constexpr UINT kStartMaintenance=WM_APP+0x194, kRestoreComponents=WM_APP+0x195;
 constexpr UINT kEnableDebug = WM_APP + 0x196;
+constexpr UINT kWakeTrayGuide = WM_APP + 0x197;
 constexpr UINT kLayerLayout = WM_APP + 27;
 constexpr UINT kForegroundTransition = WM_APP + 29;
 constexpr UINT kLegacyCliRun=WM_APP+90, kCliStatus=WM_APP+91, kLegacyCliPrepare=WM_APP+92;
@@ -73,7 +75,7 @@ constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
-constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13, kWatchForeground=14;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13, kWatchForeground=14, kStartupGuideTimer=15;
 constexpr unsigned kSettleForegroundSteps = 10;
 constexpr UINT kTrayId = 1;
 constexpr int kLockHotkey = 1, kPauseHotkey = 2, kScreenshotHotkey=3, kDumpHotkey=4;
@@ -112,6 +114,7 @@ void logStarClick(const StarLinkState& state, Point point) {
 }
 
 void syncForegroundWatch();
+void recordDetectedGame(HWND w);
 
 struct Overlay {
     HWND window{}, game{};
@@ -164,10 +167,11 @@ struct Overlay {
     device::ManualScreenshot manual;
     std::unique_ptr<ScreenReader> launchCapture;
     HWND launchFocus{};
-    std::wstring launchStatus, notice;
+    std::wstring launchStatus, notice, lastAutoPathFailed;
     std::future<diagnostics::ExportResult> exporting;
     CollectionLanguage language = CollectionLanguage::zhCN;
-    bool exitAfterJob{}, headless{}, debug{};
+    bool exitAfterJob{}, headless{}, debug{}, wantStartupGuide{};
+    POINT startupCursor{};
     int requestedJob{}, exitCode{};
     unsigned requestedHours{};
     UINT initialWaitLeft{};
@@ -321,7 +325,7 @@ struct Overlay {
     }
 
     bool target(HWND w) const {
-        return isGameWindow(w) && (options.gameExecutable.empty() ||
+        return isGameWindow(w) && (options.autoRecordGamePath || options.gameExecutable.empty() ||
             _wcsicmp(device::processPath(w).c_str(),options.gameExecutable.c_str())==0);
     }
 
@@ -405,6 +409,7 @@ struct Overlay {
             caption(L"ok-ap");
         } else if (target(foreground)) {
             game = foreground;
+            recordDetectedGame(foreground);
             screen.setCaptureMode(options.captureMode);
             if (dailyRun.job()) clearInitialWait();
             language=gameLanguage(game,options.language);
@@ -663,6 +668,10 @@ void publishIcon() {
         app.trayV4 = shell.notify(NIM_SETVERSION, &data) != FALSE;
         app.trayRetries = 0;
         KillTimer(app.window, kRetryTray);
+        if (app.wantStartupGuide && !app.headless) {
+            app.wantStartupGuide = false;
+            SetTimer(app.window, kStartupGuideTimer, 80, nullptr);
+        }
     } else {
         app.trayV4 = false;
         if (app.trayRetries < 5) {
@@ -678,13 +687,201 @@ void publishIcon() {
     }
 }
 
+void recordDetectedGame(HWND w) {
+    if (!w || app.headless || app.onlyTrigger || !app.options.autoRecordGamePath) return;
+    const auto path = device::processPath(w);
+    if (!device::supportedExecutable(path)) return;
+    if (!app.options.gameExecutable.empty() && _wcsicmp(path.c_str(), app.options.gameExecutable.c_str()) == 0) return;
+    if (app.settingsDirty && !app.lastAutoPathFailed.empty() &&
+        _wcsicmp(path.c_str(), app.lastAutoPathFailed.c_str()) == 0) return;
+    auto next = loadTaskOptions();
+    if (!next.autoRecordGamePath) {
+        app.options.autoRecordGamePath = false;
+        return;
+    }
+    if (!next.setText(OptionId::GameExecutable, path)) return;
+    app.settingsDirty = !saveAppSettings({next, app.tasks, app.pinned});
+    if (app.settingsDirty) {
+        app.lastAutoPathFailed = path;
+        app.updateControls();
+        return;
+    }
+    app.lastAutoPathFailed.clear();
+    app.options = std::move(next);
+    app.language = gameLanguage(w, app.options.language);
+    app.applyGeneral();
+    app.syncEffective();
+    app.updateControls();
+}
+
+bool queryTaskbarTrayArea(HWND& bar, RECT& barRect, HWND& notify, RECT& notifyRect,
+                          bool& horizontal, bool& rtl) {
+    bar = FindWindowW(L"Shell_TrayWnd", nullptr);
+    notify = nullptr;
+    barRect = {};
+    notifyRect = {};
+    horizontal = true;
+    rtl = false;
+    if (!bar || !GetWindowRect(bar, &barRect)) {
+        bar = nullptr;
+        return false;
+    }
+    const LONG barW = barRect.right - barRect.left;
+    const LONG barH = barRect.bottom - barRect.top;
+    if (barW < 100 || barH < 20) {
+        bar = nullptr;
+        return false;
+    }
+    horizontal = (barW >= barH);
+    rtl = (GetWindowLongW(bar, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) != 0;
+    notify = FindWindowExW(bar, nullptr, L"TrayNotifyWnd", nullptr);
+    if (notify && GetWindowRect(notify, &notifyRect)) {
+        const LONG nw = notifyRect.right - notifyRect.left;
+        const LONG nh = notifyRect.bottom - notifyRect.top;
+        const bool inTrailingHalf = horizontal
+            ? (rtl ? (notifyRect.right <= barRect.left + barW / 2)
+                   : (notifyRect.left >= barRect.left + barW / 2))
+            : (notifyRect.top >= barRect.top + barH / 2);
+        if (nw < 24 || nh < 16 || !inTrailingHalf) {
+            notify = nullptr;
+            notifyRect = {};
+        }
+    } else {
+        notify = nullptr;
+        notifyRect = {};
+    }
+    return true;
+}
+
+bool validShellIconRect(const RECT& r) {
+    const int rw = r.right - r.left;
+    const int rh = r.bottom - r.top;
+    if (rw < 8 || rw > 160 || rh < 8 || rh > 160) return false;
+    const POINT c{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+
+    HWND bar{}, notify{};
+    RECT barRect{}, notifyRect{};
+    bool horizontal = true, rtl = false;
+    const bool hasBar = queryTaskbarTrayArea(bar, barRect, notify, notifyRect, horizontal, rtl);
+
+    for (const wchar_t* cls : {L"TopLevelWindowForOverflowXamlIsland", L"NotifyIconOverflowWindow"}) {
+        HWND ov = FindWindowW(cls, nullptr);
+        RECT ovr{};
+        if (ov && IsWindowVisible(ov) && GetWindowRect(ov, &ovr) &&
+            ovr.right - ovr.left >= 24 && ovr.bottom - ovr.top >= 24 && PtInRect(&ovr, c)) {
+            if (!hasBar || !horizontal ||
+                (!rtl ? c.x >= barRect.left + (barRect.right - barRect.left) / 2
+                      : c.x <= barRect.right - (barRect.right - barRect.left) / 2)) {
+                return true;
+            }
+        }
+    }
+
+    if (!hasBar) return true;
+    if (c.x < barRect.left - 4 || c.x > barRect.right + 4 ||
+        c.y < barRect.top - 4 || c.y > barRect.bottom + 4) {
+        return false;
+    }
+    if (notify) {
+        if (horizontal) return !rtl ? (c.x >= notifyRect.left - 64) : (c.x <= notifyRect.right + 64);
+        return c.y >= notifyRect.top - 64;
+    }
+    if (horizontal) {
+        const LONG barW = barRect.right - barRect.left;
+        return !rtl ? (c.x >= barRect.left + barW * 3 / 5)
+                    : (c.x <= barRect.right - barW * 3 / 5);
+    }
+    const LONG barH = barRect.bottom - barRect.top;
+    return c.y >= barRect.top + barH * 3 / 5;
+}
+
+TrayGuideTarget resolveTrayTarget() {
+    TrayGuideTarget target{};
+    Shell shell;
+    NOTIFYICONIDENTIFIER id{};
+    id.cbSize = sizeof(id);
+    id.hWnd = app.window;
+    id.uID = kTrayId;
+    RECT r{};
+    if (shell.bounds) {
+        const HRESULT hr = shell.bounds(&id, &r);
+        if ((hr == S_OK || hr == S_FALSE) && validShellIconRect(r)) {
+            target.anchor = r;
+            target.center = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+            target.inOverflow = (hr == S_FALSE);
+            return target;
+        }
+    }
+    HWND bar{}, notify{};
+    RECT barRect{}, notifyRect{};
+    bool horizontal = true, rtl = false;
+    if (queryTaskbarTrayArea(bar, barRect, notify, notifyRect, horizontal, rtl)) {
+        const UINT dpi = GetDpiForWindow(bar) ? GetDpiForWindow(bar) : GetDpiForSystem();
+        target.inOverflow = true;
+        if (notify) {
+            HWND chevron = FindWindowExW(notify, nullptr, L"Button", nullptr);
+            RECT cr{};
+            if (chevron && IsWindowVisible(chevron) && GetWindowRect(chevron, &cr) &&
+                cr.right - cr.left >= 8 && cr.right - cr.left <= 96 &&
+                PtInRect(&notifyRect, {(cr.left + cr.right) / 2, (cr.top + cr.bottom) / 2})) {
+                target.anchor = cr;
+            } else {
+                const int span = MulDiv(32, dpi, 96);
+                if (horizontal && !rtl) {
+                    target.anchor = {notifyRect.left, notifyRect.top,
+                                     std::min(notifyRect.right, notifyRect.left + span), notifyRect.bottom};
+                } else if (horizontal && rtl) {
+                    target.anchor = {std::max(notifyRect.left, notifyRect.right - span), notifyRect.top,
+                                     notifyRect.right, notifyRect.bottom};
+                } else {
+                    target.anchor = {notifyRect.left, notifyRect.top, notifyRect.right,
+                                     std::min(notifyRect.bottom, notifyRect.top + span)};
+                }
+            }
+            target.center = {(target.anchor.left + target.anchor.right) / 2,
+                             (target.anchor.top + target.anchor.bottom) / 2};
+            return target;
+        }
+        const int offset = MulDiv(140, dpi, 96), half = MulDiv(16, dpi, 96);
+        const LONG cx = horizontal ? (rtl ? barRect.left + offset : barRect.right - offset)
+                                   : (barRect.left + barRect.right) / 2;
+        const LONG cy = horizontal ? (barRect.top + barRect.bottom) / 2 : barRect.bottom - offset;
+        target.center = {cx, cy};
+        target.anchor = {cx - half, barRect.top, cx + half, barRect.bottom};
+        return target;
+    }
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    target.center = {work.right - 80, work.bottom - 18};
+    target.anchor = {target.center.x - 16, work.bottom - 36, target.center.x + 16, work.bottom};
+    target.inOverflow = true;
+    return target;
+}
+
+void openPanel(bool rightClick = false, std::optional<POINT> position = {},
+               MenuDensity density = MenuDensity::compact);
+
+void triggerTrayGuide(POINT startCursor, TrayGuideMode mode, bool openPanelOnArrive) {
+    if (app.headless || !app.trayReady) return;
+    const auto target = resolveTrayTarget();
+    const bool showCallout = (mode == TrayGuideMode::coldLaunch) && target.inOverflow && !openPanelOnArrive;
+    const TrayGuideArrived arrived = [](void* raw) {
+        const bool shouldOpen = raw != nullptr;
+        if (shouldOpen && !app.headless && !trayPanelVisible()) {
+            openPanel();
+        }
+    };
+    showTrayGuide(app.window, app.icon, startCursor, target, mode, showCallout,
+                  openPanelOnArrive ? arrived : nullptr, openPanelOnArrive ? reinterpret_cast<void*>(1) : nullptr);
+}
+
 bool trayBounds(RECT& r) {
     Shell shell;
     NOTIFYICONIDENTIFIER id{};
     id.cbSize = sizeof(id);
     id.hWnd = app.window;
     id.uID = kTrayId;
-    return shell.bounds && SUCCEEDED(shell.bounds(&id, &r));
+    return shell.bounds && SUCCEEDED(shell.bounds(&id, &r)) && validShellIconRect(r);
 }
 
 std::optional<MenuDensity> currentTrayDensity() {
@@ -711,8 +908,8 @@ MenuDensity finishTrayPress(UINT button) {
     return source.value_or(sameTouch ? MenuDensity::touch : MenuDensity::compact);
 }
 
-void openPanel(bool rightClick = false, std::optional<POINT> position = {},
-               MenuDensity density = MenuDensity::compact) {
+void openPanel(bool rightClick, std::optional<POINT> position, MenuDensity density) {
+    dismissTrayGuideCallout();
     // The explicit menu opening also observes installs performed from another desktop.
     app.refreshComponents();
     RECT r{};
@@ -720,7 +917,12 @@ void openPanel(bool rightClick = false, std::optional<POINT> position = {},
     POINT pt{};
     if (position) pt = *position;
     else if (haveIcon) pt = {(r.left + r.right)/2, (r.top + r.bottom)/2};
-    else GetCursorPos(&pt);
+    else if (app.trayReady) {
+        const auto fallback = resolveTrayTarget();
+        pt = fallback.center;
+        r = fallback.anchor;
+        haveIcon = !IsRectEmpty(&r);
+    } else GetCursorPos(&pt);
     if (!haveIcon && (position || rightClick)) {
         // Explorer's overflow window can supply a click anchor before
         // Shell_NotifyIconGetRect has usable bounds for its icon.
@@ -868,7 +1070,9 @@ void CALLBACK foregroundTransitionEvent(HWINEVENTHOOK, DWORD event, HWND window,
 
 void syncForegroundHook() {
     const bool watchMount = (!app.paused && (app.effective.any() || app.dailyRun.job())) ||
-                            (!app.headless && (app.layerMode != LayerMode::off || app.options.uidBlur));
+                            (!app.headless && (app.layerMode != LayerMode::off || app.options.uidBlur ||
+                                               (!app.onlyTrigger && app.options.autoRecordGamePath &&
+                                                app.options.gameExecutable.empty())));
     if (!watchMount && !app.options.muteWhenBackground && (app.pinned || !trayPanelVisible())) {
         if (app.window) KillTimer(app.window, kRetryHook);
         clearForegroundSettle();
@@ -1001,6 +1205,7 @@ void pollForegroundWatch() {
     if (fg == app.watchRejected && tid == app.watchThread && pid == app.watchPid) return;
     if (sameLayerGame(fg) || app.target(fg)) {
         resetWatchCache();
+        if (app.options.autoRecordGamePath && isGameWindow(fg)) recordDetectedGame(fg);
         refreshLayer(true);
         if (app.suspended() || app.effective.any() || app.dailyRun.job() || app.game)
             app.refresh();
@@ -1258,6 +1463,10 @@ void manageDevice(OptionId id) {
         return;
     }
     auto running=device::findGameWindow(app.game,app.options.gameExecutable);
+    if(!running && app.options.autoRecordGamePath && !app.options.gameExecutable.empty()) {
+        running=device::findGameWindow(app.game,{});
+        if(running)recordDetectedGame(running.hwnd);
+    }
     if(id==OptionId::GameExecutable || (!running && app.options.gameExecutable.empty())) {
         auto path = app.options.gameExecutable;
         const HRESULT chosen = picker::choose(app.window, picker::Kind::executable, i18n::tr(L"选择游戏程序"), path);
@@ -1301,6 +1510,10 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
     if (!++app.jobSerial) ++app.jobSerial;
     if(hours) SetTimer(app.window,kJobLimit,std::min(hours,12u)*3600000u,nullptr);
     auto game=device::findGameWindow(GetForegroundWindow(),app.options.gameExecutable);
+    if(!game && app.options.autoRecordGamePath && !app.options.gameExecutable.empty()) {
+        game=device::findGameWindow(GetForegroundWindow(),{});
+        if(game)recordDetectedGame(game.hwnd);
+    }
     if(game || !app.options.gameExecutable.empty()) {
         if(!beginLaunch(game)) { stopJob(L"游戏启动失败",1); return app.jobSerial; }
     } else {
@@ -1475,6 +1688,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             ChangeWindowMessageFilterEx(hwnd, kTrayCallback, MSGFLT_ALLOW, nullptr);
             ChangeWindowMessageFilterEx(hwnd, kLegacyLaunchNotice, MSGFLT_ALLOW, nullptr);
             ChangeWindowMessageFilterEx(hwnd, kEnableDebug, MSGFLT_ALLOW, nullptr);
+            ChangeWindowMessageFilterEx(hwnd, kWakeTrayGuide, MSGFLT_ALLOW, nullptr);
             SetPropW(hwnd, L"OkAp.HasTray", reinterpret_cast<HANDLE>(1));
             SetPropW(hwnd, L"OkAp.TaskOptions", reinterpret_cast<HANDLE>(1));
             const UINT dpi = GetDpiForSystem();
@@ -1482,9 +1696,22 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), 0));
             if (!app.icon) return -1;
             publishIcon();
+            app.wantStartupGuide = false;
+            if (!app.onlyTrigger && app.options.autoRecordGamePath) {
+                if (const auto running = device::findGameWindow(GetForegroundWindow(), {}))
+                    recordDetectedGame(running.hwnd);
+            }
             syncForegroundHook();
             if (app.layerMode != LayerMode::off || app.effective.any() || app.options.uidBlur)
                 PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
+            return 0;
+        }
+        case kWakeTrayGuide: {
+            if (app.headless || !app.trayReady) return 0;
+            POINT pt{};
+            if (!GetCursorPos(&pt))
+                pt = {static_cast<LONG>(static_cast<INT_PTR>(w)), static_cast<LONG>(static_cast<INT_PTR>(l))};
+            triggerTrayGuide(pt, TrayGuideMode::repeatWake, !trayPanelVisible());
             return 0;
         }
         case kLegacyLaunchNotice:
@@ -1820,6 +2047,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case kForegroundChanged: {
             if(app.general.poll(app.paused)) { PostMessageW(hwnd,WM_CLOSE,0,0);return 0; }
             const HWND candidate = reinterpret_cast<HWND>(w);
+            if(!app.headless && !app.onlyTrigger && app.options.autoRecordGamePath && isGameWindow(candidate))
+                recordDetectedGame(candidate);
             trayForegroundChanged(candidate, static_cast<DWORD>(l));
             refreshLayer();
             if (app.suspended()) {
@@ -1843,6 +2072,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case kForegroundTransition: {
             if(app.general.poll(app.paused)) { PostMessageW(hwnd,WM_CLOSE,0,0);return 0; }
             const HWND candidate = reinterpret_cast<HWND>(w);
+            if(!app.headless && !app.onlyTrigger && app.options.autoRecordGamePath && isGameWindow(candidate))
+                recordDetectedGame(candidate);
             refreshLayer();
             if (app.suspended() || app.effective.any() || app.dailyRun.job() || app.game)
                 app.refresh();
@@ -1894,6 +2125,14 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             else if (w == kSprintTimer) { app.keyTimer(); app.updateOptionAccess(); }
             else if (w == kRetryTray && !app.trayReady) publishIcon();
+            else if (w == kStartupGuideTimer) {
+                KillTimer(hwnd, kStartupGuideTimer);
+                if (!app.headless && app.trayReady && !trayPanelVisible()) {
+                    POINT live{};
+                    if (!GetCursorPos(&live)) live = app.startupCursor;
+                    triggerTrayGuide(live, TrayGuideMode::coldLaunch, false);
+                }
+            }
             else if (w == kSettleForeground) stepForegroundSettle();
             else if (w == kWatchForeground) pollForegroundWatch();
             else if (w == kRetryLayerHook) {
@@ -1943,6 +2182,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             app.menus.shutdown();
             KillTimer(hwnd, kRetryHook);
             KillTimer(hwnd, kRetryTray);
+            KillTimer(hwnd, kStartupGuideTimer);
+            hideTrayGuide();
             unhookForegroundEvents();
             app.detach();
             if (app.trayReady) {
@@ -2034,19 +2275,32 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
     if (!inherited && GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(singleton);
         const bool taskRequest=startup.job || startup.triggerId;
-        if(!taskRequest && (!startup.debug || startup.headless))return 0;
+        if(!taskRequest && startup.headless)return 0;
         HWND existing=FindWindowW(kClass,nullptr);
         const auto until=GetTickCount64()+2500;
         while(!existing && GetTickCount64()<until) {
             Sleep(25);existing=FindWindowW(kClass,nullptr);
         }
-        if(!existing)return 1;
-        if(!taskRequest)return PostMessageW(existing,kEnableDebug,1,0) ? 0 : 1;
+        if(!existing)return (!taskRequest && !startup.debug) ? 0 : 1;
+        if(!taskRequest) {
+            if(startup.debug) return PostMessageW(existing,kEnableDebug,1,0) ? 0 : 1;
+            DWORD pid{};
+            GetWindowThreadProcessId(existing, &pid);
+            if (pid) AllowSetForegroundWindow(pid);
+            POINT pt{};
+            GetCursorPos(&pt);
+            PostMessageW(existing, kWakeTrayGuide, static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+            return 0;
+        }
         const int code=forwardJob(existing,startup);
         if(code==5)writeCommandResult(L"尚未安装所需组件。请使用 --list-components 或打开「管理 → 功能组件」。\r\n",true,startup.headless);
         return code;
     }
     if (!app.headless && !app.requestedJob && !app.onlyTrigger) {
+        if (!resume) {
+            GetCursorPos(&app.startupCursor);
+            app.wantStartupGuide = true;
+        }
         lite::theme::ensureDefaults();
         lite::ensureSettingsGuide();
     }

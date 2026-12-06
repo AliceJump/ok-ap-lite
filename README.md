@@ -2,20 +2,20 @@
 
 《蓝色星原：旅谣》的 Windows x64 原生托盘助手。首次运行时任务默认关闭。
 
-| v0.4.2 下载 | 使用方式 |
+| v0.4.3 下载 | 使用方式 |
 | --- | --- |
-| [最简版 · 单个 EXE](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.2/ok-ap-tray.exe) | 双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。需要更多功能时，在「管理 → 功能组件」中安装。 |
-| [完整版 · 离线 ZIP](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.2/ok-ap-lite-v0.4.2-full-windows-x64.zip) | 完整解压到可写目录，双击里面的 `ok-ap-tray.exe`。八个组件均已就绪，包括高级任务、视觉和地图定位、各语种 OCR、名称匹配和界面语言。 |
+| [最简版 · 单个 EXE](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.3/ok-ap-tray.exe) | 双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。需要更多功能时，在「管理 → 功能组件」中安装。 |
+| [完整版 · 离线 ZIP](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.3/ok-ap-lite-v0.4.3-full-windows-x64.zip) | 完整解压到可写目录，双击里面的 `ok-ap-tray.exe`。八个组件均已就绪，包括高级任务、视觉和地图定位、各语种 OCR、名称匹配和界面语言。 |
 
-两个版本使用同一个托盘程序，按任务实际需要加载组件。每个桌面运行一个助手，切换版本时先从托盘退出当前实例。缺少组件的任务和选项显示为灰色。[实机演示视频（1080p60）](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.2/ok-ap-lite-v0.4.2-showcase.mp4) · [界面预览图](docs/menu.png) · [发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
+两个版本使用同一个托盘程序，按任务实际需要加载组件。每个桌面运行一个助手，切换版本时先从托盘退出当前实例。缺少组件的任务和选项显示为灰色。[实机演示视频（1080p60）](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.3/ok-ap-lite-v0.4.3-showcase.mp4) · [界面预览图](docs/menu.png) · [发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
 
 ## 开始使用
 
-1. 双击 `ok-ap-tray.exe` 后，助手会静默驻留在 Windows 通知区域。需要菜单时，左键或右键点托盘里的助手图标。
+1. 双击 `ok-ap-tray.exe` 后，助手会以光标飞向托盘的引导动效进入 Windows 通知区域（图标位于「^」折叠区时还会短暂浮出提示）。需要菜单时，左键或右键点托盘里的助手图标，或再次双击 `ok-ap-tray.exe` 直接唤醒并弹出菜单。
 2. 顶部为转盘式分类顶栏与唯一全局状态指示灯（绿灯常驻运行、蓝灯执行日常、橙灯暂停、红灯异常、灰灯待机）：悬停展开「常驻」「日常」「管理」三态圆环，点击左右翼、滚轮或快捷键即可切换；出现异常或后台通知时顶栏下方自动展开单行状态提示条，悬停顶栏也可查看完整状态。菜单宽上限默认紧凑为 220 px，右列数值优先完整显示；左右标题或数值被省略时，悬停即浮出完整标题与配置值。在「常驻」点任务名启停，悬停任务行或在箭头列点击将在旁侧平滑级联展开二级菜单。
 3. 在「日常」点任务名会立即开始一次任务，运行中的条目右侧以绿点标识，再点同一项可停止；定时日常激活时在管理行右侧以闹钟小图标提示，出错项与对应分类圆点则直接亮红灯定位。三个类别底部都有暂停/继续、「游戏浮层」（左侧直接开关胶囊显示，右侧展开可解锁编辑或重置位置）、固定和退出四项操作。固定后可拖动托盘面板，未固定时点到外部即可收起。
 
-「管理 → 通用设置」可选择游戏程序并启动，可选用 DX11。支持的游戏程序名为 `AzurPromilia.exe` 和 `AzurPromiliaJP.exe`。常规识别使用 16:9 游戏客户区，音游另有游戏区域定位。自动输入要求游戏在前台。游戏使用管理员权限时，助手也需使用相应权限。
+「管理 → 通用设置」可选择游戏程序并启动（默认开启「自动记录游戏路径」，检测到运行中的游戏时自动补全程序路径，也可手动关闭），可选用 DX11。支持的游戏程序名为 `AzurPromilia.exe` 和 `AzurPromiliaJP.exe`。常规识别使用 16:9 游戏客户区，音游另有游戏区域定位。自动输入要求游戏在前台。游戏使用管理员权限时，助手也需使用相应权限。
 
 常驻任务的二级菜单里，改过设置后会出现「恢复默认」，二次确认后只恢复当前任务的参数（保留外层任务开关）。收集任务启用期间可以查看和复制名单，暂停或解锁浮层后可以修改。「管理 → 通用设置 → 界面主题」可直接切换内置主题包。
 

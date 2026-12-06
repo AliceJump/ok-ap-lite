@@ -89,3 +89,5 @@ source	en	ja	ko	es	zh-TW
 游戏已就绪	Game ready	ゲームの準備完了	게임 준비됨	Juego listo	遊戲已就緒
 请选择游戏程序或手动打开游戏	Choose the game executable or start the game	ゲームの実行ファイルを選ぶかゲームを起動してください	게임 실행 파일을 선택하거나 게임을 실행하세요	Selecciona el ejecutable o inicia el juego	請選擇遊戲程式或手動開啟遊戲
 游戏启动失败或已超时	Game launch failed or timed out	ゲームを起動できないか、制限時間を超えました	게임 실행 실패 또는 시간 초과	Error o tiempo agotado al iniciar el juego	遊戲啟動失敗或已逾時
+ok-ap 已在托盘就绪	ok-ap is ready in the tray	ok-ap はトレイで待機中です	ok-ap가 트레이에 준비되었습니다	ok-ap está listo en la bandeja	ok-ap 已在系統匣就緒
+点击 ^ 展开，可拖到任务栏固定	Click ^ to expand or drag to pin	^ を押して展開・タスクバーへ固定	^를 눌러 펼치거나 작업 표시줄에 고정	Pulsa ^ para abrir o arrastra para fijar	點擊 ^ 展開，可拖曳至工作列固定

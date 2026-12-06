@@ -63,6 +63,7 @@ enum class OptionId : int {
     TreasureRunTimeout,
     TreasureInterval,
     AutoStartGame = 390, ExitWhenGameExits, MuteWhenBackground, StartStopKey, TriggerInterval, SystemNotifications, ThemePack,
+    AutoRecordGamePath,
     DailyHome = 510,
     DailyCommission,
     DailyClaim,
@@ -206,6 +207,8 @@ inline constexpr OptionSpec generalOptionSpecs[]{
      L"选择游戏画面来源。前台局部采集最轻量，自动模式会依次尝试可用方式。", 1, EditorKind::choice},
     {OptionId::GameExecutable, L"选择游戏程序", 0, 0, L"GameExecutable",
      L"选择游戏可执行文件，供启动游戏使用。", 1, EditorKind::command},
+    {OptionId::AutoRecordGamePath, L"自动记录游戏路径", 0, 1, L"AutoRecordGamePath",
+     L"检测到运行中的游戏时自动保存其程序路径；关闭后不会自动覆盖当前配置。"},
     {OptionId::LaunchDX11, L"使用 DX11 启动", 0, 1, L"LaunchDX11", L"启动游戏时添加 DirectX 11 启动参数。", 1, EditorKind::value, 1, true},
     {OptionId::LaunchGame, L"启动游戏", 0, 0, L"", L"启动已选的游戏程序，再次点击可取消等待。", 1,
      EditorKind::command},
@@ -447,6 +450,7 @@ struct TaskOptions {
     int uidAlgorithm = 1, uidIntervalMs = 1000;
     device::CaptureMode captureMode = device::CaptureMode::foreground;
     std::wstring gameExecutable;
+    bool autoRecordGamePath = true;
     bool launchDX11{};
     bool systemNotifications=true;
     bool autoStartGame{},exitWhenGameExits{},muteWhenBackground{};
