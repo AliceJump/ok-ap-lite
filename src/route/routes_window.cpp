@@ -10,10 +10,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <shellapi.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -23,6 +23,19 @@ namespace lite::route {
 namespace {
 
 constexpr wchar_t kClassName[] = L"OkApRouteManager";
+
+void openFolder(HWND hwnd, const std::filesystem::path& path) {
+    HMODULE shell = LoadLibraryExW(L"shell32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!shell)
+        return;
+    FARPROC proc = GetProcAddress(shell, "ShellExecuteW");
+    HINSTANCE(WINAPI * open)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT) = nullptr;
+    static_assert(sizeof(proc) == sizeof(open));
+    std::memcpy(&open, &proc, sizeof(open));
+    if (open)
+        open(hwnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    FreeLibrary(shell);
+}
 
 enum ControlId {
     leftHeadingId = 2001,
@@ -627,7 +640,7 @@ struct WindowState {
             if (!dir.empty()) {
                 std::error_code ec;
                 std::filesystem::create_directories(dir, ec);
-                ShellExecuteW(hwnd, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                openFolder(hwnd, dir);
             }
         } else if (id == deleteBtnId && code == BN_CLICKED && selectedRoute) {
             const std::wstring prompt =

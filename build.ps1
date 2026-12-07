@@ -255,7 +255,7 @@ try {
         Build-Target 'route_store_test' ($mapDataTests + @('src/route/store.cpp','src/route/scene_codec.cpp','src/map/catalog.cpp','tests/route/store_test.cpp')) @('user32','gdi32')
         Build-Target 'route_vision_test' ($routeCoreFiles + $mapDataTests + @('src/map/catalog.cpp','src/combat/hud.cpp','src/jenga/vision_module.cpp','tests/route/vision_test.cpp')) @('user32','gdi32','gdiplus')
         Build-Target 'route_engine_test' ($routeCoreFiles + $mapDataTests + @('src/map/catalog.cpp','src/combat/hud.cpp','src/jenga/vision_module.cpp','tests/route/engine_test.cpp')) @('user32','gdi32')
-        Build-Target 'route_integration_test' ($runtimeFiles + 'tests/route/integration_test.cpp') @('user32','gdi32','imm32','shell32') -RuntimeObjects
+        Build-Target 'route_integration_test' ($runtimeFiles + 'tests/route/integration_test.cpp') @('user32','gdi32','imm32') -RuntimeObjects
         Build-Target 'home_harvest_test' ($dailyTests + $frameTests + $runnerFiles + 'tests/home/harvest_test.cpp') @('user32','gdi32','gdiplus')
         Build-Target 'orders_planner_test' @('src/orders/planner.cpp','tests/orders/planner_test.cpp') @()
         Build-Target 'orders_workflow_test' ($orderPlan + 'tests/orders/workflow_test.cpp') @()
