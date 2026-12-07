@@ -69,7 +69,7 @@ std::optional<Point> findTemplate(Reader& reader, const char* name, Rect search)
         if (!std::strcmp(name, "skip_dialog")) return Point{1799, 45};
         if (!std::strcmp(name, "tutorial_arrow_right")) return Point{1543, 486};
         if (!std::strncmp(name, "dialog_remember_", 16) &&
-            search.x == 829 && search.y == 543 && search.w == 72 && search.h == 25)
+            search.x == 691 && search.y == 537 && search.w == 231 && search.h == 35)
             return Point{889, 555};
     }
     if (frame.confirm && !std::strcmp(name, "confirm_button_2") &&
@@ -88,19 +88,46 @@ int main(int argc, char** argv) {
     require(!dialogStep(frame, state, 100), "clicks repeated during initial debounce");
     expect(dialogStep(frame, state, 180), {889, 555}, "checkbox must precede confirmation");
     frame.marker = "dialog_remember_check";
+    frame.confirm = false;
     require(!dialogStep(frame, state, 600), "checkbox settle interval ignored");
-    frame.confirm = false;
     require(!dialogStep(frame, state, 681), "checkbox alone was treated as a confirmation");
-    frame.marker = "";
     frame.confirm = true;
-    expect(dialogStep(frame, state, 850), {1126,663}, "lost checked status across the transition to the confirm button");
-    frame.marker = "dialog_remember_check";
-    require(!dialogStep(frame, state, 1850), "expired session clicked another confirmation");
+    expect(dialogStep(frame, state, 850), {1126, 663}, "checked + confirm on same frame did not confirm");
     frame.marker = "";
-    require(!dialogStep(frame,state,1900),"unrelated confirmation reused the old dialog");
-    state={}; beginDialog(frame,state);
-    require(!dialogStep(frame,state,180),"a new story inherited the checked flag");
+    require(!dialogStep(frame, state, 1400), "reused previous checked flag when checkbox vanished");
+    frame.marker = "dialog_remember_check";
+    require(!dialogStep(frame, state, 2100), "expired session clicked another confirmation");
+    frame.marker = "";
+    require(!dialogStep(frame, state, 2150), "unrelated confirmation reused the old dialog");
     frame.confirm = false;
+
+    // Open skip popup recovery outside a session requires OCR confirmation of skip_story_prompt.
+    struct MockOcr final : CollectionRecognizer {
+        OcrResult res{};
+        OcrResult read(Image, CollectionLanguage, double) override { return res; }
+    } mockOcr;
+    state = {};
+    frame.marker = "dialog_remember_uncheck";
+    frame.confirm = true;
+    mockOcr.res = {OcrStatus::ready, {{L"是否确认退出游戏？", 0.99, {}}}};
+    require(!dialogStep(frame, state, 200, &mockOcr, CollectionLanguage::zhCN),
+            "open skip popup clicked non-story confirmation");
+    mockOcr.res = {OcrStatus::ready, {{L"是否确认跳过本段剧情？", 0.99, {}}}};
+    expect(dialogStep(frame, state, 300, &mockOcr, CollectionLanguage::zhCN), {889, 555},
+           "open skip popup did not click remember checkbox when story prompt matched");
+    frame.marker = "dialog_remember_check";
+    expect(dialogStep(frame, state, 900, &mockOcr, CollectionLanguage::zhCN), {1126, 663},
+           "resumed open skip popup did not confirm once checked");
+    frame.marker = "";
+    frame.confirm = false;
+    for (const wchar_t* sample : {L"是否跳过当前剧情？", L"是否跳過此段劇情？", L"Skip this story scene?",
+                                  L"現在のストーリーをスキップしますか？", L"현재 스토리를 건너뛰시겠습니까?",
+                                  L"¿Omitir la historia actual?"}) {
+        require(matchesSkipStoryPrompt(sample), "skip_story_prompt matcher missed a localized prompt");
+    }
+    for (const wchar_t* negative : {L"是否确认退出游戏？", L"Skippy story", L"Omitir tutorial"}) {
+        require(!matchesSkipStoryPrompt(negative), "skip_story_prompt matcher accepted an unrelated prompt");
+    }
 
     for (int width : {95, 215, 297, 344}) {
         state = {};

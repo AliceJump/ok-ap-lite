@@ -43,8 +43,10 @@ struct Game final : Frame, Reader {
         walks{}, escapes{};
     bool disabled{}, track{}, showOverlap{}, wrongTitle{}, differentScene{}, farSpawn{}, needPan{}, wrongView{},
         newLock{}, previousLock{}, nearLock{}, focusFailed{}, occluded{}, homeWalk{}, showSign{}, stalled{},
-        sentBadClick{};
+        sentBadClick{}, shiftOnDrag{}, zoomOutNoop{}, zoomOutWorks{}, clickRecenter{}, staleDetail{};
     bool travelled{}, pauseAfterClick{}, pauseBeforeClick{}, moveAfterMeasurement{}, interrupted{};
+    int recenterClicks{}, staleDetailEscapes{};
+    std::vector<Point> dragOrigins;
     std::vector<std::uint32_t> pixels_;
     diagnostics::templates::Pixels physical_;
     int physicalReads{};
@@ -123,11 +125,17 @@ struct Game final : Frame, Reader {
         if (a.kind == Action::Kind::key) {
             if (a.value == 'M' && screen == Screen::hud) {
                 area = actual;
-                screen = Screen::region;
+                if (staleDetail) {
+                    staleDetail = false;
+                    screen = Screen::detail;
+                } else
+                    screen = Screen::region;
             } else if (a.value == 'H' && screen == Screen::hud)
                 screen = Screen::homePrompt;
             else if (a.value == VK_ESCAPE) {
                 ++escapes;
+                if (screen == Screen::detail && travelClicks == 0 && escapes == 1)
+                    ++staleDetailEscapes;
                 if (screen == Screen::overlap || screen == Screen::detail || screen == Screen::world)
                     screen = Screen::region;
                 else
@@ -144,9 +152,16 @@ struct Game final : Frame, Reader {
             } else
                 check(false, "unrecognized key");
         } else if (a.kind == Action::Kind::drag) {
-            check(closeTo(a.position, {778, 454}) && a.holdMs == 450,
-                  "pan starts in map interior with smooth duration");
+            const bool validOrigin = closeTo(a.position, {778, 454}) || closeTo(a.position, {1066, 605}) ||
+                                     closeTo(a.position, {1085, 443});
+            check(validOrigin && a.holdMs == 450, "pan starts in map interior with smooth duration");
+            dragOrigins.push_back(a.position);
             ++drags;
+            if (shiftOnDrag) {
+                for (int y = 200; y < 500; ++y)
+                    for (int x = 300; x < 700; ++x)
+                        pixels_[std::size_t(y) * 1920 + x] ^= 0xffffff;
+            }
         } else if (a.kind == Action::Kind::altClick) {
             check(screen == Screen::hud && showSign, "Alt click only on confirmed home interaction");
             ++alt;
@@ -165,9 +180,14 @@ struct Game final : Frame, Reader {
                 screen = Screen::world;
             else if (screen == Screen::region && closeTo(a.position, {755, 1008})) {
                 ++zoomOut;
-                needPan = false;
+                if (!zoomOutNoop)
+                    needPan = false;
             } else if (screen == Screen::region && closeTo(a.position, {1165, 1008})) {
                 ++zoomIn;
+                occluded = false;
+            } else if (screen == Screen::region && clickRecenter && closeTo(a.position, {120, 540})) {
+                ++recenterClicks;
+                clickRecenter = false;
                 occluded = false;
             } else if (screen == Screen::region) {
                 ++iconClicks;
@@ -227,6 +247,8 @@ struct MockObservation final : Observation {
             if (game.homeWalk && !game.travelled)
                 p.pixel = game.owner->points[1].pixel;
             result.player = p;
+        } else if (wantPose && game.clickRecenter) {
+            result.recenterButton = Point{120, 540};
         }
         return result;
     }
@@ -273,8 +295,8 @@ void cases(const Catalog& data) {
         Teleport job(std::make_unique<MockObservation>(data, g));
         auto r = drive(g, job);
         check(r.status == Status::done && job.playerPosition() && g.travelClicks == 1 && g.listClicks == 1 &&
-                  g.drags == 1 && g.zoomOut == 1 && g.screen == Screen::hud && contains(r.detail, L"朝向"),
-              "overlap, pan, clamped zoom and measured arrival");
+                  g.drags == 3 && g.zoomOut == 1 && g.screen == Screen::hud && contains(r.detail, L"朝向"),
+              "overlap, three-origin pan, clamped zoom and measured arrival");
     }
     for (int scenario = 0; scenario < 5; ++scenario) {
         Game g(portal, data, 200000);
@@ -352,11 +374,102 @@ void cases(const Catalog& data) {
     {
         Game g(valley, data, 100000);
         g.occluded = true;
+        g.shiftOnDrag = true;
         g.world = {2, 3};
         Teleport job(std::make_unique<MockObservation>(data, g));
         auto r = drive(g, job, 1);
         check(r.status == Status::done && g.drags == 1 && g.zoomIn == 1 && g.poses >= 4 && g.screen == Screen::hud,
               "independent measurement requires two agreeing samples after occlusion");
+    }
+    {
+        Game g(valley, data, 100000);
+        g.clickRecenter = true;
+        g.occluded = true;
+        g.world = {2, 3};
+        Teleport job(std::make_unique<MockObservation>(data, g));
+        auto r = drive(g, job, 1);
+        check(r.status == Status::done && g.recenterClicks == 1 && !g.drags && !g.zoomIn,
+              "offscreen recenter button clicked before panning");
+    }
+    {
+        Game g(valley, data, 100000);
+        g.wrongView = true;
+        g.occluded = true;
+        g.world = {2, 3};
+        // No terrain view on first ticks, pixel hash unchanged -> tries multiple pan origins without zoom.
+        struct ScriptedObs final : Observation {
+            const Catalog& data;
+            Game& game;
+            int stepCount{};
+            ScriptedObs(const Catalog& d, Game& g) : data(d), game(g) {}
+            bool open() override { return true; }
+            const Catalog& catalog() const override { return data; }
+            Scan read(Frame&, int, bool wantPose, bool) override {
+                Scan s;
+                if (game.screen != Screen::region)
+                    return s;
+                if (game.drags < 2)
+                    return s; // unregistered terrain until second drag
+                s.view = View{100000, 60, 1, 0, 0, .3};
+                if (wantPose)
+                    s.player = Position{100000, game.world, {0, 0}, 359., 359., .3, 60, game.owner->name};
+                return s;
+            }
+        };
+        Teleport job(std::make_unique<ScriptedObs>(data, g));
+        auto r = drive(g, job, 1);
+        check(r.status == Status::done && g.drags == 2 && !g.zoomIn && g.dragOrigins.size() == 2 &&
+                  !closeTo(g.dragOrigins[0], g.dragOrigins[1]),
+              "blocked pan retries distinct origin even without terrain registration");
+    }
+    {
+        Game g(valley, data, 100000);
+        struct PanResetObs final : Observation {
+            const Catalog& data;
+            Game& game;
+            PanResetObs(const Catalog& d, Game& g) : data(d), game(g) {}
+            bool open() override { return true; }
+            const Catalog& catalog() const override { return data; }
+            Scan read(Frame&, int, bool wantPose, bool) override {
+                Scan s;
+                if (game.screen != Screen::region)
+                    return s;
+                const auto px = game.target->pixel;
+                // drag 0 blocked (subpixel jitter), drag 1 succeeds and shifts halfway, drag 2 reveals point.
+                double ox = 3286;
+                if (game.drags == 1)
+                    ox = 3285.8;
+                else if (game.drags == 2)
+                    ox = 2300;
+                else if (game.drags >= 3)
+                    ox = 960;
+                s.view = View{100000, 60, 1, px.x - ox, px.y - 540., .3};
+                if (wantPose)
+                    s.player = Position{100000, *game.target->spawn, px, 1., 1., .3, 60, game.owner->name};
+                return s;
+            }
+        };
+        Teleport job(std::make_unique<PanResetObs>(data, g));
+        auto r = drive(g, job);
+        check(r.status == Status::done && g.drags == 3 && !g.zoomOut && !closeTo(g.dragOrigins[0], g.dragOrigins[1]) &&
+                  closeTo(g.dragOrigins[0], g.dragOrigins[2]),
+              "blocked pan changes origin then resets after motion");
+    }
+    {
+        Game g(valley, data, 100000);
+        g.needPan = true;
+        g.zoomOutNoop = true;
+        check(simulate(g) == Status::failed && g.drags == 3 && g.zoomOut == 1,
+              "clamped reveal fails cleanly when zoom out does not change view");
+    }
+    {
+        Game g(valley, data, 100000);
+        g.staleDetail = true;
+        g.wrongTitle = true;
+        Teleport job(std::make_unique<MockObservation>(data, g));
+        auto r = drive(g, job, 2);
+        check(r.status == Status::done && g.staleDetailEscapes == 1 && g.screen == Screen::region,
+              "opening map onto stale waypoint detail dismisses it with Esc");
     }
     {
         Game g(valley, data, 200000);
@@ -379,6 +492,25 @@ void cases(const Catalog& data) {
               !named({hit(L"夏露露村"), hit(L"夏露露村")}, {L"夏露露村"}) &&
               !named({hit(L"委托·夏露露村")}, {L"夏露露村"}, {L"委托·夏露露村"}),
           "keep unique named identities and refuse ties");
+    {
+        const auto* valleyArea = data.area(100000);
+        check(valleyArea != nullptr, "valley area");
+        for (const auto& [id, text] :
+             std::vector<std::pair<int, const wchar_t*>>{{1000004, L"緣岩山地·星脈節點"},
+                                                       {1000013, L"沐風小徑·簡易節點"},
+                                                       {1000013, L"沐风小徑・简易節點"}}) {
+            const auto* pt = valleyArea->waypoint(std::to_wstring(id));
+            check(pt != nullptr, "valley waypoint");
+            std::vector<std::wstring> others;
+            for (const auto& other : valleyArea->points)
+                if (other.id != id)
+                    others.push_back(other.name);
+            check(named({hit(text)}, {pt->name}, others).has_value(),
+                  "traditional and mixed map labels resolve to simplified target");
+        }
+        check(!named({hit(L"繽紛巡遊團·簡易節點"), hit(L"缤纷巡游团·简易节点")}, {L"缤纷巡游团·简易节点"}),
+              "duplicate traditional/simplified overlap rows refuse tie");
+    }
     for (auto s :
          {L"地图未解锁", L"Map locked", L"Not yet unlocked", L"未解放", L"解放されていません", L"Zona bloqueada"})
         check(data.matches(Label::locked, s), "recognized positive lock notice");

@@ -86,7 +86,7 @@ struct Plugin {
         check(dll != nullptr, "map plugin");
         decltype(&okap_map_abi) abi{};
         entry(abi, "okap_map_abi");
-        check(abi() == 2, "map plugin ABI");
+        check(abi() == 3, "map plugin ABI");
         entry(create, "okap_map_create");
         entry(reference, "okap_map_reference");
         entry(view, "okap_map_view");
@@ -103,7 +103,7 @@ void comparePose(Plugin& plugin, const Catalog& catalog, const Pixels& frame, in
     Marker arrow{};
     check(plugin.view(plugin.context, &image, 0, &view) == 1 && view.area == area && view.inliers >= 12,
           "register real upstream terrain");
-    check(plugin.arrow(&image, &arrow) == 1, "detect unique arrow");
+    check(plugin.arrow(&image, 0, &arrow) == 1, "detect unique arrow");
     const auto pose = position(catalog, view, arrow, frame.width, frame.height, true);
     const Area* owner{};
     const auto* point = catalog.destination(std::to_wstring(area) + L"/" + std::to_wstring(id), owner);
@@ -166,12 +166,29 @@ void run(const fs::path& dll, const fs::path& data, const fs::path& fixtures) {
     Marker marker;
     const Image image = asImage(village);
     check(plugin.view(plugin.context, &image, 0, &view) == 1 && view.area == 200000 &&
-              plugin.arrow(&image, &marker) == 0,
+              plugin.arrow(&image, 0, &marker) == 0,
           "registered terrain without reliable marker");
     for (int y = 0; y < 52; ++y)
         for (Point dest : {Point{845, 414}, Point{934, 514}})
             std::copy_n(arrowPixels.data() + y * 52, 52, village.bgra.data() + (dest.y + y) * 1920 + dest.x);
-    check(plugin.arrow(&image, &marker) == 0, "duplicate arrow must not fall back to center");
+    check(plugin.arrow(&image, 0, &marker) == 0, "duplicate arrow must not fall back to center");
+    {
+        Pixels recenter{1920, 1080, std::vector<std::uint32_t>(1920 * 1080, 0xd8d8d8)};
+        const int cx = 100, cy = 540;
+        for (int dy = -34; dy <= 34; ++dy)
+            for (int dx = -34; dx <= 34; ++dx)
+                if (dx * dx + dy * dy <= 34 * 34)
+                    recenter.bgra[std::size_t(cy + dy) * 1920 + (cx + dx)] = 0x202020;
+        for (int y = 0; y < 52; ++y)
+            for (int x = 0; x < 52; ++x) {
+                const auto p = arrowPixels[y * 52 + x];
+                if (p & 0xffffff)
+                    recenter.bgra[std::size_t(cy - 26 + y) * 1920 + (cx - 26 + x)] = p;
+            }
+        const Image btnImg = asImage(recenter);
+        check(plugin.arrow(&btnImg, 0, &marker) == 0 && plugin.arrow(&btnImg, 1, &marker) == 1,
+              "offscreen recenter button distinguished from on-map arrow");
+    }
     auto ranch = original(fixtures, "ranch");
     const auto r = asImage(ranch);
     check(plugin.view(plugin.context, &r, 100000, &view) == 0, "reject wrong region");

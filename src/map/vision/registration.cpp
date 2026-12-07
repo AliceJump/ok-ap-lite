@@ -213,7 +213,7 @@ void configure() {
 } // namespace
 
 int okap_map_abi() {
-    return 2;
+    return 3;
 }
 void* okap_map_create(bool (*cancelled)(void*), void* user) {
     try {

@@ -246,7 +246,7 @@ try {
         $mapDataTests = $rulesFiles + @('src/daily/json.cpp','src/diagnostics/templates/project.cpp','src/diagnostics/templates/image.cpp')
         Build-Target 'map_gesture_test' @('src/daily/gesture.cpp','tests/map/gesture_test.cpp') @()
         Build-Target 'map_vision_test' ($mapDataTests + @('src/map/catalog.cpp','tests/map/vision_test.cpp')) @('user32','gdi32')
-        Build-Target 'map_teleport_test' ($mapFiles + $dailyTests + $mapDataTests + @('src/jenga/vision_module.cpp','tests/map/teleport_test.cpp')) @('user32','gdi32','gdiplus')
+        Build-Target 'map_teleport_test' ($mapFiles + $dailyTests + $mapDataTests + @('src/orders/names.cpp','src/jenga/vision_module.cpp','tests/map/teleport_test.cpp')) @('user32','gdi32','gdiplus')
         Build-Target 'home_harvest_test' ($dailyTests + $frameTests + $runnerFiles + 'tests/home/harvest_test.cpp') @('user32','gdi32','gdiplus')
         Build-Target 'orders_planner_test' @('src/orders/planner.cpp','tests/orders/planner_test.cpp') @()
         Build-Target 'orders_workflow_test' ($orderPlan + 'tests/orders/workflow_test.cpp') @()

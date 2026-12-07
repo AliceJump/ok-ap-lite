@@ -31,7 +31,7 @@ def encode_reference(area_id, width, height, count, xy, descriptors):
 def build(dll: Path, maps: Path, output: Path) -> list[Path]:
     library = ctypes.CDLL(str(dll.resolve(strict=True)), winmode=0x800)
     library.okap_map_abi.restype = ctypes.c_int
-    if library.okap_map_abi() != 2:
+    if library.okap_map_abi() != 3:
         raise ValueError("Unexpected native map ABI")
     emit_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint)
     compile_reference = library.okap_map_compile_reference

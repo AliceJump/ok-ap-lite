@@ -3,7 +3,9 @@
 #include "../i18n/text.h"
 #include "../text_button.h"
 #include "../unit_interval.h"
+#include "../vision_color.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cwchar>
 #include <new>
@@ -18,6 +20,8 @@ using daily::Tick;
 using Moment = std::uint64_t;
 constexpr int W = 1920, H = 1080;
 constexpr double pi = 3.14159265358979323846;
+// Keep both ends clear of map controls even at the maximum pan of ±33% width and ±30% height.
+constexpr double panStarts[][2]{{.405, .42}, {.555, .56}, {.565, .41}};
 const Rect title = daily::relative(.015, .009, .24, .079), worldButton = daily::relative(.86, .915, .995, .985);
 const Rect panelTitle = daily::relative(.782, .028, .992, .097),
            panelActions = daily::relative(.754, .835, .991, .976);
@@ -77,6 +81,72 @@ std::optional<Point> badge(int area) {
         return relativePoint(.418, .70);
     return {};
 }
+std::uint64_t perceptualHash(const Image& image) {
+    if (!image || image.rect.w <= 0 || image.rect.h <= 0)
+        return 0;
+    constexpr int size = 32, hashSize = 8;
+    const int w = image.rect.w, h = image.rect.h;
+    const double cellW = double(w) / size, cellH = double(h) / size;
+    std::array<double, size * size> small{};
+    for (int dy = 0; dy < size; ++dy) {
+        const double y0 = dy * cellH, y1 = (dy + 1) * cellH;
+        const int iy0 = std::max(0, static_cast<int>(std::floor(y0)));
+        const int iy1 = std::min(h - 1, static_cast<int>(std::floor(y1 - 1e-9)));
+        for (int dx = 0; dx < size; ++dx) {
+            const double x0 = dx * cellW, x1 = (dx + 1) * cellW;
+            const int ix0 = std::max(0, static_cast<int>(std::floor(x0)));
+            const int ix1 = std::min(w - 1, static_cast<int>(std::floor(x1 - 1e-9)));
+            double sum = 0., area = 0.;
+            for (int y = iy0; y <= iy1; ++y) {
+                const double wy = std::min(double(y + 1), y1) - std::max(double(y), y0);
+                for (int x = ix0; x <= ix1; ++x) {
+                    const double wx = std::min(double(x + 1), x1) - std::max(double(x), x0);
+                    const double weight = wx * wy;
+                    const auto p = image.pixels[std::size_t(y) * image.stride + x];
+                    const double luma = 0.299 * color::r(p) + 0.587 * color::g(p) + 0.114 * color::b(p);
+                    sum += weight * luma;
+                    area += weight;
+                }
+            }
+            small[dy * size + dx] = area > 0. ? sum / area : 0.;
+        }
+    }
+    std::array<double, hashSize * size> rowDct{};
+    for (int y = 0; y < size; ++y)
+        for (int u = 0; u < hashSize; ++u) {
+            const double alpha = u == 0 ? std::sqrt(1. / size) : std::sqrt(2. / size);
+            double sum = 0.;
+            for (int x = 0; x < size; ++x)
+                sum += small[y * size + x] * std::cos(pi * (2 * x + 1) * u / (2. * size));
+            rowDct[u * size + y] = alpha * sum;
+        }
+    std::array<double, hashSize * hashSize> lowFreq{};
+    for (int v = 0; v < hashSize; ++v) {
+        const double alpha = v == 0 ? std::sqrt(1. / size) : std::sqrt(2. / size);
+        for (int u = 0; u < hashSize; ++u) {
+            double sum = 0.;
+            for (int y = 0; y < size; ++y)
+                sum += rowDct[u * size + y] * std::cos(pi * (2 * y + 1) * v / (2. * size));
+            lowFreq[v * hashSize + u] = alpha * sum;
+        }
+    }
+    auto sorted = lowFreq;
+    std::sort(sorted.begin(), sorted.end());
+    const double med = .5 * (sorted[31] + sorted[32]);
+    std::uint64_t bits = 0;
+    for (double val : lowFreq)
+        bits = (bits << 1) | (val > med ? 1ULL : 0ULL);
+    return bits;
+}
+int hammingDistance(std::uint64_t a, std::uint64_t b) {
+    std::uint64_t x = a ^ b;
+    int count = 0;
+    while (x) {
+        x &= x - 1;
+        ++count;
+    }
+    return count;
+}
 std::optional<Label> roadLabel(int id) {
     switch (id) {
     case 70103:
@@ -99,15 +169,16 @@ struct Teleport::State {
     Mode mode = Mode::travel;
     Stage stage = Stage::begin, afterHud{}, afterOpen{}, afterArrival{}, afterRegion{}, afterRead{}, onSent{};
     Moment now{}, since{}, mPress{}, roadStart{}, coldTime{}, coldStreak{}, previousInputClock{};
-    bool cold{}, pending{}, cleaning{}, switching{}, trackOnly{}, reoffered{};
+    bool cold{}, pending{}, cleaning{}, switching{}, trackOnly{}, reoffered{}, zoomed{}, clickedRecenter{};
     Stage interrupted{}, intended{};
-    int requestedArea{}, poseArea{}, adjustments{}, attempts{}, stalls{};
+    int requestedArea{}, poseArea{}, panCount{}, attempts{}, stalls{};
+    std::size_t panIndex{};
     const Area* area{};
     const Waypoint* target{};
     std::optional<Moment> hudSince;
-    std::optional<View> view;
+    std::optional<View> view, lastRevealView;
     std::optional<Position> pose, previousPose, from;
-    std::optional<XY> lastReveal;
+    std::optional<std::uint64_t> beforePanHash;
     std::optional<double> camera;
     double speed = 4., walkSeconds{};
     int direction{};
@@ -157,7 +228,10 @@ struct Teleport::State {
     Tick readTo(int id, Stage next) {
         poseArea = id;
         afterRead = next;
-        adjustments = 0;
+        panCount = 0;
+        beforePanHash.reset();
+        zoomed = false;
+        clickedRecenter = false;
         previousPose.reset();
         return move(Stage::readPose);
     }
@@ -370,8 +444,8 @@ struct Teleport::State {
         }
         return wait(100);
     }
-    Tick pan(double dx, double dy, Stage next) {
-        const auto start = relativePoint(.405, .42);
+    Tick pan(double dx, double dy, Stage next, std::size_t origin = 0) {
+        const auto start = relativePoint(panStarts[origin][0], panStarts[origin][1]);
         auto d = point(dx, dy);
         return offer(Action::drag(start, {start.x + d.x, start.y + d.y}, 450), next, 1400);
     }
@@ -382,25 +456,38 @@ struct Teleport::State {
         if (!scan.view)
             return wait();
         view = scan.view;
-        const double sx = view->screenWidth ? double(W) / view->screenWidth : 1.;
-        const double sy = view->screenHeight ? double(H) / view->screenHeight : 1.;
-        XY dest{(target->pixel.x - view->left) / view->scale * sx,
-                (target->pixel.y - view->top) / view->scale * sy};
+        auto project = [&](const View& v) -> XY {
+            const double sx = v.screenWidth ? double(W) / v.screenWidth : 1.;
+            const double sy = v.screenHeight ? double(H) / v.screenHeight : 1.;
+            return {(target->pixel.x - v.left) / v.scale * sx, (target->pixel.y - v.top) / v.scale * sy};
+        };
+        const XY dest = project(*view);
         if (dest.x > .12 * W && dest.x < .84 * W && dest.y > .14 * H && dest.y < .85 * H) {
             trackOnly = false;
             return offer(Action::click(point(dest.x, dest.y)), Stage::details, 400);
         }
-        const bool clamped = lastReveal && distance(*lastReveal, dest) < 8;
-        lastReveal = dest;
-        if (clamped)
+        // Pressing an icon can swallow the drag. Try other origins before treating the map as clamped.
+        const bool unchanged =
+            lastRevealView && distance(project(*lastRevealView), dest) < 8. &&
+            std::abs(lastRevealView->scale - view->scale) <=
+                0.002 * std::max(std::abs(lastRevealView->scale), std::abs(view->scale));
+        if (unchanged) {
+            if (panIndex == std::size(panStarts))
+                return fail(Failure::unavailable);
+            ++panIndex;
+        } else {
+            panIndex = 0;
+        }
+        lastRevealView = *view;
+        if (panIndex == std::size(panStarts))
             return offer(Action::click(relativePoint(.393, .933)), Stage::reveal, 450);
         return pan(std::clamp(W / 2. - dest.x, -.33 * W, .33 * W), std::clamp(H / 2. - dest.y, -.30 * H, .30 * H),
-                   Stage::reveal);
+                   Stage::reveal, panIndex);
     }
     Tick read(Frame& f) {
         if (expired(12000))
             return fail(Failure::localization);
-        auto scan = source->read(f, poseArea, true, adjustments == 0);
+        auto scan = source->read(f, poseArea, true, panCount == 0);
         if (scan.view)
             view = scan.view;
         if (scan.player && previousPose && previousPose->area == scan.player->area &&
@@ -410,10 +497,19 @@ struct Teleport::State {
             return clearTo(afterRead);
         }
         previousPose = scan.player;
-        if (!scan.player && adjustments < 2 && expired(3500 * (adjustments + 1)) &&
-            seen(f, Label::region, title)) {
-            if (++adjustments == 1)
-                return pan(.16 * W, -.12 * H, Stage::readPose);
+        if (scan.view && !scan.player && !clickedRecenter && scan.recenterButton) {
+            clickedRecenter = true;
+            return offer(Action::click(*scan.recenterButton), Stage::readPose, 450);
+        }
+        if (!scan.player && !zoomed && expired(panCount ? 7000 : 3500) && seen(f, Label::region, title)) {
+            const auto current = perceptualHash(f.pixels().read({0, 0, W, H}));
+            const bool unchanged = beforePanHash && hammingDistance(*beforePanHash, current) <= 5;
+            if (panCount == 0 || (unchanged && panCount < static_cast<int>(std::size(panStarts)))) {
+                const auto origin = static_cast<std::size_t>(panCount++);
+                beforePanHash = current;
+                return pan(.16 * W, -.12 * H, Stage::readPose, origin);
+            }
+            zoomed = true;
             return offer(Action::click(relativePoint(.607, .933)), Stage::readPose, 450);
         }
         return wait();
@@ -474,7 +570,10 @@ struct Teleport::State {
         afterOpen = Stage::readPose;
         poseArea = area->id;
         afterRead = Stage::roadMeasured;
-        adjustments = 0;
+        panCount = 0;
+        beforePanHash.reset();
+        zoomed = false;
+        clickedRecenter = false;
         previousPose.reset();
         afterHud = Stage::openMap;
         mPress = 0;
@@ -509,8 +608,11 @@ struct Teleport::State {
             case Stage::openMap:
                 if (expired(9000))
                     return fail(Failure::unavailable);
-                if (seen(f, Label::region, title) || seen(f, Label::world, worldButton))
+                if (seen(f, Label::region, title) || seen(f, Label::world, worldButton)) {
+                    if (seen(f, Label::track, panelActions) || seen(f, Label::travel, panelActions))
+                        return offer(Action::key(0x1b, 80), Stage::openMap, 480);
                     return move(afterOpen);
+                }
                 if (hud(f) && (!mPress || now >= mPress)) {
                     mPress = now + 1700;
                     return offer(Action::key('M', 90), Stage::openMap, 120);
@@ -565,10 +667,12 @@ struct Teleport::State {
                 }
                 if (target->sign)
                     return readTo(area->id, Stage::startRoad);
-                lastReveal.reset();
+                lastRevealView.reset();
+                panIndex = 0;
                 return move(Stage::reveal);
             case Stage::retryZoom:
-                lastReveal.reset();
+                lastRevealView.reset();
+                panIndex = 0;
                 return offer(Action::click(relativePoint(.607, .933)), Stage::reveal, 450);
             case Stage::reveal:
                 return reveal(f);
@@ -627,7 +731,8 @@ struct Teleport::State {
         previousPose.reset();
         hudSince.reset();
         trackOnly = false;
-        lastReveal.reset();
+        lastRevealView.reset();
+        panIndex = 0;
         cold = false;
         if (pending && onSent == Stage::arriving) {
             pending = false;
@@ -654,7 +759,10 @@ struct Teleport::State {
             speed = 4.;
             poseArea = finishing ? 0 : area->id;
             afterRead = finishing ? Stage::finishPose : (beginRoad ? Stage::startRoad : Stage::roadMove);
-            adjustments = 0;
+            panCount = 0;
+            beforePanHash.reset();
+            zoomed = false;
+            clickedRecenter = false;
             openTo(Stage::readPose);
             return;
         }

@@ -150,25 +150,53 @@ std::optional<int> Observation::workshopStock() const {
 }
 std::optional<std::vector<Ingredient>> Observation::ingredients() const {
     std::vector<Ingredient> result;
-    for (const auto& hit : words(ocrRegion(.643, .343, .877, .533))) {
+    const auto seen = words(ocrRegion(.643, .343, .877, .533));
+    for (const auto& hit : seen) {
         if (const auto amount = names::ratio(hit.text)) {
             const auto c = middle(hit);
-            result.push_back({{c.x, roundPixel(c.y - .039 * height)}, amount->total, amount->stock});
+            result.push_back({{c.x, roundPixel(c.y - .039 * height)}, amount->total, amount->stock, {}});
+        }
+    }
+    // OCR can drop the slash or split the count across several boxes.
+    // Keep unresolved digits local to an occupied socket until its popup opens.
+    constexpr double sockets[][2]{{.676, .334}, {.703, .430}, {.777, .457}, {.84, .450}};
+    for (const auto& xy : sockets) {
+        if (!image::occupiedSocket(frame_.pixels(), xy[0], xy[1]) ||
+            std::any_of(result.begin(), result.end(), [&](const auto& part) {
+                return std::abs(double(part.point.x) / width - xy[0]) < .030 &&
+                       std::abs(double(part.point.y) / height - xy[1]) < .025;
+            }))
+            continue;
+        std::vector<std::pair<int, const daily::TextHit*>> nearby;
+        for (const auto& hit : seen) {
+            const auto c = middle(hit);
+            if (std::abs(double(c.x) / width - xy[0]) < .030 &&
+                std::abs(double(c.y) / height - (xy[1] + .039)) < .025)
+                nearby.emplace_back(c.x, &hit);
+        }
+        std::stable_sort(nearby.begin(), nearby.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::wstring combined;
+        for (const auto& entry : nearby)
+            combined += entry.second->text;
+        const auto text = names::clean(combined);
+        const Point pos{roundPixel(xy[0] * width), roundPixel(xy[1] * height)};
+        if (const auto amount = names::ratio(text)) {
+            result.push_back({pos, amount->total, amount->stock, {}});
+        } else {
+            std::wstring digits = text;
+            digits.erase(std::remove(digits.begin(), digits.end(), L','), digits.end());
+            if (digits.size() >= 2 &&
+                std::all_of(digits.begin(), digits.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; }))
+                result.push_back({pos, std::nullopt, {}, std::move(digits)});
+            else
+                return {};
         }
     }
     if (result.empty())
         return {};
     std::stable_sort(result.begin(), result.end(),
                      [](const auto& a, const auto& b) { return a.point.x < b.point.x; });
-    constexpr double sockets[][2]{{.676, .334}, {.703, .430}, {.777, .457}, {.84, .450}};
-    for (const auto& xy : sockets) {
-        if (image::occupiedSocket(frame_.pixels(), xy[0], xy[1]) &&
-            std::none_of(result.begin(), result.end(), [&](const auto& part) {
-                return std::abs(double(part.point.x) / width - xy[0]) < .030 &&
-                       std::abs(double(part.point.y) / height - xy[1]) < .025;
-            }))
-            return {};
-    }
     return result;
 }
 std::optional<std::vector<QueueSlot>> Observation::queue() const {

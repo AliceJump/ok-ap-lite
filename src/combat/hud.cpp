@@ -32,17 +32,86 @@ bool timer(Reader& reader) {
     return false;
 }
 
+bool hasHealthGradient(const Image& strip) {
+    const int w = strip.rect.w, h = strip.rect.h;
+    if (w <= 0 || h <= 0)
+        return false;
+    int firstLight = -1, lastDark = -1;
+    std::vector<unsigned char> seenLight(w, 0), paired(w, 0);
+    for (int y = 0; y < h; ++y) {
+        int lightCount = 0, darkCount = 0;
+        for (int x = 0; x < w; ++x) {
+            const auto p = strip.pixels[y * strip.stride + x];
+            const int R = r(p), G = g(p), B = b(p);
+            const bool isRed = std::abs(G - B) < 25 && R - G > 65;
+            const bool light = isRed && R > 214 && G >= 105;
+            const bool dark = isRed && R > 182 && G < 105 && R - G > 116;
+            lightCount += light;
+            darkCount += dark;
+            if (light)
+                seenLight[x] = 1;
+            if (seenLight[x] && dark)
+                paired[x] = 1;
+        }
+        if (100 * lightCount > 55 * w && firstLight < 0)
+            firstLight = y;
+        if (100 * darkCount > 55 * w)
+            lastDark = y;
+    }
+    if (firstLight >= 0 && lastDark >= 0 && firstLight < lastDark)
+        return true;
+    int pairedCols = 0;
+    for (int x = 0; x < w; ++x)
+        pairedCols += paired[x] != 0;
+    return 100 * pairedCols > 90 * w;
+}
+
 bool enemyBars(Reader& reader) {
-    // The upstream detector averages 2x2 blocks and opens 22-pixel red
-    // runs. Keep the connected components across strips while reusing GDI's DIB.
+    // The upstream detector averages 2x2 blocks and opens 7-pixel red runs,
+    // then verifies either the boss top bar tint or upper-light / lower-dark red bands.
     Components bars;
+    int checkedBefore = 0;
     auto completeBar = [&](int boundary) {
         bool seen = false;
         bars.each([&](const Component& c) {
-            if (c.bottom < boundary && c.height() <= 8 && c.width() >= std::max(24, 10 * c.height()) &&
-                100 * c.area >= 68 * c.width() * c.height())
+            if (seen || c.bottom < checkedBefore || c.bottom >= boundary)
+                return;
+            if (c.width() < std::max(24, 5 * c.height()))
+                return;
+            const int left = 2 * c.left, top = 2 * c.top, right = 2 * c.right, bottom = 2 * c.bottom;
+            if (90 <= 50 + top && 50 + top <= 108 && 640 <= 120 + left && 120 + left <= 1265) {
+                const auto box = crop(reader, {120 + left, 50 + top, right - left, bottom - top});
+                if (box) {
+                    std::vector<int> tint;
+                    tint.reserve(static_cast<std::size_t>(c.width()) * c.height());
+                    for (int y = 0; y < c.height(); ++y)
+                        for (int x = 0; x < c.width(); ++x) {
+                            const auto p = box(2 * x, 2 * y), q = box(2 * x + 1, 2 * y),
+                                       t = box(2 * x, 2 * y + 1), u = box(2 * x + 1, 2 * y + 1);
+                            const int G = (g(p) + g(q) + g(t) + g(u) + 2) / 4;
+                            const int B = (b(p) + b(q) + b(t) + b(u) + 2) / 4;
+                            tint.push_back(G - B);
+                        }
+                    if (!tint.empty()) {
+                        const auto n = tint.size();
+                        const auto mid = tint.begin() + n / 2;
+                        std::nth_element(tint.begin(), mid, tint.end());
+                        const double median =
+                            (n % 2) ? double(*mid)
+                                    : 0.5 * (double(*std::max_element(tint.begin(), mid)) + double(*mid));
+                        if (median > 10.0) {
+                            seen = true;
+                            return;
+                        }
+                    }
+                }
+            }
+            const int stripTop = std::max(0, top - 2), stripBottom = std::min(850, bottom + 2);
+            const auto strip = crop(reader, {120 + left, 50 + stripTop, right - left, stripBottom - stripTop});
+            if (strip && hasHealthGradient(strip.src))
                 seen = true;
         });
+        checkedBefore = boundary;
         return seen;
     };
     for (int top = 0; top < 425; top += 32) {
@@ -65,7 +134,7 @@ bool enemyBars(Reader& reader) {
                     if (begin < 0)
                         begin = x;
                 } else if (begin >= 0) {
-                    if (x - begin >= 22)
+                    if (x - begin >= 7)
                         bars.run(top + y, begin, x);
                     begin = -1;
                 }
@@ -113,9 +182,48 @@ bool shield(Reader& reader) {
     const double backdrop = (mean(11, 7, 4, 2) + mean(11, 12, 4, 4)) / 2;
     return strokes > 177 && strokes - backdrop > 14;
 }
+double barEdgeCoverage(const Tile& bar, int rimTop, int rimRows, int insideTop, int insideRows, int contrast) {
+    auto pickRow = [&](int top, int rows, bool pickMax) {
+        int bestRow = top;
+        long long bestSum = pickMax ? -1 : 1LL << 60;
+        for (int y = top; y < top + rows; ++y) {
+            long long sum = 0;
+            for (int x = 0; x < 610; ++x)
+                sum += gray(bar(x, y));
+            if (pickMax ? (sum > bestSum) : (sum < bestSum)) {
+                bestSum = sum;
+                bestRow = y;
+            }
+        }
+        return bestRow;
+    };
+    const int bestRim = pickRow(rimTop, rimRows, true);
+    const int bestInside = pickRow(insideTop, insideRows, false);
+    int hits = 0;
+    for (int x = 0; x < 610; ++x)
+        hits += gray(bar(x, bestRim)) - gray(bar(x, bestInside)) > contrast;
+    return static_cast<double>(hits) / 610.0;
+}
+
+Tile bossBar(Reader& reader) {
+    const auto bar = crop(reader, {655, 75, 610, 75});
+    if (!bar)
+        return {};
+    if (barEdgeCoverage(bar, 13, 3, 16, 2, 10) < .42)
+        return {};
+    int red = 0;
+    for (int x = 0; x < 60; ++x) {
+        const auto p = bar(x, 22);
+        red += r(p) > 180 && r(p) - g(p) > 80 && r(p) - b(p) > 90;
+    }
+    const bool redFill = 100 * red > 70 * 60;
+    if (!redFill && barEdgeCoverage(bar, 31, 3, 28, 3, 12) < .64)
+        return {};
+    return bar;
+}
 } // namespace
 
-bool battleVisible(Reader& reader) { return timer(reader) || enemyBars(reader); }
+bool battleVisible(Reader& reader) { return static_cast<bool>(bossBar(reader)) || timer(reader) || enemyBars(reader); }
 
 std::array<double, 3> badgeContrasts(Reader& reader) {
     using namespace image;
@@ -166,23 +274,8 @@ TeamHud readTeam(Reader& reader) {
 
 BossHud readBoss(Reader& reader) {
     using namespace image;
-    const auto bar = crop(reader, {655, 75, 610, 75});
+    const auto bar = bossBar(reader);
     if (!bar)
-        return {};
-    int top = 0, bottom = 0, red = 0;
-    for (int x = 0; x < 610; ++x) {
-        top += std::max({gray(bar(x, 13)), gray(bar(x, 14)), gray(bar(x, 15))}) -
-                   std::min(gray(bar(x, 16)), gray(bar(x, 17))) >
-               10;
-        bottom += std::max({gray(bar(x, 31)), gray(bar(x, 32)), gray(bar(x, 33))}) -
-                      std::min({gray(bar(x, 28)), gray(bar(x, 29)), gray(bar(x, 30))}) >
-                  12;
-        if (x < 60) {
-            const auto p = bar(x, 22);
-            red += r(p) > 180 && r(p) - g(p) > 80 && r(p) - b(p) > 90;
-        }
-    }
-    if (100 * top < 42 * 610 || (100 * bottom < 64 * 610 && red <= 42))
         return {};
     auto orange = [&](int left, int top, int w, int h) {
         int count = 0;

@@ -154,8 +154,10 @@ class Bench : public Board {
     int quantity = 1, stock = 300, confirmClicks{}, selectorConfirms{}, magnifiers{}, closeSelectors{},
         collectClicks{};
     int queueDone{}, queueTotal{}, queueLeft = 38, pendingQuantity{}, staleFrames{};
+    int maxQuantity = 2, detailReads{};
     bool editing{}, invalidQueue{}, differentMaterial{}, needSelector{}, returnSelector{};
-    bool swapWhenClosing{}, differentRecipe{};
+    bool swapWhenClosing{}, differentRecipe{}, mergedDigits{};
+    std::wstring unitCostText, previewCostText, finalCostText;
     std::wstring item = L"wood";
     explicit Bench(const Art& art) : Board(art) {
         onBoard = false;
@@ -170,7 +172,11 @@ class Bench : public Board {
             for (int y = 345; y < 550; ++y)
                 for (int x = 1230; x < 1684; ++x)
                     pixels_[y * 1920 + x] = 0xffdddddd;
-            pixels_[400 * 1920 + 1300] = quantity * 32 + staleFrames;
+            if (mergedDigits)
+                for (int y = 392; y < 412; ++y)
+                    for (int x = 1270; x < 1325; ++x)
+                        pixels_[y * 1920 + x] = 0xff444444;
+            pixels_[400 * 1920 + 1300] = quantity * 32 + staleFrames + detailReads * 7;
             pixels_[835 * 1920 + 1450] = quantity;
             pixels_[215 * 1920 + 1320] = differentRecipe;
             pixels_[595 * 1920 + 330] = queueTotal * 100 + queueDone + invalidQueue;
@@ -187,8 +193,14 @@ class Bench : public Board {
                 return {word(differentRecipe ? L"other" : L"ingot", 1320, 215)};
             if (withinPixels(r.x, 1402))
                 return {word(std::to_wstring(quantity), 1460, 825)};
-            if (withinPixels(r.x, 1235))
+            if (withinPixels(r.x, 1235)) {
+                if (mergedDigits) {
+                    const std::wstring& s = quantity == 1 ? unitCostText
+                                            : (detailReads ? finalCostText : previewCostText);
+                    return {word(s, 1298, 403)};
+                }
                 return {word(L"3.7K/" + std::to_wstring(staleFrames ? 1 : quantity), 1298, 403)};
+            }
             if (withinPixels(r.x, 286)) {
                 if (invalidQueue)
                     return {word(L"空闲中", 330, 670)};
@@ -197,8 +209,10 @@ class Bench : public Board {
                 return {word(L"空闲中", 330, 583)};
             }
         } else if (page == Page::detail) {
-            if (withinPixels(r.x, 814))
+            if (withinPixels(r.x, 814)) {
+                ++detailReads;
                 return {word(differentMaterial ? L"other" : item, 900, 380)};
+            }
             if (withinPixels(r.x, 388))
                 return {word(std::to_wstring(stock), 450, 367)};
         }
@@ -210,7 +224,7 @@ class Bench : public Board {
         if (a.kind == Kind::key) {
             check(page == Page::recipe && editing, "key outside quantity editor");
             if (a.value == 13) {
-                quantity = std::min(2, pendingQuantity);
+                quantity = std::min(maxQuantity, pendingQuantity);
                 staleFrames = 5;
                 editing = false;
                 draw();
@@ -355,6 +369,64 @@ void driveWorkshop(const Art& art, Production scenario) {
     }
     throw std::runtime_error("workshop driver failed to make progress");
 }
+void driveMergedWorkshop(const Art& art, int stock, int maxQuantity, Quantity requested, int unitCost,
+                         std::wstring unitWord, std::wstring previewWord, std::wstring finalWord,
+                         std::optional<int> expectedActual) {
+    Bench f(art);
+    Navigation nav;
+    Channel channel(0);
+    f.stock = stock;
+    f.maxQuantity = maxQuantity;
+    f.mergedDigits = true;
+    f.unitCostText = std::move(unitWord);
+    f.previewCostText = std::move(previewWord);
+    f.finalCostText = std::move(finalWord);
+    f.draw();
+    int actual{};
+    std::thread worker([&] {
+        Screen screen(channel);
+        try {
+            if (!screen.inWorkshop({L"ingot", L"furnace", -1}))
+                throw ReadError{L"fixture workshop"};
+            actual = screen.startBatch(requested, {{L"wood", unitCost}});
+            channel.finish(Status::done, L"ok");
+        } catch (const ReadError& e) {
+            channel.finish(Status::failed, e.message);
+        } catch (const Unconfirmed& e) {
+            channel.finish(Status::failed, e.message);
+        } catch (const Stopped&) {
+        }
+    });
+    struct Cleanup {
+        Channel& channel;
+        std::thread& worker;
+        ~Cleanup() {
+            channel.stop();
+            worker.join();
+        }
+    } cleanup{channel, worker};
+    std::uint64_t now = 0;
+    for (int i = 0; i < 2500; ++i) {
+        const auto result = channel.advance(f, nav, now);
+        if (result.status != Status::running) {
+            check((result.status == Status::done) == expectedActual.has_value(), "wrong merged workshop result");
+            if (expectedActual)
+                check(actual == *expectedActual && f.confirmClicks == 1,
+                      "capped merged-digit batch did not confirm expected quantity");
+            else
+                check(!f.confirmClicks, "matching suffix alone authorized production");
+            return;
+        }
+        f.act(result.action);
+        if (result.action.kind != Kind::none)
+            channel.acknowledge(true);
+        if (f.staleFrames && --f.staleFrames == 0)
+            f.draw();
+        now += std::clamp(result.nextMs, 1u, 250u);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    throw std::runtime_error("merged workshop driver failed to make progress");
+}
 } // namespace
 int main(int argc, char** argv) {
     try {
@@ -374,6 +446,10 @@ int main(int argc, char** argv) {
         for (auto p : {Production::cap, Production::substitute, Production::shortage, Production::busy,
                        Production::unreadable, Production::partial, Production::changedWorkshop})
             driveWorkshop(art, p);
+        driveMergedWorkshop(art, 2000, 6, 7, 213, L"2000213", L"20001278", L"20001278", 6);
+        driveMergedWorkshop(art, 678, 2, 2, 3, L"67813", L"6786", L"6786", std::nullopt);
+        driveMergedWorkshop(art, 678, 2, 2, 3, L"6783", L"67816", L"6786", std::nullopt);
+        driveMergedWorkshop(art, 678, 2, 2, 3, L"6783", L"6786", L"6796", std::nullopt);
         std::puts("Real order UI driver verified delivery, paused acknowledgements, exact recipe/stock, "
                   "selector cancellation, capped previews and partial collection.");
     } catch (const std::exception& e) {

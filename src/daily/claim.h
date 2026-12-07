@@ -38,12 +38,14 @@ class Claim {
     enum class Pending { none, tab, card, confirm };
     Phase phase_ = Phase::mailPage;
     Pending pending_ = Pending::none;
-    std::uint64_t deadline_{}, stable_{}, next_{}, pendingTime_{};
-    bool confirmed_{}, mailUnconfirmed_{};
+    std::uint64_t deadline_{}, stable_{}, next_{}, pendingTime_{}, recoverAt_{}, lastStepAt_{};
+    std::optional<std::uint64_t> stableSince_;
+    bool confirmed_{}, mailUnconfirmed_{}, sentBack_{};
     int direction_ = -5, clickedX_ = -1, pendingX_{};
     std::optional<std::uint64_t> lastHash_;
     const wchar_t* error_ = nullptr;
     void enter(Phase next, std::uint64_t now, unsigned timeout = 10000);
+    void enterShopReturn(std::uint64_t now, unsigned recoverAfterMs);
     Tick wait(std::uint64_t now, unsigned ms, Action action = {}, const wchar_t* detail = L"");
     Tick fail(const wchar_t* detail);
 };

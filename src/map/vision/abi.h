@@ -30,4 +30,4 @@ OKAP_MAP_API int okap_map_reference(void* state, int area, int atlasW, int atlas
                                     unsigned bytes);
 // 1 = registered terrain; 0 = no reliable terrain; -1 = backend/asset failure.
 OKAP_MAP_API int okap_map_view(void* state, const lite::Image* image, int area, lite::map::View* out);
-OKAP_MAP_API int okap_map_arrow(const lite::Image* image, lite::map::Marker* out);
+OKAP_MAP_API int okap_map_arrow(const lite::Image* image, int offscreen, lite::map::Marker* out);

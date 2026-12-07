@@ -26,6 +26,7 @@ enum class OptionId : int {
     SprintCharacters = 320,
     SprintInterval,
     SwitchInterval,
+    SprintAfterSwitch,
     Rhythm = 330,
     InputDelay,
     Treasure,
@@ -153,6 +154,8 @@ inline constexpr OptionSpec sprintOptionSpecs[] = {
      L"连续两次冲刺按键的目标间隔（毫秒）。", 10, EditorKind::value, 1, true},
     {OptionId::SwitchInterval, L"切换角色间隔 (ms)", 300, 10000, L"SwitchIntervalMs",
      L"连续两次切换角色的目标间隔（毫秒），单人时不生效。", 10, EditorKind::value, 1, true},
+    {OptionId::SprintAfterSwitch, L"切人后首次冲刺延迟 (ms)", 50, 2000, L"AfterSwitchDelayMs",
+     L"切换角色后，等待多久再按第一次 Shift（毫秒）；仅多名角色时生效。", 10, EditorKind::value, 1, true},
 };
 
 inline constexpr int maxSettingValue = (std::numeric_limits<int>::max)();
@@ -428,6 +431,7 @@ struct SprintOptions {
     int characterCount = 2;
     int sprintIntervalMs = 150;
     int switchIntervalMs = 1000;
+    int afterSwitchDelayMs = 250;
 };
 
 struct MinigameOptions {

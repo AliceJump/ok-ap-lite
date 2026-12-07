@@ -5,6 +5,7 @@
 
 namespace lite::orders::names {
 std::wstring clean(std::wstring_view word);
+std::wstring simplify(std::wstring_view text);
 std::wstring item(std::wstring_view word);
 std::optional<Tier> tier(std::wstring_view label);
 bool idle(std::wstring_view label);

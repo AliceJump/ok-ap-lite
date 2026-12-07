@@ -93,6 +93,17 @@ void ruleTests() {
         require(!collection::acceptsName(c.name, L"", c.lang, true), "localized built-in rule missing");
         require(collection::acceptsName(c.name, L"", c.lang, false), "pickup rules applied to mining/logging");
     }
+    const wchar_t* const blockedInteractions[]{
+        L"互动", L"前往", L"层", L"触摸花瓣", L"推动", L"按压", L"开启玩法", L"采矿场", L"对话", L"投食点",
+        L"开始", L"看书", L"深藏器中·乌咪", L"藏在这里", L"堆叠抱枕", L"商店", L"继续前进", L"下一阶段",
+        L"结束教程", L"退出副本", L"第3層", L"營地商店", L"深藏器中烏咪", L"調查"};
+    for (auto lang : {CollectionLanguage::zhCN, CollectionLanguage::zhTW, CollectionLanguage::enUS,
+                      CollectionLanguage::jaJP, CollectionLanguage::koKR, CollectionLanguage::esES}) {
+        for (const wchar_t* label : blockedInteractions) {
+            require(!collection::acceptsName(label, L"", lang, true), "expanded pickup blacklist missed interaction");
+            require(collection::acceptsName(label, L"", lang, false), "pickup blacklist leaked into mining/logging");
+        }
+    }
     require(!collection::acceptsName(L" ＡＢ　１２ ", L"^AB12$", CollectionLanguage::enUS, false),
             "NFKC or whitespace normalization");
     require(!collection::acceptsName(L"foo,bar", L"foo\\,bar，^木$", CollectionLanguage::enUS, false),

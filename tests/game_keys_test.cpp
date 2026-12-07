@@ -92,6 +92,28 @@ void testRoleRotation() {
     const auto before=p.events.size();
     for (std::uint64_t t=1530;t<=2010;t+=10) s.advance(p,t);
     for (auto i=before;i<p.events.size();++i) require(p.events[i].first==VK_LSHIFT, "single-role mode sent a slot key");
+
+    auto afterSwitchDue = [](int configured) {
+        KeySequence seq;
+        TestKeys port;
+        seq.setSprintOptions({2, 150, 3000, configured});
+        seq.shift(port, 1, true, 100);
+        seq.advance(port, 600);
+        seq.advance(port, 620);
+        return seq.nextDue() - 600;
+    };
+    require(afterSwitchDue(500) == 500 && afterSwitchDue(10) == 50 && afterSwitchDue(9999) == 2000,
+            "configured after-switch sprint delay was not applied or clamped");
+
+    KeySequence single;
+    TestKeys singlePort;
+    single.setSprintOptions({1, 150, 1000, 900});
+    single.shift(singlePort, 1, true, 100);
+    single.advance(singlePort, 600);
+    single.advance(singlePort, 620);
+    require(single.nextDue() == 750 && singlePort.events.front() == Edge{VK_LSHIFT, false} &&
+                singlePort.events[1] == Edge{VK_LSHIFT, true},
+            "after-switch delay unexpectedly affected single-role sprint cadence");
 }
 
 void testPickup() {

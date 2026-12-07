@@ -42,9 +42,10 @@ struct Pixels : Reader {
 struct Game : Frame {
     Pixels screen;
     std::map<std::string, Rect> features;
+    bool loadingNow{};
     Reader& pixels() override { return screen; }
     std::vector<TextHit> ocr(Rect) override { return {}; }
-    bool loading() override { return false; }
+    bool loading() override { return loadingNow; }
     std::optional<Rect> find(const char* name, Rect area, Filter filter, double threshold) override {
         auto hit = features.find(name);
         if (hit == features.end())
@@ -65,7 +66,7 @@ struct Game : Frame {
     void shop(int icon = 1387, int marker = 1443) {
         features.clear();
         set("shop_check");
-        set("shop_click_1_check");
+        set("shop_click_1_check", 710, 1020, 30, 24);
         if (icon >= 0)
             set("shop_limited_tab_icon", icon, 131, 35, 30);
         if (marker >= 0)
@@ -215,12 +216,91 @@ void activityAndPass() {
     sim.game.set("char_button");
     check(sim.tick(1100).status == Status::done, "return to main");
 }
+void shopRecovery() {
+    // 1. Shifted shop_click_1_check within (0.05, 0.93, 0.5, 0.99) avoids re-clicking tab 1.
+    {
+        Sim sim;
+        sim.game.set("mail_button_claim_all");
+        sim.tick();
+        sim.tick(5000);
+        sim.game.shop();
+        sim.game.set("shop_click_1_check", 140, 1020, 28, 22);
+        const auto next = sim.tick();
+        check(next.action.kind == Kind::none, "shifted starlight check required tab re-click");
+    }
+
+    // 2. Stuck after confirmation recovers via a single Esc to either Page::shop or Page::main without re-clicking confirm.
+    for (const char* dest : {"shop_check", "char_button"}) {
+        Sim sim;
+        sim.toShop();
+        sim.game.screen.button(true, 0xf4d364, 0x4d351c, 4);
+        sim.game.screen.button(false, 0xf4d364, 0x4d351c, 4);
+        check(sim.tick(500).action.kind == Kind::click, "free card");
+        sim.game.features.clear();
+        check(sim.tick(200).action.kind == Kind::click, "free confirm");
+        for (int i = 0; i < 99; ++i)
+            check(sim.tick(100).action.kind == Kind::none, "premature escape or double confirm");
+        const auto esc = sim.tick(100);
+        check(esc.action.kind == Kind::key && esc.action.value == 27, "missing single recovery escape");
+        sim.game.set(dest);
+        if (std::strcmp(dest, "shop_check") == 0) {
+            check(sim.tick(500).action.kind == Kind::none, "left shop before 1s stability check");
+            check(sim.tick(900).action.kind == Kind::none, "left shop early at 900ms");
+            const auto nav = sim.tick(100);
+            check(nav.action.kind == Kind::key && nav.action.value == 27 &&
+                      std::wcscmp(nav.detail, L"活跃") == 0,
+                  "did not enter activity navigation after 1s on shop");
+        } else {
+            const auto nav = sim.tick(100);
+            check(nav.action.kind == Kind::key && nav.action.value == 0x74,
+                  "sent extra escape instead of navigating to activity from main");
+        }
+    }
+
+    // 3. Late reward popup after 12s loading closes via safe click without Escape.
+    {
+        Sim sim;
+        sim.toShop();
+        sim.game.screen.button(true, 0xf4d364, 0x4d351c, 4);
+        sim.game.screen.button(false, 0xf4d364, 0x4d351c, 4);
+        check(sim.tick(500).action.kind == Kind::click, "late reward card");
+        sim.game.features.clear();
+        check(sim.tick(200).action.kind == Kind::click, "late reward confirm");
+        sim.game.loadingNow = true;
+        for (int i = 0; i < 48; ++i)
+            check(sim.tick(250).action.kind == Kind::none, "loading screen interrupted recovery timer");
+        sim.game.loadingNow = false;
+        sim.game.set("claim_popup");
+        const auto closePopup = sim.tick(100);
+        check(closePopup.action.kind == Kind::click && closePopup.action.position.y > 900,
+              "late reward popup was not clicked safely");
+        sim.game.features.clear();
+        sim.game.set("shop_check");
+        check(sim.tick(1100).action.kind != Kind::key, "shop return failed after late popup");
+    }
+
+    // 4. Unrecoverable shop fails instead of reporting success.
+    {
+        Sim sim;
+        sim.toShop();
+        sim.game.screen.button(true, 0xf4d364, 0x4d351c, 4);
+        sim.game.screen.button(false, 0xf4d364, 0x4d351c, 4);
+        check(sim.tick(500).action.kind == Kind::click, "unrecoverable card");
+        sim.game.features.clear();
+        check(sim.tick(200).action.kind == Kind::click, "unrecoverable confirm");
+        const auto esc = sim.tick(10000);
+        check(esc.action.kind == Kind::key && esc.action.value == 27, "unrecoverable did not try Esc");
+        const auto failed = sim.tick(10000);
+        check(failed.status == Status::failed, "unrecoverable shop falsely reported completion");
+    }
+}
 } // namespace
 int main() {
     try {
         freeShop();
         tabsAndMail();
         activityAndPass();
+        shopRecovery();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "claim regression: %s\n", e.what());
         return 1;

@@ -90,14 +90,24 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
     if (!session_) return {250,true};
     keys.setExclusive(true);
     if(const auto delay=releaseDue(keys,screen,now)) return {std::min(delay,250u)};
+    const wchar_t* fightError{};
     const auto delegated=fight_.poll(session_->activeTime(now), [&] {
         TaskSwitches battle{};
         battle.combat=true;
-        return gameplay.step(owner,screen,keys,battle,options,&library,now);
+        const auto step=gameplay.step(owner,screen,keys,battle,options,&library,now);
+        if(step.error)fightError=step.error;
+        return step;
     }, [&] {
         gameplay.reset(keys);
         keys.setExclusive(true);
     });
+    if(fightError) {
+        status_=std::wstring(L"ok-ap · ")+fightError;
+        suspend(keys,screen,gameplay,ocr);
+        session_->cancel();
+        session_.reset();
+        return {250,true,true};
+    }
     if(delegated) return {*delegated};
     if (now<next_) return wait(next_);
     const auto tick=session_->advance(game,screen,ocr,language,options.debug,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now);

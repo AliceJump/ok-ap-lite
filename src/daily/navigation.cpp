@@ -107,11 +107,11 @@ Tick Navigation::ensureMain(Frame& frame,std::uint64_t now,bool loggedIn,unsigne
 Tick Navigation::advance(Frame& frame,Page dest,std::uint64_t now,unsigned timeoutMs,unsigned settleMs,
                          bool recoverMain,bool loggedIn,bool allowEscape) {
     if (dest==Page::unknown || dest==Page::count) return {Status::failed,{},0,L"目标界面无效"};
-    if (destination_!=dest) { reset(); destination_=dest; started_=attemptStarted_=now; }
-    if (recoverMain && now>=attemptStarted_ && now-attemptStarted_>=30000) {
-        reset(); return {Status::failed,{},0,L"返回主界面超时"};
+    if (destination_!=dest) { reset(); destination_=dest; started_=now; }
+    if (now-started_ >= timeoutMs) {
+        reset();
+        return {Status::failed,{},0,recoverMain ? L"返回主界面超时" : L"切换界面超时"};
     }
-    if (now-started_ >= timeoutMs) { reset(); return {Status::failed,{},0,L"切换界面超时"}; }
     if (now<next_) return {Status::running,{},static_cast<unsigned>(next_-now),name(dest)};
     if (frame.loading()) { unknownSince_.reset(); return {Status::running,{},100,L"游戏加载中"}; }
     if (visible(frame,dest)) { reset(); return {Status::done,{},0,name(dest)}; }
@@ -163,7 +163,6 @@ Tick Navigation::advance(Frame& frame,Page dest,std::uint64_t now,unsigned timeo
         if (action.kind==Action::Kind::none && allowEscape) action=Action::key(0x1b);
         unknownSince_.reset();
         next_=now+(action.kind==Action::Kind::none?100:settleMs);
-        attemptStarted_=next_;
         return {Status::running,action,static_cast<unsigned>(next_-now),L"正在恢复主界面"};
     }
     return {Status::running,{},100,name(dest)};

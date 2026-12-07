@@ -98,6 +98,7 @@ GameplayStep Gameplay::step(HWND owner, ScreenReader& screen, GameKeys& keys, co
     if (!rhythmOnly && tasks.combat && library && (session_ == Session::idle || session_ == Session::combat) && now >= combatAt_) {
         const auto tick = combat_.step(screen, now, *library, screen.clientHeight() < 1080);
         combatAt_ = realtime::nowMs() + tick.nextMs;
+        if (tick.error) result.error = tick.error;
         setSession(keys, tick.active ? Session::combat : Session::idle);
         if (tick.releaseAttack && held_ == VK_LBUTTON) releaseAction(keys);
         if (tick.action) {

@@ -12,6 +12,7 @@ struct CombatStep {
     bool releaseAttack{}; // cancel an outstanding mouse hold before dispatching action
     unsigned nextMs{250};
     std::optional<Action> action; // at most one attack/key per captured frame
+    const wchar_t* error{};
 };
 struct Observations {
     TeamHud team;

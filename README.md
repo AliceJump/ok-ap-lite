@@ -51,7 +51,7 @@
 | --- | --- |
 | 一键日常 | 按家园每日、委托每日、每日收菜的顺序执行已勾选的项目。首次配置默认勾选家园每日。可按账号执行，并生成包含成功、失败、跳过和未处理项目的汇总报告。 |
 | 家园每日 | 进入家园，建筑、牧场各领取一次。等待收获画面或升级提示，完成后回到主界面。 |
-| 委托每日 | 从基础材料、首领挑战、武备获取三类共 20 关中选择目标。体力足够时重复挑战。默认由助手战斗，也可选择游戏内自动战斗。请先通关目标副本解锁托管，并在游戏设置开启自动领取原初之流宝箱。 |
+| 委托每日 | 从基础材料、首领挑战、武备获取三类共 20 关中选择目标。体力足够时重复挑战。默认由助手战斗，也可选择游戏内自动战斗。请先通关目标副本解锁托管，出现开箱结算弹窗时按当前体力自动选择最高可领倍数（最多 3 倍）。 |
 | 每日收菜 | 依次领取邮件、免费惊喜盒子、日常与周常活跃、大月卡任务与奖励。商店要求识别已选的限时珍藏和免费领取按钮。「删除已读邮件」可单独关闭。 |
 | 一键家园订单 | 独立运行，默认处理中、高级订单。按库存、递归配方和生产队列预留整单所需材料，在可用建筑并行制作。勾选「提交普通订单」后会提交材料齐全的普通订单。 |
 
@@ -126,9 +126,9 @@ Windows PowerShell 示例。
 | `screenshots`、`logs` | 手动或异常截图、检测框信息、点击日志和调试记录。 |
 | `components` | 最简版按需安装的组件、模型及许可。完整版从解压目录内带有 `.ok-ap-portable` 标记的 `components` 子目录加载和管理组件。 |
 
-为保持极简菜单结构，15 项低频微调参数保留在 `settings.ini` 中以注释导引形式提供手动微调（各任务二级菜单「恢复默认」仍会一并还原）：
+为保持极简菜单结构，16 项低频微调参数保留在 `settings.ini` 中以注释导引形式提供手动微调（各任务二级菜单「恢复默认」仍会一并还原）：
 
-- `[Sprint]`：`SprintIntervalMs`、`SwitchIntervalMs`
+- `[Sprint]`：`SprintIntervalMs`、`AfterSwitchDelayMs`、`SwitchIntervalMs`
 - `[Minigame]`：`InputDelayMs`、`TreasureDebug`
 - `[General]`：`SystemNotifications`、`ExitWhenGameExits`、`StartStopKey`、`TriggerIntervalMs`、`LaunchDX11`、`UidAlgorithm`、`UidIntervalMs`
 - `[Daily]`：`OpenReport`
@@ -152,6 +152,6 @@ py -3.12 -m venv .venv
 
 ## 来源与许可
 
-AliceJump 将 `longer-sausage/ok-ap` 的任务和识别逻辑移植为独立 Win32 程序。当前迁移基线是上游提交 `10da24a`。图像模板、参考画面和对应测试来自上游，框架行为参考 ok-script，托盘交互参考 codex-muti。游戏画面与标识归各自权利人所有。[上游源码快照](https://github.com/longer-sausage/ok-ap/tree/10da24a4fef70eb3fb0861b6f414064fdec557db) · [上游使用说明](https://github.com/longer-sausage/ok-ap/blob/10da24a4fef70eb3fb0861b6f414064fdec557db/README.md) · [ok-script](https://github.com/ok-oldking/ok-script) · [codex-muti](https://github.com/AliceJump/codex-muti)
+AliceJump 将 `longer-sausage/ok-ap` 的任务和识别逻辑移植为独立 Win32 程序。当前迁移基线是上游提交 `10da24a`（核心修复与增强已同步至 `350cfa7`）。图像模板、参考画面和对应测试来自上游，框架行为参考 ok-script，托盘交互参考 codex-muti。游戏画面与标识归各自权利人所有。[上游源码快照](https://github.com/longer-sausage/ok-ap/tree/350cfa7) · [上游使用说明](https://github.com/longer-sausage/ok-ap/blob/350cfa7/README.md) · [ok-script](https://github.com/ok-oldking/ok-script) · [codex-muti](https://github.com/AliceJump/codex-muti)
 
 本项目代码采用 GNU Affero General Public License v3。OpenCV、PaddleOCR 模型、PCRE2、OpenCC 及其依赖按各自许可分发。构建脚本记录下载来源、校验值和随包许可。[项目许可证](LICENSE) · [视觉组件许可](src/jenga/vision/licenses) · [OCR 资源与许可](scripts/prepare_ocr.py)

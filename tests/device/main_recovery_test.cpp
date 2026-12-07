@@ -96,6 +96,32 @@ int main() {
         t = nav.ensureMain(ordinary, 10000, false);
         t = nav.ensureMain(ordinary, 15000, false);
         check(t.action.kind == Action::Kind::none, "loading screen received recovery input");
+
+        // Long loading (>30s) inside caller's 90s shared timeout succeeds once main appears;
+        // shorter caller timeout still applies during loading.
+        struct MainOnly final : Frame, private Reader {
+            bool loadingNow{};
+            std::optional<Rect> find(const char* f, Rect, Filter, double) override {
+                return !std::strcmp(f, "char_button") ? std::optional<Rect>{{10, 10, 8, 8}} : std::nullopt;
+            }
+            std::vector<TextHit> ocr(Rect) override { return {}; }
+            Reader& pixels() override { return *this; }
+            bool loading() override { return loadingNow; }
+            Image read(Rect) override { return {}; }
+        } realMain;
+        realMain.loadingNow = true;
+        Navigation shared;
+        check(shared.ensureMain(realMain, 0, false, 90000).status == Status::running, "shared start");
+        check(shared.ensureMain(realMain, 40000, false, 90000).status == Status::running, "shared 40s load");
+        realMain.loadingNow = false;
+        check(shared.ensureMain(realMain, 40100, false, 90000).status == Status::done,
+              "shared timeout did not complete after 40s load");
+
+        Navigation shortTimeout;
+        realMain.loadingNow = true;
+        check(shortTimeout.ensureMain(realMain, 0, false, 5000).status == Status::running, "short start");
+        check(shortTimeout.ensureMain(realMain, 5000, false, 5000).status == Status::failed,
+              "shorter caller timeout did not apply during loading");
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Main recovery regression: %s\n", e.what());
         return 1;

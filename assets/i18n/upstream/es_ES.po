@@ -482,3 +482,11 @@ msgstr "No se ha podido confirmar la llegada a {point}."
 #: src/tasks/test/test_teleport_task.py
 msgid "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
 msgstr "Has llegado a {point} en {area}. X={x:.2f}, Z={z:.2f}, orientación {heading:.0f}°."
+
+#: src/combat/combat.py
+msgid "队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。"
+msgstr "La tarea se ha detenido porque los tres miembros del equipo están configurados como «Predeterminado». En Gestión de personajes, haz una captura y asigna al menos un retrato a su personaje. Después, vuelve a intentarlo."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "请先解锁该关的自动战斗。出现开箱弹窗时，按当前体力选择可领取的最高倍数，最多 3 倍。"
+msgstr "Primero desbloquea el combate automático en esta etapa. Cuando se abre el cofre, el script elige el mayor multiplicador de recompensa que permite tu energía actual, hasta ×3."

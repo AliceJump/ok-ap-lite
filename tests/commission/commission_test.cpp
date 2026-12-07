@@ -22,6 +22,8 @@ struct Screen final : Frame {
     enum class Text { ready, pending, unavailable } text = Text::ready;
     unsigned ocrCalls{};
     std::wstring energy = L"180/240", title = L"", listing = L"", objective = L"";
+    std::vector<TextHit> rewardHits;
+    bool useRewardHits{};
     Reader& pixels() override { return canvas; }
     bool loading() override { return false; }
     std::optional<Rect> find(const char* key, Rect, Filter, double) override {
@@ -38,6 +40,8 @@ struct Screen final : Frame {
         ++ocrCalls;
         if(text==Text::pending)throw OcrPending{};
         if(text==Text::unavailable)throw OcrUnavailable{};
+        if (useRewardHits && r.x >= 400 && r.x <= 440 && r.y >= 370 && r.y <= 390)
+            return rewardHits;
         const auto& value = r.x > 1600 ? energy : r.x > 1200 ? title : r.x > 80 ? listing : objective;
         if (value.empty())
             return {};
@@ -50,6 +54,8 @@ struct Screen final : Frame {
         title.clear();
         listing.clear();
         objective.clear();
+        rewardHits.clear();
+        useRewardHits = false;
     }
     void erase(int x, int y, int w, int h, unsigned p) {
         for (int i = 0; i < h; ++i)
@@ -208,6 +214,97 @@ void stagesAndScroll(const fs::path& fixtures) {
     opts.stage = L"unknown";
     expect(c.step(f, n, opts, 6000).status == Status::failed, "invalid stage");
 }
+void chestSettlementAndPower(const fs::path& fixtures) {
+    struct PowerCase {
+        const wchar_t* text;
+        std::optional<int> expected;
+    } const powerCases[]{
+        {L" 311 ／ 300 ", 311}, {L"01300", 0}, {L"11300", 1}, {L"101 1 300", 101},
+        {L"3001300", 300},      {L"3011300", std::nullopt}, {L"1300", std::nullopt},
+        {L"69300", std::nullopt}, {L"691200", std::nullopt}, {L"691300+", std::nullopt},
+        {L"691300", 69},
+    };
+    for (const auto& pc : powerCases) {
+        expect(parseCommissionPower(pc.text) == pc.expected, "commission power OCR normalization mismatch");
+    }
+
+    // 1. Replay zh_chest_default -> zh_chest_options -> zh_chest_selected -> duplicate frame -> result -> board.
+    Commission task;
+    Navigation nav;
+    Screen f;
+    CommissionOptions options;
+    options.gameAuto = true;
+    f.automatic = 1;
+    expect(task.step(f, nav, options, 1000).action.kind == Kind::none, "confirm game auto");
+    f.clear();
+
+    const TextHit rewardNum{L"10", .95, {520, 460, 30, 22}}; // reward qty at y>=432 with x<=1056 must be ignored
+    // State 1: zh_chest_default (3x selected, cost=90, power="46/300") -> must click selector (1227, 409).
+    f.canvas.place(fixtures / "zh_chest_default.png", 1, 0, 0, 0);
+    f.energy = L"46/300";
+    f.useRewardHits = true;
+    f.rewardHits = {{L"90", .95, {820, 400, 34, 22}}, {L"3", .95, {1215, 399, 24, 20}}, rewardNum};
+    auto step1 = task.step(f, nav, options, 2600);
+    expect(step1.action.kind == Kind::click && std::abs(step1.action.position.x - 1227) <= 10 &&
+               std::abs(step1.action.position.y - 409) <= 10,
+           "chest default did not click multiplier selector");
+
+    // State 2: zh_chest_options (dropdown 1,2,3 open) -> must click option 1 at y≈457.
+    f.canvas.place(fixtures / "zh_chest_options.png", 1, 0, 0, 0);
+    f.rewardHits = {{L"90", .95, {820, 400, 34, 22}},  {L"3", .95, {1215, 399, 24, 20}},
+                    {L"1", .95, {1240, 447, 24, 20}},   {L"2", .95, {1240, 492, 24, 20}},
+                    {L"3", .95, {1240, 536, 24, 20}},   rewardNum};
+    auto step2 = task.step(f, nav, options, 2800);
+    expect(step2.action.kind == Kind::click && std::abs(step2.action.position.x - 1252) <= 10 &&
+               std::abs(step2.action.position.y - 457) <= 10,
+           "chest options did not select 1x option");
+
+    // State 3: zh_chest_selected (1x selected, cost=30) -> clicks claim button at (1399, 749).
+    f.canvas.place(fixtures / "zh_chest_selected.png", 1, 0, 0, 0);
+    f.rewardHits = {{L"30", .95, {820, 400, 34, 22}}, {L"1", .95, {1215, 399, 24, 20}}, rewardNum};
+    auto step3 = task.step(f, nav, options, 3000);
+    expect(step3.action.kind == Kind::click && std::abs(step3.action.position.x - 1399) <= 10 &&
+               std::abs(step3.action.position.y - 749) <= 10,
+           "chest selected did not click claim button");
+
+    // State 4: duplicate frame of zh_chest_selected after claim submission must NOT double-click claim.
+    auto dup = task.step(f, nav, options, 3200);
+    expect(dup.action.kind == Kind::none, "duplicate chest frame repeated claim submission");
+
+    // Mismatched displayed cost (30 displayed when equipment cost is 40) and unreadable power must wait safely.
+    {
+        Commission equip;
+        Navigation enav;
+        CommissionOptions eopts;
+        eopts.stage = L"长风之护"; // equipment stage, cost 40
+        eopts.gameAuto = true;
+        Screen ef;
+        ef.page = Page::equipment;
+        ef.automatic = 1;
+        expect(equip.step(ef, enav, eopts, 1000).action.kind == Kind::none, "equip auto");
+        ef.clear();
+        ef.canvas.place(fixtures / "zh_chest_selected.png", 1, 0, 0, 0);
+        ef.energy = L"46/300";
+        ef.useRewardHits = true;
+        ef.rewardHits = {{L"30", .95, {820, 400, 34, 22}}, {L"1", .95, {1215, 399, 24, 20}}};
+        expect(equip.step(ef, enav, eopts, 2600).action.kind == Kind::none,
+               "claimed equipment commission despite displayed cost 30");
+        ef.energy = L"??";
+        expect(equip.step(ef, enav, eopts, 2800).action.kind == Kind::none,
+               "acted without readable stamina");
+    }
+
+    // State 5 & 6: jp-result.png return button -> board restarts next loop.
+    f.clear();
+    f.canvas.place(fixtures / "jp-result.png", 1, 0, 1140, 910);
+    auto ret = task.step(f, nav, options, 3400);
+    expect(ret.action.kind == Kind::click && ret.action.position.x >= 1153 && ret.action.position.x <= 1411,
+           "chest return button");
+    f.clear();
+    f.page = Page::material;
+    f.energy = L"10/300";
+    expect(task.step(f, nav, options, 3600).status != Status::failed, "restart commission board");
+}
 } // namespace
 int main(int argc, char** argv) {
     Gdiplus::GdiplusStartupInput init;
@@ -222,6 +319,7 @@ int main(int argc, char** argv) {
         optionalPageFallback(dir);
         scriptFight(dir.parent_path().parent_path() / "combat" / "fixtures");
         stagesAndScroll(dir);
+        chestSettlementAndPower(dir);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "commission regression: %s\n", e.what());
         rc = 1;

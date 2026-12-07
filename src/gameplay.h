@@ -15,6 +15,7 @@ struct GameplayStep {
     unsigned nextMs = 250;
     TreasureEvent treasureEvent{};
     const std::vector<Rect>* calibratedBands{};
+    const wchar_t* error{};
 };
 
 class Gameplay {

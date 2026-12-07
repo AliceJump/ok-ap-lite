@@ -3,8 +3,10 @@
 #include "../combat/hud.h"
 #include "../text_button.h"
 #include "perceptual_hash.h"
+#include <cmath>
 #include <cwctype>
 #include <limits>
+#include <map>
 
 namespace lite::daily {
 const CommissionStage* commissionStage(std::wstring_view name) {
@@ -17,6 +19,8 @@ namespace {
 using View = std::wstring_view;
 const Rect labels = relative(.082, .52, .645, .743), title = relative(.681, .219, .981, .320);
 const Rect objective = relative(.012, .110, .350, .150), power = relative(.8693, .0278, .9172, .0537);
+const Rect chestPower = relative(.910, .032, .963, .071), chestClaimBox = relative(.676, .673, .781, .714);
+const Rect chestRewardBox = relative(.22, .35, .805, .528);
 const Rect startButton = relative(.728, .851, .914, .897), returnButton = relative(.608, .853, .727, .894);
 const Rect soloBoxes[]{relative(.863, .716, .953, .746), relative(.837, .800, .956, .838)};
 constexpr TextButtonStyle soloStyle = darkTextButton(.1, .9, .78), returnStyle = darkTextButton(.15, .85, .80);
@@ -53,28 +57,79 @@ bool matchesGroup(const std::vector<TextHit>& lines, Page page) {
             return true;
     return false;
 }
-std::optional<int> readPower(Frame& frame) {
-    const auto words = frame.ocr(power);
-    if (words.empty())
-        return {};
-    auto value = compact(words.front().text);
-    for (auto& ch : value) {
-        if (ch == L'／')
-            ch = L'/';
-        if (ch >= L'０' && ch <= L'９')
-            ch = L'0' + (ch - L'０');
-    }
-    const auto slash = value.find(L'/');
-    if (!slash || slash == std::wstring::npos || value.find(L'/', slash + 1) != std::wstring::npos)
+std::optional<int> parseDigits(std::wstring_view digits) {
+    if (digits.empty())
         return {};
     int result = 0;
-    for (size_t j = 0; j < slash; ++j) {
-        wchar_t ch = value[j];
+    for (wchar_t ch : digits) {
         if (ch < L'0' || ch > L'9' || result > (std::numeric_limits<int>::max() - (ch - L'0')) / 10)
             return {};
         result = result * 10 + (ch - L'0');
     }
     return result;
+}
+std::optional<int> readPower(Frame& frame, Rect bounds = power) {
+    const auto words = frame.ocr(bounds);
+    if (words.empty())
+        return {};
+    std::wstring combined;
+    for (const auto& w : words)
+        combined += w.text;
+    return parseCommissionPower(combined);
+}
+struct ChestDecision {
+    Point point;
+    bool isClaim{};
+};
+std::optional<ChestDecision> chestAction(Frame& frame, Point claimPos, int cost) {
+    const auto curPower = readPower(frame, chestPower);
+    if (!curPower || *curPower < cost)
+        return {};
+    const int target = std::min(3, *curPower / cost);
+    std::vector<int> amounts;
+    std::map<int, Point> options;
+    std::optional<std::pair<int, Point>> selector;
+    for (const auto& hit : frame.ocr(chestRewardBox)) {
+        std::vector<int> digits;
+        std::wstring current;
+        auto flush = [&]() -> bool {
+            if (current.empty()) return true;
+            if (const auto parsed = parseDigits(current)) digits.push_back(*parsed);
+            else return false;
+            current.clear();
+            return true;
+        };
+        bool overflow = false;
+        for (wchar_t ch : hit.text) {
+            if (ch >= L'０' && ch <= L'９') ch = static_cast<wchar_t>(L'0' + (ch - L'０'));
+            if (ch >= L'0' && ch <= L'9') current += ch;
+            else if (!flush()) { overflow = true; break; }
+        }
+        if (overflow || !flush() || digits.size() != 1)
+            continue;
+        const int val = digits[0];
+        const Point c = center(hit.box);
+        if (c.y < 432) {
+            if (c.x > 1056 && val >= 1 && val <= 3)
+                selector = {val, c};
+            else
+                amounts.push_back(val);
+        } else if (c.x > 1056 && val >= 1 && val <= 3 &&
+                   std::abs(static_cast<double>(c.y) / 1080.0 - (0.382 + val * 0.041)) < 0.018) {
+            options[val] = c;
+        }
+    }
+    if (!selector)
+        return {};
+    if (!options.empty()) {
+        const auto it = options.find(target);
+        return it != options.end() ? std::optional<ChestDecision>{ChestDecision{it->second, false}} : std::nullopt;
+    }
+    if (selector->first != target)
+        return ChestDecision{selector->second, false};
+    if (amounts.size() == 1 && amounts[0] == target * cost)
+        return ChestDecision{claimPos, true};
+    return {};
 }
 bool contains(View s, View token) { return s.find(token) != View::npos; }
 bool follows(View s, View first, View second, size_t maxGap) {
@@ -124,6 +179,29 @@ bool commissionPageFallback(Frame& frame, Page page) {
     if (page != Page::material && page != Page::boss && page != Page::equipment)
         return false;
     return solo(frame).has_value() && matchesGroup(frame.ocr(title), page);
+}
+std::optional<int> parseCommissionPower(std::wstring_view raw) {
+    auto value = compact(raw);
+    for (auto& ch : value) {
+        if (ch == L'／')
+            ch = L'/';
+        else if (ch >= L'０' && ch <= L'９')
+            ch = static_cast<wchar_t>(L'0' + (ch - L'０'));
+    }
+    const auto slash = value.find(L'/');
+    if (slash != std::wstring::npos) {
+        if (slash == 0 || slash + 1 >= value.size() || value.find(L'/', slash + 1) != std::wstring::npos)
+            return {};
+        if (!parseDigits(std::wstring_view(value).substr(slash + 1)))
+            return {};
+        return parseDigits(std::wstring_view(value).substr(0, slash));
+    }
+    // OCR occasionally misreads "/300" as "1300". Without an explicit slash, accept only regular 0..300 power.
+    if (value.size() >= 5 && value.size() <= 7 && value.compare(value.size() - 4, 4, L"1300") == 0) {
+        const auto p = parseDigits(std::wstring_view(value).substr(0, value.size() - 4));
+        return p && *p <= 300 ? p : std::nullopt;
+    }
+    return {};
 }
 Tick Commission::wait(std::uint64_t now, unsigned ms, Action action, const wchar_t* detail) {
     next_ = now + ms;
@@ -181,6 +259,7 @@ Tick Commission::step(Frame& frame, Navigation& nav, const CommissionOptions& op
             phase_ = useGameAuto_ ? Phase::claim : Phase::fight;
             deadline_ = now + 480000;
             autoConfirmed_ = useGameAuto_ && current == GameAuto::on;
+            chestSubmitted_ = false;
         } else {
             if (auto p = findTextButton(frame.pixels(), startButton, startStyle))
                 return wait(now, 100, Action::click(*p), L"开始挑战");
@@ -232,6 +311,7 @@ Tick Commission::step(Frame& frame, Navigation& nav, const CommissionOptions& op
             phase_ = Phase::claim;
             deadline_ = now + 480000;
             autoConfirmed_ = false;
+            chestSubmitted_ = false;
             break;
         }
     }
@@ -246,6 +326,15 @@ Tick Commission::step(Frame& frame, Navigation& nav, const CommissionOptions& op
         }
         if (auto p = findTextButton(frame.pixels(), returnButton, returnStyle))
             return wait(now, 100, Action::click(*p), L"返回委托列表");
+        if (!chestSubmitted_) {
+            if (auto claim = findTextButton(frame.pixels(), chestClaimBox, returnStyle)) {
+                if (auto decision = chestAction(frame, *claim, stage_->cost)) {
+                    chestSubmitted_ = decision->isClaim;
+                    return wait(now, 100, Action::click(decision->point), L"领取委托结算");
+                }
+                return wait(now, 100);
+            }
+        }
         for (Page page : {Page::material, Page::boss, Page::equipment}) {
             if (Navigation::visible(frame, page) || commissionPageFallback(frame, page)) {
                 phase_ = Phase::start;

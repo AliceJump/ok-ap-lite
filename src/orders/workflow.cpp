@@ -94,8 +94,8 @@ void readRecipe(Workshop& ui, Catalog& catalog, const Location& location) {
             const auto parts = ui.unitIngredients();
             for (std::size_t index = 0; index < parts.size(); ++index) {
                 const auto child = ui.inspectIngredient(parts[index]);
+                inputs.emplace_back(child.name, parts[index].unitCost(child.owned));
                 catalog.remember(location.card, route.hops, static_cast<int>(index), child);
-                inputs.emplace_back(child.name, parts[index].cost);
             }
             if (recipe.buildings.empty() || recipe.inputs == inputs) {
                 recipe.inputs = std::move(inputs);

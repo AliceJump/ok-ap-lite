@@ -5,7 +5,7 @@
 namespace lite {
 namespace {
 constexpr unsigned left = 1, right = 2;
-constexpr unsigned holdMs = 500, keyHoldMs = 20, afterSwitchMs = 250;
+constexpr unsigned holdMs = 500, keyHoldMs = 20;
 GameKeys* listener{};
 char sprintMarker;
 
@@ -33,6 +33,7 @@ void KeySequence::setSprintOptions(SprintOptions options) {
     options_.characterCount = std::clamp(options.characterCount, 1, 3);
     options_.sprintIntervalMs = std::clamp(options.sprintIntervalMs, 50, 10000);
     options_.switchIntervalMs = std::clamp(options.switchIntervalMs, 300, 10000);
+    options_.afterSwitchDelayMs = std::clamp(options.afterSwitchDelayMs, 50, 2000);
 }
 
 std::uint64_t KeySequence::sprintDue() const {
@@ -110,7 +111,7 @@ void KeySequence::advance(KeyPort& port, std::uint64_t now) {
         slot_ %= static_cast<unsigned>(options_.characterCount);
         key = static_cast<WORD>('1' + slot_++);
         switchAt_ = now + options_.switchIntervalMs;
-        sprintAt_ = now + afterSwitchMs;
+        sprintAt_ = now + options_.afterSwitchDelayMs;
     } else {
         // Keep the next role change spaced from a late sprint. Never replay
         // a backlog of actions after a busy frame.

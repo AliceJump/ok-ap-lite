@@ -1,4 +1,5 @@
 #include "catalog.h"
+#include "../orders/names.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -31,6 +32,7 @@ std::wstring normalized(const std::wstring& text) {
             }
         }
     }
+    n = orders::names::simplify(n);
     const int count = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, n.data(), static_cast<int>(n.size()),
                                     nullptr, 0, nullptr, nullptr, 0);
     if (count > 0) {

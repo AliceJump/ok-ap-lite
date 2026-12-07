@@ -1087,7 +1087,8 @@ void testDailyStatusAndConfigBootstrap(Host& state, HWND owner, HWND game, const
                 "invalid settings.ini encoding");
         CloseHandle(sf);
         std::wstring text(reinterpret_cast<const wchar_t*>(bytes.data() + 2), (bytes.size() - 2) / sizeof(wchar_t));
-        for (const auto* key : {L"; SprintIntervalMs=", L"; SwitchIntervalMs=", L"; InputDelayMs=", L"; TreasureDebug=",
+        for (const auto* key : {L"; SprintIntervalMs=", L"; SwitchIntervalMs=", L"; AfterSwitchDelayMs=",
+                                L"; InputDelayMs=", L"; TreasureDebug=",
                                 L"; SystemNotifications=", L"; ExitWhenGameExits=", L"; StartStopKey=", L"; TriggerIntervalMs=",
                                 L"; LaunchDX11=", L"; UidAlgorithm=", L"; UidIntervalMs=", L"; OpenReport=",
                                 L"; ScreenshotDelayMs=", L"; NavigateTimeoutMs=", L"; NavigateSettleMs="}) {

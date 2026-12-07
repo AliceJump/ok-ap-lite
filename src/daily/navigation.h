@@ -14,7 +14,7 @@ public:
 private:
     Tick advance(Frame&,Page,std::uint64_t,unsigned,unsigned,bool,bool,bool);
     Page destination_ = Page::unknown;
-    std::uint64_t started_{}, attemptStarted_{}, next_{};
+    std::uint64_t started_{}, next_{};
     std::optional<std::uint64_t> unknownSince_;
 };
 } // namespace lite::daily

@@ -121,9 +121,7 @@ std::wstring clean(W word) {
     result.erase(std::remove_if(result.begin(), result.end(), whitespace), result.end());
     return result;
 }
-std::wstring item(W word) {
-    const auto base = clean(word);
-    W s = base;
+std::wstring simplify(W s) {
     std::wstring out;
     out.reserve(s.size());
     for (std::size_t i = 0; i < s.size();) {
@@ -146,6 +144,9 @@ std::wstring item(W word) {
         append(out, bmp != c ? bmp : mapChar(widePairs, c));
     }
     return out;
+}
+std::wstring item(W word) {
+    return simplify(clean(word));
 }
 std::optional<Tier> tier(W label) {
     const auto k = clean(label);

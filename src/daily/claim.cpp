@@ -30,6 +30,15 @@ void Claim::enter(Phase p, std::uint64_t now, unsigned timeout) {
     confirmed_ = false;
     pending_ = Pending::none;
 }
+void Claim::enterShopReturn(std::uint64_t now, unsigned recoverAfterMs) {
+    phase_ = Phase::shopStable;
+    recoverAt_ = now + recoverAfterMs;
+    deadline_ = now + recoverAfterMs + 10000;
+    lastStepAt_ = now;
+    stableSince_.reset();
+    sentBack_ = false;
+    pending_ = Pending::none;
+}
 Tick Claim::wait(std::uint64_t now, unsigned ms, Action action, const wchar_t* detail) {
     next_ = now + ms;
     return {Status::running, action, ms, detail};
@@ -49,7 +58,7 @@ void Claim::acknowledge(bool sent) {
     if (p == Pending::card)
         enter(Phase::shopConfirm, pendingTime_, 5000);
     if (p == Pending::confirm)
-        enter(Phase::shopStable, pendingTime_);
+        enterShopReturn(pendingTime_, 10000);
 }
 Tick Claim::step(Frame& f, Navigation& nav, const ClaimOptions& options, std::uint64_t now) {
     if (phase_ == Phase::failed)
@@ -147,7 +156,7 @@ Tick Claim::step(Frame& f, Navigation& nav, const ClaimOptions& options, std::ui
             }
             if (!f.find("shop_check"))
                 return wait(now, 100);
-            if (!f.find("shop_click_1_check"))
+            if (!f.find("shop_click_1_check", relative(.05, .93, .5, .99)))
                 return click(center(relative(.3625, .9435, .3802, .9685)), 300);
             const auto [tab, selected] = limited(f);
             if (selected) {
@@ -185,15 +194,11 @@ Tick Claim::step(Frame& f, Navigation& nav, const ClaimOptions& options, std::ui
         }
         case Phase::shopConfirm: {
             if (now >= deadline_) {
-                if (Navigation::visible(f, Page::shop)) {
-                    enter(Phase::activityPage, now);
-                    break;
-                }
-                enter(Phase::shopStable, now);
-                return wait(now, 100, Action::key(27), L"关闭商品详情");
+                enterShopReturn(now, 0);
+                break;
             }
             if (rewardPopup(f)) {
-                enter(Phase::shopStable, now);
+                enterShopReturn(now, 10000);
                 return click(safe);
             }
             if (!f.find("shop_check"))
@@ -204,21 +209,43 @@ Tick Claim::step(Frame& f, Navigation& nav, const ClaimOptions& options, std::ui
                 }
             return wait(now, 100);
         }
-        case Phase::shopStable:
+        case Phase::shopStable: {
+            if (f.loading()) {
+                const auto dt = now > lastStepAt_ ? (now - lastStepAt_) : 0;
+                deadline_ += dt;
+                recoverAt_ += dt;
+                lastStepAt_ = now;
+                stableSince_.reset();
+                return wait(now, 100);
+            }
+            lastStepAt_ = now;
             if (now >= deadline_)
                 return fail(L"等待商店恢复超时");
             if (rewardPopup(f)) {
-                stable_ = now;
+                stableSince_.reset();
+                recoverAt_ = std::max(recoverAt_, now + 1000);
                 return click(safe);
             }
-            if (f.find("shop_check")) {
-                if (now - stable_ >= 1000) {
+            if (Navigation::visible(f, Page::shop)) {
+                if (!stableSince_)
+                    stableSince_ = now;
+                else if (now - *stableSince_ >= 1000) {
                     enter(Phase::activityPage, now);
                     break;
                 }
-            } else
-                stable_ = now;
+                return wait(now, 100);
+            }
+            stableSince_.reset();
+            if (Navigation::visible(f, Page::main)) {
+                enter(Phase::activityPage, now);
+                break;
+            }
+            if (!sentBack_ && now >= recoverAt_) {
+                sentBack_ = true;
+                return wait(now, 100, Action::key(27), L"商店领取未确认完成，尝试按 Esc 返回");
+            }
             return wait(now, 100);
+        }
         case Phase::activityPage:
             if (auto t = navigate(Page::activity, Phase::dailyTab))
                 return *t;

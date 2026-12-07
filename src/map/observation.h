@@ -6,6 +6,7 @@ namespace lite::map {
 struct Scan {
     std::optional<View> view;
     std::optional<Position> player;
+    std::optional<Point> recenterButton;
 };
 struct Pending {
     bool cold{};

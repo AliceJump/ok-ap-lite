@@ -142,6 +142,78 @@ void interruptions() {
     check(!stalled.tick(75).action, "switch retry rate");
     check(stalled.tick(25).action->vk == '2', "switch retry");
     check(!stalled.tick(5000).active, "unconfirmed switch timeout");
+    Sim allDefault;
+    allDefault.f.team = {0, 3};
+    allDefault.chars = {Character::base, Character::base, Character::base};
+    {
+        const auto s = allDefault.tick();
+        check(!s.active && s.error != nullptr, "all three default chars rejected");
+    }
+    for (int smallCount : {1, 2}) {
+        Sim partialDefault;
+        partialDefault.f.team = {0, smallCount};
+        partialDefault.chars = {Character::base, Character::base, Character::base};
+        check(partialDefault.tick().active, "small default team still enters");
+    }
+    {
+        Sim burst;
+        burst.f.team = {0, 3};
+        burst.chars = {Character::metsa, Character::base, Character::base};
+        check(burst.tick().active, "burst enter");
+        burst.f.battle = false;
+        burst.f.team = {};
+        check(burst.tick(200).active, "burst hud hidden");
+        burst.f.team = {0, 1};
+        check(burst.tick(1800).active, "burst 1-slot flicker");
+        burst.f.team = {0, 3};
+        check(burst.tick(1000).active, "burst full party return");
+        burst.f.battle = true;
+        check(burst.tick(600).active, "burst boss bar returns");
+        burst.f.battle = false;
+        burst.f.team = {};
+        check(burst.tick(200).active, "second burst hide");
+        burst.f.team = {0, 3};
+        check(burst.tick(3400).active, "party returned before boss check");
+        check(!burst.tick(800).active, "clean leave after party returns");
+    }
+    {
+        Sim flicker;
+        flicker.f.team = {0, 3};
+        flicker.chars = {Character::metsa, Character::base, Character::base};
+        check(flicker.tick().active, "flicker enter");
+        flicker.f.battle = false;
+        flicker.f.team = {};
+        check(flicker.tick(100).active, "flicker hide");
+        flicker.f.team = {0, 3};
+        check(flicker.tick(2900).active, "flicker show 1");
+        flicker.f.team = {};
+        check(flicker.tick(100).active, "flicker hide 2");
+        flicker.f.team = {0, 3};
+        check(flicker.tick(1900).active, "flicker show 2");
+        flicker.f.team = {};
+        check(!flicker.tick(1000).active, "flicker without battle signal times out at 6s");
+    }
+    {
+        Sim swapBurst;
+        swapBurst.f.team = {0, 2};
+        swapBurst.chars[0] = Character::base;
+        check(swapBurst.tick().action->vk == '2', "swapBurst start switch");
+        swapBurst.f.team = {};
+        check(swapBurst.tick(60).active, "swapBurst burst starts");
+        check(swapBurst.tick(5200).active, "swap pauses timeout during hidden HUD");
+        swapBurst.f.team = {1, 2};
+        check(swapBurst.tick(60).active, "swap confirms after party returns");
+    }
+    {
+        Sim swapTimeout;
+        swapTimeout.f.team = {0, 2};
+        swapTimeout.chars[0] = Character::base;
+        check(swapTimeout.tick().action->vk == '2', "swapTimeout start");
+        swapTimeout.f.team = {};
+        check(swapTimeout.tick(60).active, "swapTimeout hide starts");
+        check(swapTimeout.tick(5200).active, "swapTimeout waits past 5s while hidden");
+        check(!swapTimeout.tick(5800).active, "hidden party switch still times out by 11s");
+    }
     Sim state;
     state.f.marks[1] = 2;
     state.tick();

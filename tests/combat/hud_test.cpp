@@ -24,8 +24,40 @@ void checkHud(const std::filesystem::path& fixtures, int width) {
     f.place(fixtures / "enemy_bar.png", 1, 0, 936, 440);
     check(battleVisible(f), "enemy");
     f.clear();
+    f.place(fixtures / "distant_enemy.png", 1, 0, 862, 444);
+    check(battleVisible(f), "distant enemy");
+    f.clear();
+    f.place(fixtures / "tilted_enemy.png", 1, 0, 1160, 408);
+    check(battleVisible(f), "tilted enemy");
+    f.clear();
     f.place(fixtures / "boss_bar.png", 1, 0, 643, 82);
     check(battleVisible(f), "boss");
+    // Low-HP boss and white damage flash must still register battle visibility.
+    for (int y = 93; y < 104; ++y)
+        for (int x = 678; x < 1266; ++x)
+            f.pixels[y * 1920 + x] = 0;
+    f.changed = true;
+    check(battleVisible(f), "boss low hp");
+    for (int y = 93; y < 104; ++y)
+        for (int x = 643; x < 678; ++x)
+            f.pixels[y * 1920 + x] = 0xffffff;
+    f.changed = true;
+    check(battleVisible(f), "boss damage flash");
+    if (width == 1920) {
+        f.clear();
+        for (int offset = 0; offset < 3; ++offset)
+            for (int x = 655 + offset; x < 1265; x += 3) {
+                f.pixels[(88 + offset) * 1920 + x] = 0xffffff;
+                f.pixels[(106 + offset) * 1920 + x] = 0xffffff;
+            }
+        f.changed = true;
+        check(!battleVisible(f), "scattered highlights");
+    }
+    for (int i = 0; i < 3; ++i) {
+        f.clear();
+        f.place(fixtures / "xiaoyu_attacks.png", 3, i, 860, 600);
+        check(!battleVisible(f), "xiaoyu attack trail", i);
+    }
     for (int i = 0; i < 7; ++i) {
         f.clear();
         f.place(fixtures / "shield_prompts.png", 7, i, 1005, 389);

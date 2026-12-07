@@ -138,7 +138,7 @@ bool importValue(MissingSettings& settings, const OptionSpec& spec, const Value&
     if (spec.isToggle())
         return boolean(&v) && settings.values.set(spec.id, enabled(&v));
     const bool sprint = spec.id == OptionId::SprintCharacters || spec.id == OptionId::SprintInterval ||
-                        spec.id == OptionId::SwitchInterval;
+                        spec.id == OptionId::SwitchInterval || spec.id == OptionId::SprintAfterSwitch;
     if (sprint && (v.type != Type::number || v.scalar.find_first_of(L".eE") != v.scalar.npos))
         return settings.values.set(spec.id, TaskOptions{}.get(spec.id));
     if (v.type != Type::number)

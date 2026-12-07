@@ -188,6 +188,55 @@ void sources(Shot& img) {
     rows = obs.sources();
     check(rows[1].external && !rows[0].external, "external acquisition below home building");
 }
+void missingSlashIngredients(Shot& img) {
+    struct Case {
+        struct Hit {
+            const wchar_t* text;
+            double x, y;
+        };
+        std::vector<Hit> words;
+        int owned, cost;
+    };
+    const Case cases[]{
+        {{{L"678213", 1297.5 / 1920., 401.5 / 1080.}}, 678, 213},
+        {{{L"１３", .688, .372}, {L"6,782", .665, .372}}, 6782, 13},
+        {{{L"03", .676, .372}}, 0, 3},
+        {{{L"1.2K", .665, .372}, {L"／", .676, .372}, {L"3", .688, .372}}, 1234, 3},
+    };
+    img.clear();
+    img.paste(L"ja_furnace.jpg", {60, 149, 1665, 804});
+    for (const auto& c : cases) {
+        LabelFrame f(img);
+        f.label(L"3.4K/1", .703, .469);
+        for (const auto& w : c.words)
+            f.label(w.text, w.x, w.y);
+        f.label(L"99", .84, .49); // empty fourth socket ignored
+        Observation obs(f);
+        const auto parts = obs.ingredients();
+        check(parts && parts->size() == 2 && (*parts)[0].unitCost(c.owned) == c.cost &&
+                  (*parts)[1].unitCost(3400) == 1,
+              "recovered missing slash or split ingredient boxes");
+    }
+    for (const wchar_t* bad : {L"679213", L"678", L"6780", L"67803", L"6781000"}) {
+        Ingredient part{{0, 0}, std::nullopt, {}, bad};
+        bool threw = false;
+        try {
+            part.unitCost(678);
+        } catch (const ReadError&) {
+            threw = true;
+        }
+        check(threw, "rejected ambiguous or zero merged ingredient cost");
+    }
+    check(Ingredient{{0, 0}, std::nullopt, {}, L"678999"}.unitCost(678) == 999,
+          "accepted maximum 3-digit merged ingredient cost");
+    {
+        LabelFrame f(img);
+        f.label(L"3.4K/1", .703, .469);
+        f.label(L"678213", .676, .480); // far from occupied first socket
+        Observation obs(f);
+        check(!obs.ingredients(), "occupied socket cannot borrow distant digits");
+    }
+}
 template <class F> auto ready(F&& reading) -> decltype(reading()) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(65);
     for (;;) {
@@ -503,6 +552,7 @@ int main(int argc, char** argv) {
         cardGates(img);
         scrollSignatures(img);
         sources(img);
+        missingSlashIngredients(img);
         VisionModule vision;
         check(vision.load(), "verified daily visual component unavailable");
         GameOcr ocr;

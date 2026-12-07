@@ -68,7 +68,8 @@ struct Slot {
 struct Combat::State {
     std::array<Slot, 3> slots{};
     int count{}, current = -1, swap = -1;
-    Time lastBattle{}, swapStart = never, lastSwapKey = never, lastShield = never;
+    Time lastBattle{}, swapStart = never, swapRemaining = 5000, lastSwapKey = never, lastShield = never;
+    std::optional<Time> exitCheckSince, swapVisibleSince;
     bool opening = true, rotation = false;
     int pc{}, hits{};
     Time operationStart = never, lastPress = never, nextInput = never, mouseUntil = never;
@@ -85,6 +86,13 @@ struct Combat::State {
              lastKey = never;
     } fan;
 
+    void beginSwap(int slot, Time now) {
+        swap = slot;
+        swapStart = now;
+        swapRemaining = 5000;
+        swapVisibleSince = now;
+        lastSwapKey = never;
+    }
     void startTurn() {
         pc = 0;
         operationStart = never;
@@ -335,13 +343,13 @@ struct Combat::State {
             case Op::end:
                 slots[current].lastEnd = now;
                 rotation = false;
-                swap = target(now);
-                swapStart = now;
-                lastSwapKey = never;
-                if (swap >= 0)
+                if (const int nextTarget = target(now); nextTarget >= 0) {
+                    beginSwap(nextTarget, now);
                     send(out, Pending::swap, '1' + swap, 10, now);
-                else
+                } else {
+                    swap = -1;
                     out.nextMs = 100;
+                }
                 return;
             }
         }
@@ -367,6 +375,12 @@ CombatStep Combat::advance(const Observations& f, std::uint64_t clock,
     if (!state_) {
         if (!f.battle || !f.team || f.team.count > 3)
             return out;
+        if (f.team.count == 3 &&
+            std::all_of(identities.begin(), identities.end(),
+                        [](Character c) { return c == Character::base; })) {
+            out.error = L"队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。";
+            return out;
+        }
         // Recognized duplicates cannot identify a unique actor for the rotation.
         for (int i = 0; i < f.team.count; ++i)
             for (int j = 0; j < i; ++j)
@@ -380,23 +394,42 @@ CombatStep Combat::advance(const Observations& f, std::uint64_t clock,
     State& s = *state_;
     if (s.pending != Pending::none)
         s.acknowledged(false);
-    if (f.battle)
+    if (f.battle) {
         s.lastBattle = now;
-    if (!f.battle && now - s.lastBattle >= (f.team ? 800 : 6000)) {
-        s.interruptHold(out, now);
-        reset();
-        return out;
+        s.exitCheckSince = now;
+    } else if (!f.team || f.team.count < s.count) {
+        s.exitCheckSince.reset();
+        if (now - s.lastBattle >= 6000) {
+            s.interruptHold(out, now);
+            reset();
+            return out;
+        }
+    } else {
+        if (!s.exitCheckSince)
+            s.exitCheckSince = now;
+        if (now - *s.exitCheckSince >= 800) {
+            s.interruptHold(out, now);
+            reset();
+            return out;
+        }
     }
     out.active = true;
     out.nextMs = 60;
-    if (s.swap >= 0 && now - s.swapStart >= 5000) {
-        s.interruptHold(out, now);
-        reset();
-        out.active = false;
-        out.nextMs = 250;
-        return out;
+    const bool fullTeam = f.team && f.team.count == s.count;
+    if (s.swap >= 0) {
+        if (s.swapVisibleSince)
+            s.swapRemaining -= now - *s.swapVisibleSince;
+        s.swapVisibleSince = fullTeam ? std::optional<Time>{now} : std::nullopt;
+        const bool confirmed = fullTeam && f.team.current == s.swap;
+        if (now - s.swapStart >= 11000 || (s.swapRemaining <= 0 && !confirmed)) {
+            s.interruptHold(out, now);
+            reset();
+            out.active = false;
+            out.nextMs = 250;
+            return out;
+        }
     }
-    if (!f.team || f.team.count != s.count) {
+    if (!fullTeam) {
         s.interruptHold(out, now);
         return out;
     }
@@ -423,10 +456,8 @@ CombatStep Combat::advance(const Observations& f, std::uint64_t clock,
         s.opening = false;
         if (deferOpening(s.slots[s.current].character)) {
             const int target = s.target(now);
-            if (target >= 0 && !deferOpening(s.slots[target].character)) {
-                s.swap = target;
-                s.swapStart = now;
-            }
+            if (target >= 0 && !deferOpening(s.slots[target].character))
+                s.beginSwap(target, now);
         }
     }
     if (s.swap >= 0) {

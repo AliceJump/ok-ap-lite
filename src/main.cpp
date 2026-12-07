@@ -116,6 +116,9 @@ void logStarClick(const StarLinkState& state, Point point) {
 
 void syncForegroundWatch();
 void recordDetectedGame(HWND w);
+#if !defined(OKAP_STARTER)
+void stopCombatWithError(const wchar_t* error);
+#endif
 
 struct Overlay {
     HWND window{}, game{};
@@ -585,6 +588,10 @@ struct Overlay {
         }
         activity = gameplay.step(window, screen, keys, effective, options,
                                             effective.combat && !rhythmOnly ? &characterLibrary() : nullptr, now,rhythmOnly);
+        if (activity.error && effective.combat) {
+            stopCombatWithError(activity.error);
+            return;
+        }
         if(activity.treasureEvent!=TreasureEvent::none)
             publishBusiness(business.treasure(activity.treasureEvent,activity.calibratedBands));
 #endif
@@ -606,7 +613,7 @@ struct Overlay {
             nextStar = now + (star.inScene ? 65 : 250);
         }
         if (!activity.exclusive && !action && effective.dialogs && now >= nextDialog) {
-            action = dialogStep(screen, dialog, now);
+            action = dialogStep(screen, dialog, now, &ocr, language);
             nextDialog = now + 250;
         }
         if(activity.exclusive) starBoxes.clear();
@@ -1628,6 +1635,31 @@ void releaseTriggerLease() {
     if(app.triggerClient)CloseHandle(app.triggerClient);
     app.triggerWait=app.triggerClient=nullptr;
 }
+#if !defined(OKAP_STARTER)
+void stopCombatWithError(const wchar_t* error) {
+    app.tasks.combat = false;
+    app.syncEffective();
+    persistSettings(loadTaskOptions());
+    if (app.onlyTrigger == kCombatId) {
+        app.lastSerial = app.jobSerial;
+        app.lastJobExit = 1;
+        app.exitCode = 1;
+        releaseTriggerLease();
+        app.onlyTrigger = 0;
+        app.syncEffective();
+        if (app.headless || app.exitAfterJob) {
+            app.detach();
+            PostMessageW(app.window, WM_CLOSE, 0, 0);
+            return;
+        }
+    }
+    app.detach();
+    syncForegroundHook();
+    app.refresh();
+    app.notify(error);
+    refreshIconTip();
+}
+#endif
 void CALLBACK triggerClientExited(void* data,BOOLEAN) {
     const auto saved=*static_cast<Overlay::TriggerLease*>(data);
     PostMessageW(saved.window,kTriggerCallerGone,saved.serial,0);

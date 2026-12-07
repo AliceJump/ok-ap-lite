@@ -69,6 +69,9 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
     case OptionId::SwitchInterval:
         visit(o.sprint.switchIntervalMs);
         return true;
+    case OptionId::SprintAfterSwitch:
+        visit(o.sprint.afterSwitchDelayMs);
+        return true;
     case OptionId::Rhythm:
         visit(o.minigames.rhythm);
         return true;

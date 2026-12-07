@@ -1,5 +1,6 @@
 #include "abi.h"
 #include <opencv2/imgproc.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -28,9 +29,33 @@ const std::array<Shape, 360>& shapes() {
     }();
     return values;
 }
+bool onRecenterButton(const cv::Mat& value, int x, int y, double unit) {
+    // Outside the viewport the same arrow is painted on a dark circular button.
+    // Compare the disk with the terrain just beyond its rim around its circumference.
+    const int h = value.rows, w = value.cols;
+    const int margin = std::min({x, y, w - 1 - x, h - 1 - y});
+    if (margin < 47. * unit || margin > 155. * unit)
+        return false;
+    static constexpr double radii[]{27., 31., 44., 47.};
+    int count = 0;
+    for (int k = 0; k < 32; ++k) {
+        const double angle = k * (2. * CV_PI / 32.);
+        const double c = std::cos(angle), s = std::sin(angle);
+        auto sample = [&](double r) {
+            const int row = std::clamp(static_cast<int>(std::nearbyint(y + r * unit * s)), 0, h - 1);
+            const int col = std::clamp(static_cast<int>(std::nearbyint(x + r * unit * c)), 0, w - 1);
+            return static_cast<float>(value.at<unsigned char>(row, col));
+        };
+        const float inner = .5f * (sample(radii[0]) + sample(radii[1]));
+        const float outer = .5f * (sample(radii[2]) + sample(radii[3]));
+        if (outer - inner > 12.f)
+            ++count;
+    }
+    return count >= 23;
+}
 } // namespace
 
-int okap_map_arrow(const lite::Image* image, lite::map::Marker* out) {
+int okap_map_arrow(const lite::Image* image, int offscreen, lite::map::Marker* out) {
     if (!image || !*image || !out || image->stride < image->rect.w || image->rect.w <= 0 || image->rect.h <= 0)
         return -1;
     try {
@@ -91,6 +116,8 @@ int okap_map_arrow(const lite::Image* image, lite::map::Marker* out) {
                     pale += p[1] < 70 && p[2] > 215;
                 }
             if (!hasDark || pale < 3 * u * u)
+                continue;
+            if (onRecenterButton(brightness, x, y, u) != (offscreen != 0))
                 continue;
             if (found)
                 return 0;

@@ -138,7 +138,7 @@ class Backend {
         if (!vision_.load())
             return false;
         const auto abi = vision_.symbol<decltype(&okap_map_abi)>("okap_map_abi");
-        if (!abi || abi() != 2)
+        if (!abi || abi() != 3)
             return false;
         create_ = vision_.symbol<decltype(create_)>("okap_map_create");
         destroy_ = vision_.symbol<decltype(destroy_)>("okap_map_destroy");
@@ -176,12 +176,22 @@ class Backend {
         result.view = view;
         if (input.player) {
             Marker arrow;
-            const int visible = arrow_(&image, &arrow);
+            const int visible = arrow_(&image, 0, &arrow);
             if (visible < 0)
                 return false;
             if (visible) {
                 marker = arrow;
                 result.player = position(catalog_, view, arrow, input.w, input.h, input.recentered);
+            } else {
+                Marker offscreen{};
+                const int btn = arrow_(&image, 1, &offscreen);
+                if (btn < 0)
+                    return false;
+                if (btn) {
+                    marker = offscreen;
+                    result.recenterButton = Point{static_cast<int>(std::nearbyint(offscreen.x * 1920. / input.w)),
+                                                  static_cast<int>(std::nearbyint(offscreen.y * 1080. / input.h))};
+                }
             }
         }
         return true;
