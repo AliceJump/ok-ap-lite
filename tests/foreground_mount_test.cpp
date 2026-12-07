@@ -307,7 +307,10 @@ DWORD WINAPI runMountSuite(void* desktop) {
         background = CreateWindowW(L"STATIC", L"OtherApp", WS_OVERLAPPEDWINDOW, 60, 60, 400, 300,
                                    nullptr, nullptr, instance, nullptr);
         requireMount(host && game && background, "create isolated test windows failed");
-        resizeClient(game, 40, 40, 1280, 720);
+        resizeClient(game, 40, 40, 800, 450);
+        RECT gameClient{};
+        requireMount(GetClientRect(game, &gameClient) && is16By9ClientSize(gameClient.right, gameClient.bottom),
+                     "test game window was clamped off 16:9");
         ShowWindow(background, SW_SHOWNOACTIVATE);
         ShowWindow(game, SW_SHOWNOACTIVATE);
         exerciseForegroundMount(host, game, background);
