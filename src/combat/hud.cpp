@@ -225,6 +225,50 @@ Tile bossBar(Reader& reader) {
 
 bool battleVisible(Reader& reader) { return static_cast<bool>(bossBar(reader)) || timer(reader) || enemyBars(reader); }
 
+bool onFootAttackVisible(Reader& reader) {
+    const auto icon = crop(reader, {1444, 1035, 14, 15});
+    if (!icon)
+        return false;
+    int leftWhite = 0, bottomWhite = 0;
+    for (int y = 3; y < 10; ++y)
+        for (int x = 2; x < 5; ++x)
+            leftWhite += dark(icon(x, y));
+    for (int y = 10; y < 13; ++y)
+        for (int x = 3; x < 11; ++x)
+            bottomWhite += dark(icon(x, y));
+    int sumB = 0, sumG = 0, sumR = 0;
+    for (int y = 2; y < 7; ++y)
+        for (int x = 8; x < 12; ++x) {
+            const auto p = icon(x, y);
+            sumB += b(p);
+            sumG += g(p);
+            sumR += r(p);
+        }
+    const double leftMean = static_cast<double>(leftWhite) / (7 * 3);
+    const double bottomMean = static_cast<double>(bottomWhite) / (3 * 8);
+    const double meanB = static_cast<double>(sumB) / (5 * 4);
+    const double meanG = static_cast<double>(sumG) / (5 * 4);
+    const double meanR = static_cast<double>(sumR) / (5 * 4);
+    return leftMean > 185.0 && bottomMean > 185.0 && meanB > 175.0 && (meanB - meanR) > 45.0 &&
+           meanG > (meanR + 20.0);
+}
+
+std::optional<int> bossHealthWidth(Reader& reader) {
+    const auto bar = bossBar(reader);
+    if (!bar)
+        return std::nullopt;
+    int width = 0;
+    for (int x = 0; x < kBossBarWidth; ++x) {
+        int redRows = 0;
+        for (int y = 20; y < 26; ++y) {
+            const auto p = bar(x, y);
+            redRows += r(p) > 180 && (r(p) - g(p)) > 80 && (r(p) - b(p)) > 90;
+        }
+        width += redRows >= 4; // > 0.5 of 6 rows
+    }
+    return width > 0 ? std::optional<int>{width} : std::nullopt;
+}
+
 std::array<double, 3> badgeContrasts(Reader& reader) {
     using namespace image;
     const auto tiles = crop(reader, {1842, 216, 35, 205});

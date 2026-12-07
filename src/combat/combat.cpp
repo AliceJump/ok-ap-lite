@@ -473,12 +473,13 @@ CombatStep Combat::advance(const Observations& f, std::uint64_t clock,
     s.perform(f, now, out);
     return out;
 }
-CombatStep Combat::step(Reader& reader, std::uint64_t now, CharacterLibrary& library, bool smallClient) {
+CombatStep Combat::step(Reader& reader, std::uint64_t now, CharacterLibrary& library, bool smallClient,
+                        bool extraBattleSignal) {
     Observations f{};
     f.team = readTeam(reader);
     if (!state_ && !f.team)
         return {}; // entry requires both battle and controllable party HUD
-    f.battle = battleVisible(reader);
+    f.battle = extraBattleSignal || battleVisible(reader);
     if (!state_ && !f.battle)
         return {};
     std::array<Character, 3> ids{};

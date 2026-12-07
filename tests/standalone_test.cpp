@@ -129,8 +129,8 @@ HWND activeJobWindow(const Child& app,WPARAM serial,HWND retiring=nullptr) {
         if(WaitForSingleObject(app.pi.hProcess,0)!=WAIT_TIMEOUT)return true;
         auto window=app.currentWindow(L"OkApLiteOverlay");
         if(!window || window==retiring || !GetPropW(window,L"OkAp.NativeJobs") ||
-           reinterpret_cast<INT_PTR>(GetPropW(window,L"OkAp.JobProtocol"))!=3)return false;
-        constexpr UINT status=WM_APP+91,prepare=WM_APP+123;
+           reinterpret_cast<INT_PTR>(GetPropW(window,L"OkAp.JobProtocol"))!=4)return false;
+        constexpr UINT status=WM_APP+91,prepare=WM_APP+125;
         constexpr UINT flags=SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT;
         DWORD_PTR state{},exclusive{};
         const auto basic=static_cast<WPARAM>(-static_cast<INT_PTR>(kStarId));
@@ -537,7 +537,7 @@ DWORD WINAPI work(void* argument) {
         for(const auto* args:{L"--headless --task HomeDailyTask --exit",L"--headless --task HomeDailyTask"}) {
             Child app(c.exe,L"",c.name);
             const HWND starter=app.window(L"OkApLiteOverlay");
-            check(until([&]{return reinterpret_cast<INT_PTR>(GetPropW(starter,L"OkAp.JobProtocol"))==3;},3000),
+            check(until([&]{return reinterpret_cast<INT_PTR>(GetPropW(starter,L"OkAp.JobProtocol"))==4;},3000),
                   "starter did not publish its forwarding protocol");
             Child forwarded(c.exe,args,c.name);
             auto owner=activeJobWindow(app,1,starter);

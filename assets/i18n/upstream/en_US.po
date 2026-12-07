@@ -224,6 +224,66 @@ msgstr "Pickup blacklist"
 msgid "用换行、逗号或顿号分隔正则表达式。名称匹配任一规则时跳过。规则无效或名称识别不清时跳过当前目标。"
 msgstr "Separate regular expressions with commas or line breaks. Skip the current target if its name matches any rule, a rule is invalid, or the name cannot be read."
 
+#: src/gui/combat_tab.py
+msgid "战斗方案"
+msgstr "Combat plan"
+
+#: src/combat/meta.py
+msgid "默认战斗方案"
+msgstr "Default combat plan"
+
+#: src/gui/combat_tab.py
+msgid "刷新"
+msgstr "Refresh"
+
+#: src/gui/combat_tab.py
+msgid "打开方案目录"
+msgstr "Open plans folder"
+
+#: src/gui/combat_tab.py
+msgid "自动战斗、委托每日和刷闪共用此方案，切换后从下一场战斗生效。"
+msgstr "Auto Combat, Commission Daily and Shiny hunt share this plan. Changes apply to the next fight."
+
+#: src/gui/combat_tab.py
+msgid "查看所选方案和入战时会执行其 meta.py，请只选择可信方案。"
+msgstr "Viewing the selected plan or entering combat runs its meta.py file. Only select plans you trust."
+
+#: src/gui/combat_tab.py
+msgid "所需角色"
+msgstr "Required characters"
+
+#: src/gui/combat_tab.py
+msgid "此方案不限角色。"
+msgstr "This plan works with any team."
+
+#: src/gui/combat_tab.py
+msgid "缺少头像模板"
+msgstr "Missing portrait template"
+
+#: src/gui/combat_tab.py
+msgid "已绑定头像模板"
+msgstr "Portrait linked"
+
+#: src/gui/combat_tab.py
+msgid "缺少可用的头像模板。请在「角色管理」中截图并绑定对应角色。"
+msgstr "Some characters need a portrait template. Capture their portraits in Character Management and link each one to its character."
+
+#: src/gui/combat_tab.py
+msgid "无法打开方案目录。"
+msgstr "Could not open the plans folder."
+
+#: src/gui/combat_tab.py src/combat/combat.py
+msgid "加载战斗方案失败。{error}"
+msgstr "Could not load the combat plan. {error}"
+
+#: src/combat/combat.py
+msgid "队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。"
+msgstr "The task stopped because all three team members are set to “Default”. In Character Management, take a screenshot and assign at least one portrait to a character, then try again."
+
+#: src/gui/combat_tab.py
+msgid "切换战斗方案失败。{error}"
+msgstr "Could not switch combat plans. {error}"
+
 #: src/gui/character_tab.py
 msgid "角色管理"
 msgstr "Character Management"
@@ -425,6 +485,10 @@ msgid "检测到进入战斗时自动战斗。"
 msgstr "Automatically fights when combat is detected."
 
 #: src/tasks/onetime/commission_daily_task.py
+msgid "请先解锁该关的自动战斗。出现开箱弹窗时，按当前体力选择可领取的最高倍数，最多 3 倍。"
+msgstr "Unlock auto-battle for this stage first. When the chest dialog appears, the script selects the highest reward multiplier your current stamina allows, up to 3×."
+
+#: src/tasks/onetime/commission_daily_task.py
 msgid "使用游戏内自动战斗"
 msgstr "Use in-game auto-battle"
 
@@ -480,10 +544,593 @@ msgstr "Could not verify arrival at {point}."
 msgid "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
 msgstr "Arrived at {point} on {area}. X={x:.2f}, Z={z:.2f}, heading {heading:.0f}°."
 
-#: src/combat/combat.py
-msgid "队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。"
-msgstr "The task stopped because all three team members are set to “Default”. In Character Management, take a screenshot and assign at least one portrait to a character, then try again."
+msgid "按队列顺序运行已录制的路线，同一条路线可以多次添加。"
+msgstr "Run recorded routes in order. You can add the same route more than once."
 
-#: src/tasks/onetime/commission_daily_task.py
-msgid "请先解锁该关的自动战斗。出现开箱弹窗时，按当前体力选择可领取的最高倍数，最多 3 倍。"
-msgstr "Unlock auto-battle for this stage first. When the chest dialog appears, the script selects the highest reward multiplier your current stamina allows, up to 3×."
+msgid "路线队列"
+msgstr "Route queue"
+
+msgid "循环运行"
+msgstr "Repeat queue"
+
+msgid "全部路线完成后，从第一条重新开始。"
+msgstr "After the last route finishes, start again from the first."
+
+msgid "新增"
+msgstr "Add"
+
+msgid "保存方案"
+msgstr "Save plan"
+
+msgid "读取方案"
+msgstr "Load plan"
+
+msgid "方案名称"
+msgstr "Plan name"
+
+msgid "输入新方案名称，或选择要覆盖的方案。"
+msgstr "Enter a new plan name or select a plan to overwrite."
+
+msgid "读取后将替换当前路线队列和循环设置。"
+msgstr "Loading a plan replaces the current route queue and repeat setting."
+
+msgid "尚未保存路线方案。"
+msgstr "No route plans saved yet."
+
+msgid "覆盖已有方案「{name}」？"
+msgstr "Overwrite the saved plan “{name}”?"
+
+msgid "覆盖"
+msgstr "Overwrite"
+
+msgid "已保存方案「{name}」。"
+msgstr "Saved plan “{name}”."
+
+msgid "已读取方案「{name}」。"
+msgstr "Loaded plan “{name}”."
+
+msgid "路线方案格式有误，请检查 {path}。"
+msgstr "Invalid route plan format. Check {path}."
+
+msgid "无法访问路线方案。{error}"
+msgstr "Could not access route plans. {error}"
+
+msgid "上移"
+msgstr "Move up"
+
+msgid "下移"
+msgstr "Move down"
+
+msgid "移除"
+msgstr "Remove"
+
+msgid "不可用 · {route}"
+msgstr "Unavailable · {route}"
+
+msgid "轮次"
+msgstr "Pass"
+
+msgid "请为队列第 {number} 项选择路线。"
+msgstr "Select a route for queue entry {number}."
+
+msgid "无法加载队列第 {number} 项「{route}」。{error}"
+msgstr "Could not load queue entry {number} ({route}). {error}"
+
+msgid "仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"
+msgstr "Run the selected route once. Set up multiple routes or repeats in the Run route task."
+
+msgid "选择路线"
+msgstr "Select a route"
+
+msgid "路线管理"
+msgstr "Route manager"
+
+msgid "路线"
+msgstr "Route"
+
+msgid "路线类型"
+msgstr "Route type"
+
+msgid "刷闪"
+msgstr "Shiny hunt"
+
+msgid "运行路线"
+msgstr "Run route"
+
+msgid "停止路线"
+msgstr "Stop route"
+
+msgid "无法加载 {path}。请检查路线配置。{error}"
+msgstr "Could not load {path}. Check the route configuration. {error}"
+
+msgid "打开路线目录"
+msgstr "Open route folder"
+
+msgid "录制、回放和运行会执行路线目录中的 meta.py，请仅使用可信路线。"
+msgstr "Recording, replaying or running a route executes meta.py in its folder. Only use routes you trust."
+
+msgid "暂不支持此路线类型（{type}）"
+msgstr "Unsupported route type ({type})"
+
+msgid "新建路线"
+msgstr "New route"
+
+msgid "路线名称"
+msgstr "Route name"
+
+msgid "初始传送点 · {name}"
+msgstr "Starting teleport · {name}"
+
+msgid "途径点"
+msgstr "Waypoint"
+
+msgid "途径点 {number}（{x:.1f}, {z:.1f}）"
+msgstr "Waypoint {number} ({x:.1f}, {z:.1f})"
+
+msgid "录制下一段"
+msgstr "Record next segment"
+
+msgid "重录所选段"
+msgstr "Re-record segment"
+
+msgid "回放所选段"
+msgstr "Replay segment"
+
+msgid "结束并保存"
+msgstr "Finish and save"
+
+msgid "取消"
+msgstr "Cancel"
+
+msgid "已取消。"
+msgstr "Cancelled."
+
+msgid "已保存路线。"
+msgstr "Route saved."
+
+msgid "已到达本段终点。"
+msgstr "Reached the end of the segment."
+
+msgid "正在读取初始传送点…"
+msgstr "Reading the starting teleport point…"
+
+msgid "正在确认起点并回放…"
+msgstr "Checking the start and replaying…"
+
+msgid "请先停止正在运行的任务。"
+msgstr "Stop the running task first."
+
+msgid "请站到一个已解锁的传送点旁，再新建路线。"
+msgstr "Stand beside an unlocked teleport point before creating the route."
+
+msgid "未能确认骑乘状态。"
+msgstr "Could not confirm the mount state."
+
+msgid "无法确认本途径点已清空。"
+msgstr "Could not confirm that this waypoint was clear."
+
+msgid "请先录制至少一个途径点。"
+msgstr "Record at least one waypoint first."
+
+msgid "请先在路线管理中录制路线，再选择路线。"
+msgstr "Record a route in Route manager, then select it."
+
+msgid "请前往所选路段的起点，并确认小地图地形可见。"
+msgstr "Go to the segment start and make sure the minimap terrain is visible."
+
+msgid "无法确认位置或骑乘状态，请重新录制这一段。"
+msgstr "Position or mount state could not be confirmed. Record this segment again."
+
+msgid "定位中断期间发生了位移，请重新录制这一段。"
+msgstr "The player moved while positioning was unavailable. Record the segment again."
+
+msgid "游戏窗口已失去焦点。"
+msgstr "The game window lost focus."
+
+msgid "小地图定位中断超过 3 秒，已停止移动。"
+msgstr "Movement stopped after the minimap position was unavailable for over 3 seconds."
+
+msgid "连续 6 秒未能沿路线前进。当前位置（{x:.1f}, {z:.1f}），下一路点（{tx:.1f}, {tz:.1f}）。"
+msgstr "No progress along the route for 6 seconds. Current position ({x:.1f}, {z:.1f}), next waypoint ({tx:.1f}, {tz:.1f})."
+
+msgid "回放超时，未能到达路点（{x:.1f}, {z:.1f}）。"
+msgstr "Replay timed out before reaching waypoint ({x:.1f}, {z:.1f})."
+
+msgid "未能从小地图确认角色已停稳，已停止回放。"
+msgstr "Replay stopped because the minimap could not confirm that the character had come to rest."
+
+msgid "停稳后的坐标（{x:.1f}, {z:.1f}）超出目标（{tx:.1f}, {tz:.1f}）的到达范围。"
+msgstr "The character stopped at ({x:.1f}, {z:.1f}), outside the arrival radius of ({tx:.1f}, {tz:.1f})."
+
+msgid "飞行高度或视角无法复核，已停止回放。"
+msgstr "Could not verify flight height or camera angle. Replay stopped."
+
+msgid "发现闪光奇波！已停止操作，请前往捕捉。"
+msgstr "Shiny Kibo spotted! The task has stopped so you can catch it."
+
+msgid "请先在游戏中站到起始传送点旁。"
+msgstr "Stand beside the starting teleport point in the game."
+
+msgid "创建路线"
+msgstr "Create route"
+
+msgid "删除路线"
+msgstr "Delete route"
+
+msgid "将「{name}」和已录制的全部路段移到回收站？"
+msgstr "Move “{name}” and all its recorded segments to the Recycle Bin?"
+
+msgid "删除路线失败。{error}"
+msgstr "Could not delete the route. {error}"
+
+msgid "已将「{name}」移到回收站。"
+msgstr "Moved “{name}” to the Recycle Bin."
+
+msgid "无法读取当前位置。请返回游戏主界面，站到起始传送点旁后重试。"
+msgstr "Could not read your position. Return to the game HUD, stand beside the starting teleport point and try again."
+
+msgid "路线已创建，可点击「录制下一段」。"
+msgstr "Route created. Select “Record next segment” to start recording."
+
+msgid "正在确认录制起点…"
+msgstr "Checking the recording start…"
+
+msgid "站在起始传送点或上一点，点击「录制下一段」。保存时的角色坐标就是新终点。"
+msgstr "Stand at the starting teleport or the previous point and select “Record next segment”. Your position when you save becomes the new endpoint."
+
+msgid "录制中，到达下一点后停稳，点击「结束并保存」。"
+msgstr "Recording. Stop at the next point, then select “Finish and save”."
+
+msgid "尚未离开起点，请移动到下一点后再保存。"
+msgstr "You are still at the start. Move to the next point before saving."
+
+msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
+msgstr "The new endpoint is too far from the next segment. The original segment was kept. Finish recording near the start of the next segment."
+
+msgid "分享"
+msgstr "Share"
+
+msgid "下架作品"
+msgstr "Withdraw work"
+
+msgid "作品详情"
+msgstr "Details"
+
+msgid "作品与版本历史"
+msgstr "Details and version history"
+
+msgid "查看源码"
+msgstr "View source"
+
+msgid "下载 ZIP"
+msgstr "Download ZIP"
+
+msgid "安装"
+msgstr "Install"
+
+msgid "评论"
+msgstr "Comments"
+
+msgid "评分"
+msgstr "Rate"
+
+msgid "下架后无法下载，已安装的版本也会在同步后停用。"
+msgstr "Withdrawing stops downloads. Installed versions will be disabled at the next sync."
+
+msgid "下一页"
+msgstr "Next"
+
+msgid "上一页"
+msgstr "Previous"
+
+msgid "删除评论"
+msgstr "Delete comment"
+
+msgid "写评论"
+msgstr "Write a comment"
+
+msgid "举报"
+msgstr "Report"
+
+msgid "举报原因"
+msgstr "Reason for reporting"
+
+msgid "复制分享码"
+msgstr "Copy share code"
+
+msgid "打开网页"
+msgstr "Open website"
+
+msgid "举报作品"
+msgstr "Report work"
+
+msgid "发布新版本"
+msgstr "Submit new version"
+
+msgid "取消点赞"
+msgstr "Unlike"
+
+msgid "点赞"
+msgstr "Like"
+
+msgid "取消收藏"
+msgstr "Remove favorite"
+
+msgid "收藏"
+msgstr "Favorite"
+
+msgid "取消订阅"
+msgstr "Unsubscribe"
+
+msgid "订阅"
+msgstr "Subscribe"
+
+msgid "举报评论"
+msgstr "Report comment"
+
+msgid "发表评论"
+msgstr "Post comment"
+
+msgid "已复制分享码 {code}"
+msgstr "Copied share code {code}"
+
+msgid "更新说明"
+msgstr "Release notes"
+
+msgid "审核说明"
+msgstr "Review notes"
+
+msgid "已提交举报。"
+msgstr "Report submitted."
+
+msgid "已导出到 {path}"
+msgstr "Saved to {path}"
+
+msgid "使用 GitHub 登录"
+msgstr "Sign in with GitHub"
+
+msgid "正在申请登录码…"
+msgstr "Requesting a sign-in code…"
+
+msgid "打开浏览器"
+msgstr "Open browser"
+
+msgid "在浏览器中使用 GitHub 登录，核对下方登录码后授权。"
+msgstr "Sign in with GitHub in your browser. Check that the code matches the one below before approving."
+
+msgid "分享作品"
+msgstr "Share work"
+
+msgid "选择本地作品"
+msgstr "Choose local work"
+
+msgid "可选。路线默认生成地图预览。"
+msgstr "Optional. Routes use an automatic map preview."
+
+msgid "本地作品"
+msgstr "Local work"
+
+msgid "作品名称"
+msgstr "Title"
+
+msgid "版本"
+msgstr "Version"
+
+msgid "标签（逗号分隔）"
+msgstr "Tags (comma-separated)"
+
+msgid "角色类名（逗号分隔）"
+msgstr "Character class names (comma-separated)"
+
+msgid "作品介绍"
+msgstr "Description"
+
+msgid "封面"
+msgstr "Cover"
+
+msgid "导出 ZIP"
+msgstr "Export ZIP"
+
+msgid "提交审核"
+msgstr "Submit for review"
+
+msgid "正在读取作品…"
+msgstr "Loading works…"
+
+msgid "选择封面"
+msgstr "Choose cover"
+
+msgid "正在打包…"
+msgstr "Creating package…"
+
+msgid "确认投稿"
+msgstr "Confirm submission"
+
+msgid "正在上传…"
+msgstr "Uploading…"
+
+msgid "登录码已过期，请重新登录。"
+msgstr "The code expired. Please sign in again."
+
+msgid "清除"
+msgstr "Clear"
+
+msgid "包中包含 meta.py 和配套文件，提交前请核对文件列表。所有版本都需审核。"
+msgstr "The package includes meta.py and supporting files. Check the file list before submitting. Every version is reviewed."
+
+msgid "操作失败。{error}"
+msgstr "Operation failed. {error}"
+
+msgid "此作品会在本机执行 Python 代码。请检查源码，仅在信任作者和当前内容时授权。"
+msgstr "This work runs Python code on your computer. Review the source and approve only if you trust the author and this exact content."
+
+msgid "信任此版本"
+msgstr "Trust this version"
+
+msgid "关闭"
+msgstr "Close"
+
+msgid "已提交审核，分享码 {code} 已复制。"
+msgstr "Submitted for review. Share code {code} copied."
+
+msgid "投稿文件（{count} 个）"
+msgstr "Files to submit ({count})"
+
+msgid "审核通过后，所有人都可以下载这些文件。请确认其中没有隐私信息。"
+msgstr "Once approved, anyone can download these files. Check that they contain no private information."
+
+msgid "创意工坊"
+msgstr "Workshop"
+
+msgid "正在安装…"
+msgstr "Installing…"
+
+msgid "回退版本"
+msgstr "Roll back"
+
+msgid "卸载"
+msgstr "Uninstall"
+
+msgid "待审核"
+msgstr "Pending review"
+
+msgid "已发布"
+msgstr "Published"
+
+msgid "未通过"
+msgstr "Rejected"
+
+msgid "已撤销"
+msgstr "Revoked"
+
+msgid "已下架"
+msgstr "Withdrawn"
+
+msgid "全部类型"
+msgstr "All types"
+
+msgid "作品名、作者、标签或分享码 AP-123"
+msgstr "Title, author, tag or share code AP-123"
+
+msgid "精确标签"
+msgstr "Exact tag"
+
+msgid "将删除本地文件。若正在使用此战斗方案，将恢复内置方案。"
+msgstr "Local files will be deleted. If this combat plan is selected, the built-in plan will be restored."
+
+msgid "将替换当前文件。安装后需重新查看源码并信任。"
+msgstr "This replaces the current files. Review and trust the new contents after installation."
+
+msgid "导入 ZIP"
+msgstr "Import ZIP"
+
+msgid "打开目录"
+msgstr "Open folder"
+
+msgid "浏览作品"
+msgstr "Browse"
+
+msgid "已安装"
+msgstr "Installed"
+
+msgid "我的投稿"
+msgstr "My submissions"
+
+msgid "我的收藏"
+msgstr "My favorites"
+
+msgid "我的订阅"
+msgstr "My subscriptions"
+
+msgid "最近更新"
+msgstr "Recently updated"
+
+msgid "下载最多"
+msgstr "Most downloaded"
+
+msgid "点赞最多"
+msgstr "Most liked"
+
+msgid "评分最高"
+msgstr "Top rated"
+
+msgid "搜索"
+msgstr "Search"
+
+msgid "退出登录"
+msgstr "Sign out"
+
+msgid "已信任"
+msgstr "Trusted"
+
+msgid "未信任"
+msgstr "Untrusted"
+
+msgid "本地已修改"
+msgstr "Modified locally"
+
+msgid "管理"
+msgstr "Manage"
+
+msgid "本地修改将备份到 user_data/workshop/backups。"
+msgstr "Local changes will be backed up to user_data/workshop/backups."
+
+msgid "安装完成。请在管理中查看源码，确认可信后再运行。"
+msgstr "Installed. Open Manage to review the source and confirm trust before running."
+
+msgid "取消信任"
+msgstr "Revoke trust"
+
+msgid "未能同步更新和撤销状态。{error}"
+msgstr "Could not sync updates and revocations. {error}"
+
+msgid "离线包将独立安装，无法同步更新和撤销状态。"
+msgstr "Offline packages install separately and cannot sync updates or revocations."
+
+msgid "查看并信任"
+msgstr "Review and trust"
+
+msgid "第 {page} 页，共 {total} 项"
+msgstr "Page {page} · {total} items"
+
+msgid "可更新"
+msgstr "Update available"
+
+msgid "更新"
+msgstr "Update"
+
+msgid "请在「创意工坊」的已安装列表中查看源码并信任此版本。"
+msgstr "Open Installed in the Workshop to review the source and trust this version."
+
+msgid "此版本已被撤销，请在「创意工坊」中更换版本。"
+msgstr "This version was revoked. Choose another in the Workshop."
+
+msgid "作品正在使用，请结束运行后重试。"
+msgstr "This work is in use. Stop it and try again."
+
+msgid "作品文件已更改，请重新查看源码后再确认信任。"
+msgstr "The files have changed. Review the source again before confirming trust."
+
+msgid "存在本地修改，请先确认保留备份。"
+msgstr "There are local changes. Confirm that you want to keep a backup first."
+
+msgid "请通过「创意工坊」导入此作品包后再使用。"
+msgstr "Import this package through the Workshop before using it."
+
+msgid "请在「创意工坊」中卸载此路线。"
+msgstr "Uninstall this route in the Workshop."
+
+msgid "包含飞行路段"
+msgstr "Includes flying"
+
+msgid "{segments} 段，约 {distance} 米"
+msgstr "{segments} segments, about {distance} m"
+
+msgid "从 ZIP 投稿"
+msgstr "Submit ZIP"
+
+msgid "新版本的作品类型必须与原作品一致。"
+msgstr "The new version must have the same type as the original work."
+
+msgid "本地文件摘要"
+msgstr "Local file digest"

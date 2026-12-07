@@ -81,6 +81,7 @@ def stage(areas, languages, build):
             region = new / directory.name
             region.mkdir()
             shutil.copy2(directory / "map.json", region / "map.json")
+            shutil.copy2(directory / "reference.jpg", region / "reference.jpg")
         build_reference_banks(build / "okap-vision.dll", areas[0][0].parent, new)
         (new / "lang").mkdir()
         for name in ("map_ui.json", "map_names.json"):

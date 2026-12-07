@@ -91,12 +91,13 @@ std::vector<ScreenshotBox> Gameplay::screenshotBoxes() const {
 }
 
 GameplayStep Gameplay::step(HWND owner, ScreenReader& screen, GameKeys& keys, const TaskSwitches& tasks,
-                            const TaskOptions& options, combat::CharacterLibrary* library, std::uint64_t now, bool rhythmOnly) {
+                            const TaskOptions& options, combat::CharacterLibrary* library, std::uint64_t now,
+                            bool rhythmOnly, bool extraCombatSignal) {
     GameplayStep result;
     releaseDue(keys,now);
     if(rhythmOnly && session_!=Session::idle && session_!=Session::rhythm) reset(keys);
     if (!rhythmOnly && tasks.combat && library && (session_ == Session::idle || session_ == Session::combat) && now >= combatAt_) {
-        const auto tick = combat_.step(screen, now, *library, screen.clientHeight() < 1080);
+        const auto tick = combat_.step(screen, now, *library, screen.clientHeight() < 1080, extraCombatSignal);
         combatAt_ = realtime::nowMs() + tick.nextMs;
         if (tick.error) result.error = tick.error;
         setSession(keys, tick.active ? Session::combat : Session::idle);

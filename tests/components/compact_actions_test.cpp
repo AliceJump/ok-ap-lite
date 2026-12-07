@@ -23,9 +23,10 @@ void gates() {
     const Mask text=bit(PackId::ocrCore)|bit(PackId::ocrMain)|bit(PackId::ocrRegex);
     for(int id:{kDialogId,kStarId,kPickupId,kSprintId,kComponentsRow,kGeneralRow,kExportLogsRow,kPanelPauseId,kPanelOverlayId})
         check(!row(id),"built-in action has an optional dependency");
-    for(int id:{kCombatId,kMinigameId,kCharactersRow,kAccountsRow,kScheduleRow,kImportRow,kTemplateShotRow,kTemplateEditorRow})
+    for(int id:{kCombatId,kMinigameId,kCharactersRow,kAccountsRow,kScheduleRow,kRoutesRow,kImportRow,kTemplateShotRow,kTemplateEditorRow})
         check(row(id)==r,"advanced action is not disabled in an empty installation");
     check(row(firstDailyId)==(r|v) && row(firstDailyId+jobs::commission-1)==(r|v|text),"one-time task dependencies");
+    check(row(firstDailyId+jobs::runRoute-1)==(r|v|text|bit(PackId::maps)),"runRoute map dependency");
     check(row(firstDailyId+jobs::teleport-1)==(r|v|text|bit(PackId::maps)),"teleport map dependency");
     state.runningOneTime=jobs::commission;
     check(!row(firstDailyId+jobs::commission-1),"active one-time task cannot be stopped");
@@ -33,7 +34,7 @@ void gates() {
     check(!field(OptionId::Green,1) && !field(OptionId::CollectMining,1) && field(OptionId::MiningRules,1)==(r|text),
           "base collection and optional text rules must be separate");
     check(field(OptionId::CollectNameFilter,1)==(r|text) && !field(OptionId::CollectNameFilter,0),"enable/disable OCR dependency");
-    check(field(OptionId::CharacterLibrary,1)==r && field(OptionId::AccountList,1)==r,"nested management commands");
+    check(field(OptionId::CharacterLibrary,1)==r && field(OptionId::AccountList,1)==r && field(OptionId::RouteManager,1)==r,"nested management commands");
     check(!field(OptionId::UiLanguage,0) && field(OptionId::UiLanguage,3)==bit(PackId::uiLocales) &&
           field(OptionId::UiLanguage,1)==(i18n::needsCatalog(1)?bit(PackId::uiLocales):0),"per-language choices");
     opts.collection.filterNames=true;
@@ -61,8 +62,10 @@ void executionDependencies() {
         check(forExecution(id,armed,o,common)==r,"background trigger would cancel an unrelated diagnostic");
     for(int id:{jobs::home,jobs::claim,jobs::navigation})
         check(forExecution(id,armed,o,korean)==(r|v),"regular navigation requires a text/map/locale package");
-    check(forJob(jobs::homeOrders,o,common)==(r|v|cn) && forJob(jobs::teleport,o,korean)==(r|v|ko|regex|maps),
-          "orders and map workflows use different text, map and regex resources");
+    check(forJob(jobs::homeOrders,o,common)==(r|v|cn) &&
+          forJob(jobs::runRoute,o,korean)==(r|v|ko|regex|maps) &&
+          forJob(jobs::teleport,o,korean)==(r|v|ko|regex|maps),
+          "orders, route and map workflows use different text, map and regex resources");
     for(auto method:{M::post,M::foregroundPost,M::pynput,M::pydirect,M::altClick}) {
         o.debug.method=method;
         const bool reads=method!=M::post && method!=M::foregroundPost;

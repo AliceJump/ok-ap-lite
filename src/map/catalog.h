@@ -30,6 +30,7 @@ struct Area {
     XY world(XY pixel) const;
     XY pixel(XY world) const;
     const Waypoint* waypoint(std::wstring_view nameOrId) const;
+    const Waypoint* waypoint(int id) const;
 };
 struct Position {
     int area{};
@@ -51,6 +52,9 @@ enum class Label {
     house,
     garden,
     square,
+    mount,
+    flying,
+    markerDistance,
     count
 };
 class Catalog {

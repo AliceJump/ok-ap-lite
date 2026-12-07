@@ -33,13 +33,13 @@ Mask forJob(int job,const TaskOptions& o,CollectionLanguage lang,std::optional<b
     if(!jobs::valid(job))return 0;
     Mask mask=runtime();
     // Frame navigation and the daily/shop indicators live in the vision pack.
-    if(job<=jobs::homeOrders || job==jobs::navigation || job==jobs::teleport)mask|=bit(PackId::vision);
-    if(job==jobs::teleport)mask|=bit(PackId::maps);
+    if(job<=jobs::runRoute || job==jobs::navigation || job==jobs::teleport)mask|=bit(PackId::vision);
+    if(job==jobs::runRoute || job==jobs::teleport)mask|=bit(PackId::maps);
     if(job==jobs::daily) {
         const bool commission=o.daily.multi && o.daily.independent ? plannedCommission.value_or(true) : o.daily.commission;
         // Account login compares normalized names and masked digits without PCRE.
         if(o.daily.multi || commission)mask|=ocr(lang,commission);
-    }else if(job==jobs::commission || job==jobs::teleport)mask|=ocr(lang,true);
+    }else if(job==jobs::commission || job==jobs::runRoute || job==jobs::teleport)mask|=ocr(lang,true);
     else if(job==jobs::homeOrders || (job==jobs::interaction &&
             o.debug.method!=diagnostics::Method::post && o.debug.method!=diagnostics::Method::foregroundPost))
         mask|=ocr(lang,false);
@@ -70,7 +70,7 @@ Mask forField(OptionId id,int value,const TaskOptions& o,CollectionLanguage lang
         case OptionId::Jenga:case OptionId::JengaLead:case OptionId::JengaFall:case OptionId::JengaDrift:
         case OptionId::UidBlur:case OptionId::UidAlgorithm:case OptionId::UidInterval:return runtime()|bit(PackId::vision);
         case OptionId::Rhythm:case OptionId::Treasure:return runtime();
-        case OptionId::CharacterLibrary:case OptionId::AccountList:case OptionId::AccountOverrides:return runtime();
+        case OptionId::CharacterLibrary:case OptionId::AccountList:case OptionId::AccountOverrides:case OptionId::RouteManager:return runtime();
         case OptionId::Language:
             // Automatic detection selects CN or JP; both use the common model.
             if(collection::nameProtectionRequested(o.collection))
@@ -89,13 +89,14 @@ Mask forField(OptionId id,int value,const TaskOptions& o,CollectionLanguage lang
         case TaskGroup::daily:case TaskGroup::claim:case TaskGroup::debugNavigation:return runtime()|bit(PackId::vision);
         case TaskGroup::commission:return forJob(jobs::commission,o,lang);
         case TaskGroup::homeOrders:return forJob(jobs::homeOrders,o,lang);
+        case TaskGroup::runRoute:return forJob(jobs::runRoute,o,lang);
         case TaskGroup::debugTeleport:return forJob(jobs::teleport,o,lang);
         default:return 0;
     }
 }
 Mask forManagement(int id,CollectionLanguage language) {
     switch(id) {
-        case kCharactersRow:case kAccountsRow:case kScheduleRow:case kImportRow:case kTemplateShotRow:case kTemplateEditorRow:
+        case kCharactersRow:case kAccountsRow:case kScheduleRow:case kRoutesRow:case kImportRow:case kTemplateShotRow:case kTemplateEditorRow:
             return runtime();
         case kFullOcrRow:return runtime()|ocr(language,false);
         default:return 0;

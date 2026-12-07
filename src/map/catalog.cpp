@@ -100,6 +100,12 @@ const Waypoint* Area::waypoint(std::wstring_view nameOrId) const {
         }
     return found;
 }
+const Waypoint* Area::waypoint(int id) const {
+    for (const auto& p : points)
+        if (p.id == id)
+            return &p;
+    return nullptr;
+}
 bool Catalog::load(const std::filesystem::path& root, const std::vector<std::wstring>& registered) {
     try {
         const auto translations = readJson(root / L"lang" / L"map_names.json");
@@ -107,7 +113,8 @@ bool Catalog::load(const std::filesystem::path& root, const std::vector<std::wst
         Catalog next;
         constexpr const wchar_t* keys[] = {L"region_title", L"world_title", L"travel",     L"track",
                                            L"locked",       L"enter_home",  L"leave_home", L"ranch",
-                                           L"house",        L"garden",      L"square"};
+                                           L"house",        L"garden",      L"square",     L"mount",
+                                           L"flying",       L"marker_distance"};
         static_assert(std::size(keys) == static_cast<std::size_t>(Label::count));
         for (unsigned i = 0; i < std::size(keys); ++i) {
             auto& expression = next.patterns_[i];

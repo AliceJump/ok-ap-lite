@@ -16,7 +16,10 @@ struct Value {
     static Value array();
     static Value text(std::wstring s);
     static Value boolean(bool b);
+    static Value number(std::wstring s);
     const Value* at(std::wstring_view key) const;
+    bool operator==(const Value& other) const;
+    bool operator!=(const Value& other) const { return !(*this == other); }
 };
 bool parse(std::wstring_view text, Value& value);
 // Preserve a single root member's child-key order when a migration depends on
@@ -25,4 +28,5 @@ bool parse(std::wstring_view text, Value& value, std::wstring_view orderedMember
            std::vector<std::wstring>* keys);
 std::wstring quote(std::wstring_view value);
 std::wstring stringify(const Value& value);
+std::wstring stringifyCompact(const Value& value);
 } // namespace lite::daily::json

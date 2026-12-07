@@ -25,6 +25,15 @@ Value Value::boolean(bool b) {
     v.scalar = b ? L"true" : L"false";
     return v;
 }
+Value Value::number(std::wstring s) {
+    Value v;
+    v.type = Type::number;
+    v.scalar = std::move(s);
+    return v;
+}
+bool Value::operator==(const Value& other) const {
+    return type == other.type && scalar == other.scalar && members == other.members && values == other.values;
+}
 const Value* Value::at(std::wstring_view key) const {
     if (type != Type::object)
         return nullptr;
@@ -194,7 +203,7 @@ struct Parser {
         return number(out.scalar);
     }
 };
-void format(const Value& v, std::wstring& out, unsigned depth) {
+void format(const Value& v, std::wstring& out, unsigned depth, bool compact) {
     using T = Value::Type;
     switch (v.type) {
     case T::null:
@@ -218,13 +227,15 @@ void format(const Value& v, std::wstring& out, unsigned depth) {
         if (any)
             out += L',';
         any = true;
-        out += L'\n';
-        out.append((depth + 1) * 2, L' ');
+        if (!compact) {
+            out += L'\n';
+            out.append((depth + 1) * 2, L' ');
+        }
         if (key) {
             out += quote(*key);
-            out += L": ";
+            out += compact ? L":" : L": ";
         }
-        format(a, out, depth + 1);
+        format(a, out, depth + 1, compact);
     };
     if (obj) {
         for (const auto& pair : v.members)
@@ -232,7 +243,7 @@ void format(const Value& v, std::wstring& out, unsigned depth) {
     } else
         for (const auto& a : v.values)
             item(a, nullptr);
-    if (any) {
+    if (any && !compact) {
         out += L'\n';
         out.append(depth * 2, L' ');
     }
@@ -272,7 +283,12 @@ std::wstring quote(std::wstring_view s) {
 }
 std::wstring stringify(const Value& value) {
     std::wstring out;
-    format(value, out, 0);
+    format(value, out, 0, false);
     return out + L'\n';
+}
+std::wstring stringifyCompact(const Value& value) {
+    std::wstring out;
+    format(value, out, 0, true);
+    return out;
 }
 } // namespace lite::daily::json

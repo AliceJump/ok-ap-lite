@@ -8,7 +8,7 @@ Tick Session::advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLangu
     waitingSince_.reset();
     // Screenshots, the Qt account-switch marker and treasure-band diagnostics
     // use the base detectors. The three OCR input methods request OCR directly.
-    if ((job_<=jobs::homeOrders || job_==jobs::navigation || job_==jobs::teleport) && !vision_.load()) return {Status::failed,{},0,L"无法加载日常识别模块"};
+    if ((job_<=jobs::runRoute || job_==jobs::navigation || job_==jobs::teleport) && !vision_.load()) return {Status::failed,{},0,L"无法加载日常识别模块"};
     Reader* source=&screen;
     if(job_==jobs::interaction){
         if(!interactionStarted_)interactionStarted_=elapsed_;
@@ -64,12 +64,63 @@ Tick Session::advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLangu
     }
 }
 
+void Session::configureRoute(route::RouteRequest request) {
+    pendingRoute_ = std::move(request);
+    routeRunner_.reset();
+}
+void Session::notifyRouteControl() {
+    if (routeRunner_)
+        routeRunner_->notifyControl();
+}
+bool Session::isRecordingRoute() const {
+    if (routeRunner_)
+        return routeRunner_->isRecording();
+    return pendingRoute_ && (pendingRoute_->mode == route::RouteRequest::Mode::createRoute ||
+                             pendingRoute_->mode == route::RouteRequest::Mode::editSegment);
+}
+bool Session::routeFinished() const { return routeRunner_ && routeRunner_->isFinished(); }
+
+Tick Session::advanceRoute(HWND owner, HWND target, ScreenReader& screen, GameKeys& keys, Gameplay& gameplay,
+                           GameOcr& ocr, CollectionLanguage language, const TaskOptions& options,
+                           combat::CharacterLibrary& library, std::uint64_t now) {
+    activeTime(now);
+    waitingSince_.reset();
+    if (!vision_.load())
+        return {Status::failed, {}, 0, L"无法加载日常识别模块"};
+    const auto image = screen.read({0, 0, 1920, 1080});
+    if (!image) {
+        missingFrame();
+        return {Status::running, {}, 100, L"等候游戏画面"};
+    }
+    NativeFrame frame(vision_, ocr, language, image, &screen);
+    if (!routeRunner_) {
+        routeRunner_ = std::make_unique<route::RouteRunner>();
+        routeRunner_->start(pendingRoute_ ? std::move(*pendingRoute_) : route::RouteRequest{});
+        pendingRoute_.reset();
+    }
+    return routeRunner_->step(target, frame, navigation_, keys, screen, gameplay, owner, options, library, now,
+                              elapsed_);
+}
+
+void Session::suspendRoute(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, std::uint64_t now) {
+    if (routeRunner_)
+        routeRunner_->suspend(keys, screen, gameplay);
+    suspend(now);
+}
+
+void Session::cancelRoute(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay) {
+    if (routeRunner_)
+        routeRunner_->cancel(keys, screen, gameplay);
+    cancel();
+}
+
 void Session::acknowledge(bool sent) {
     if (job_==1) runner_.acknowledge(sent);
     if (job_==jobs::home) home_.acknowledge(sent);
     if (job_==jobs::claim) claim_.acknowledge(sent);
     if (orders_) orders_->acknowledge(sent);
     if (teleport_) teleport_->acknowledge(sent);
+    if (routeRunner_) routeRunner_->acknowledge(sent);
     if (diagnostic_) diagnostic_->acknowledge(sent);
 }
 void Session::cancel() {

@@ -1,0 +1,52 @@
+source	en	ja	ko	es	zh-TW
+运行路线	Run Route	ルート実行	경로 실행	Ejecutar ruta	運行路線
+按队列顺序运行已保存的路线。	Run saved routes in queue order.	保存したルートをキュー順に実行します。	저장된 경로를 대기열 순서대로 실행합니다.	Ejecuta las rutas guardadas en orden de cola.	按佇列順序運行已儲存的路線。
+路线管理	Route Manager	ルート管理	경로 관리	Gestor de rutas	路線管理
+录制、编辑、预览路线并管理路线队列与方案。	Record, edit, preview routes and manage queues and plans.	ルートの記録・編集・プレビューとキュー/プランを管理します。	경로를 녹화·편집·미리보기하고 대기열과 플랜을 관리합니다.	Graba, edita y previsualiza rutas y gestiona colas y planes.	錄製、編輯、預覽路線並管理路線佇列與方案。
+循环运行	Repeat Queue	ループ実行	반복 실행	Repetir cola	循環運行
+按队列顺序重复运行已选择的路线。	Repeat the queued routes in order.	キュー内のルートを順番に繰り返し実行します。	대기열의 경로를 순서대로 반복 실행합니다.	Repite en orden las rutas de la cola.	按佇列順序重複運行已選擇的路線。
+打开路线管理窗口，录制路线或编辑路线队列与方案。	Open Route Manager to record routes or edit queues and plans.	ルート管理ウィンドウを開き、記録やキュー・プラン編集を行います。	경로 관리 창을 열어 경로를 녹화하거나 대기열 및 플랜을 편집합니다.	Abre el Gestor de rutas para grabar rutas o editar colas y planes.	打開路線管理視窗，錄製路線或編輯路線佇列與方案。
+开始运行路线	Starting route run	ルート実行を開始しました	경로 실행 시작	Iniciando ejecución de ruta	開始運行路線
+请先在路线管理中添加路线到队列。	Add at least one route to the queue in Route Manager first.	先にルート管理でキューにルートを追加してください。	먼저 경로 관리에서 대기열에 경로를 추가하세요.	Añade primero una ruta a la cola en el Gestor de rutas.	請先在路線管理中加入路線到佇列。
+无法打开路线管理窗口	Unable to open Route Manager window	ルート管理ウィンドウを開けません	경로 관리 창을 열 수 없습니다	No se pudo abrir el Gestor de rutas	無法打開路線管理視窗
+已取消录制	Recording cancelled	記録をキャンセルしました	녹화가 취소되었습니다	Grabación cancelada	已取消錄製
+路线任务已结束	Route task finished	ルートタスクが終了しました	경로 작업이 종료되었습니다	Tarea de ruta finalizada	路線任務已結束
+路线列表	Routes	ルート一覧	경로 목록	Lista de rutas	路線列表
+新建路线	New Route	新規ルート	새 경로	Nueva ruta	新建路線
+运行此路线	Run Route	このルートを実行	이 경로 실행	Ejecutar esta ruta	運行此路線
+打开目录	Open Folder	フォルダを開く	폴더 열기	Abrir carpeta	打開目錄
+删除路线	Delete Route	ルートを削除	경로 삭제	Eliminar ruta	刪除路線
+路线名称	Route Name	ルート名	경로 이름	Nombre de ruta	路線名稱
+路线类型	Route Type	ルート種別	경로 유형	Tipo de ruta	路線類型
+开始录制	Start Recording	記録開始	녹화 시작	Iniciar grabación	開始錄製
+当前类型	Current Type	現在の種別	현재 유형	Tipo actual	當前類型
+起点	Origin	起点	출발지	Origen	起點
+起点：未选择路线	Origin: No route selected	起点：ルート未選択	출발지: 선택된 경로 없음	Origen: sin ruta seleccionada	起點：未選擇路線
+起点：未能加载路线	Origin: Failed to load route	起点：ルート読み込み失敗	출발지: 경로 로드 실패	Origen: error al cargar la ruta	起點：未能載入路線
+路段列表	Segments	区間リスト	구간 목록	Segmentos	路段列表
+追加路段	Append Segment	区間を追加	구간 추가	Añadir segmento	追加路段
+重录选中段	Redo Segment	選択区間を再記録	선택 구간 재녹화	Regrabar segmento	重錄選中段
+预览选中段	Preview Segment	選択区間をプレビュー	선택 구간 미리보기	Previsualizar segmento	預覽選中段
+保存录制	Save Recording	記録を保存	녹화 저장	Guardar grabación	儲存錄製
+取消录制	Cancel Recording	記録を中止	녹화 취소	Cancelar grabación	取消錄製
+运行队列	Run Queue	実行キュー	실행 대기열	Cola de ejecución	運行佇列
+加入队列	Add to Queue	キューに追加	대기열에 추가	Añadir a la cola	加入佇列
+路线方案	Route Plans	ルートプラン	경로 플랜	Planes de ruta	路線方案
+加载方案	Load Plan	プラン読込	플랜 불러오기	Cargar plan	載入方案
+删除方案	Delete Plan	プラン削除	플랜 삭제	Eliminar plan	刪除方案
+保存方案	Save Plan	プラン保存	플랜 저장	Guardar plan	儲存方案
+保存路线队列设置失败	Failed to save route queue settings.	ルートキュー設定の保存に失敗しました。	경로 대기열 설정 저장에 실패했습니다.	Error al guardar la cola de rutas.	儲存路線佇列設定失敗
+已刷新路线列表。	Route list refreshed.	ルート一覧を更新しました。	경로 목록을 새로 고쳤습니다.	Lista de rutas actualizada.	已重新整理路線列表。
+请输入路线名称。	Enter a route name.	ルート名を入力してください。	경로 이름을 입력하세요.	Introduce un nombre de ruta.	請輸入路線名稱。
+已更新路线类型。	Route type updated.	ルート種別を更新しました。	경로 유형이 업데이트되었습니다.	Tipo de ruta actualizado.	已更新路線類型。
+确认删除路线「{0}」？文件将移入回收站。	Delete route "{0}"? Its folder will be moved to the Recycle Bin.	ルート「{0}」を削除しますか？フォルダはごみ箱に移動されます。	경로 "{0}"을(를) 삭제하시겠습니까? 폴더가 휴지통으로 이동됩니다.	¿Eliminar la ruta "{0}"? Su carpeta se enviará a la Papelera.	確認刪除路線「{0}」？檔案將移入資源回收筒。
+已删除所选路线。	Selected route deleted.	選択したルートを削除しました。	선택한 경로를 삭제했습니다.	Ruta seleccionada eliminada.	已刪除所選路線。
+正在结束并保存录制...	Finishing and saving recording...	記録を終了して保存しています...	녹화를 마치고 저장하는 중...	Finalizando y guardando la grabación...	正在結束並儲存錄製...
+已加载方案「{0}」。	Loaded plan "{0}".	プラン「{0}」を読み込みました。	플랜 "{0}"을(를) 불러왔습니다.	Plan "{0}" cargado.	已載入方案「{0}」。
+请输入方案名称。	Enter a plan name.	プラン名を入力してください。	플랜 이름을 입력하세요.	Introduce un nombre de plan.	請輸入方案名稱。
+方案「{0}」已存在，是否覆盖？	Plan "{0}" already exists. Overwrite it?	プラン「{0}」は既に存在します。上書きしますか？	플랜 "{0}"이(가) 이미 있습니다. 덮어쓰시겠습니까?	El plan "{0}" ya existe. ¿Sobrescribirlo?	方案「{0}」已存在，是否覆蓋？
+已保存方案「{0}」。	Saved plan "{0}".	プラン「{0}」を保存しました。	플랜 "{0}"을(를) 저장했습니다.	Plan "{0}" guardado.	已儲存方案「{0}」。
+确认删除方案「{0}」？	Delete plan "{0}"?	プラン「{0}」を削除しますか？	플랜 "{0}"을(를) 삭제하시겠습니까?	¿Eliminar el plan "{0}"?	確認刪除方案「{0}」？
+已删除方案「{0}」。	Deleted plan "{0}".	プラン「{0}」を削除しました。	플랜 "{0}"을(를) 삭제했습니다.	Plan "{0}" eliminado.	已刪除方案「{0}」。
+刷闪	Shiny Hunt	色違い厳選	이로치 사냥	Caza variocolor	刷閃
+单次导航	Walk Route	通常ルート	일반 경로	Ruta normal	單次導航

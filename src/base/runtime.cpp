@@ -64,7 +64,7 @@ bool releaseWindowClasses(HINSTANCE instance) {
     // the EXE would otherwise keep using the starter's WNDPROC after the in-process handoff.
     for (const wchar_t* name : {L"OkApLiteOverlay", L"OkApTaskFlyout", L"OkApTaskOptions", L"OkApTaskChoices", L"OkApTaskChoiceGroup", L"OkApMenuTip",
                                 L"OkApTrayGuide", L"OkApGameHud", L"OkApGameEditor", L"OkApComponents", L"OkApDetectionOutlines",
-                                L"OkApUidPrivacyPatch"}) {
+                                L"OkApUidPrivacyPatch", L"OkApRouteManager"}) {
         WNDCLASSW previous{};
         if (GetClassInfoW(instance, name, &previous) && !UnregisterClassW(name, instance)) return false;
     }

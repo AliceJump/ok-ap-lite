@@ -27,11 +27,12 @@ constexpr TaskName oneTimeTasks[]{
     {3, L"CommissionDailyTask", {panel::dailyItems[2].name, L"Commission Daily", L"委託每日", L"依頼デイリー", L"의뢰 데일리", L"Encargo diario"}},
     {4, L"ClaimDailyTask", {panel::dailyItems[3].name, L"Daily Claim", L"デイリー報酬受け取り", L"일일 보상 수령", L"Recompensa diaria"}},
     {5, L"HomeOrderTask", {panel::dailyItems[4].name, L"Homestead orders", L"一鍵家園訂單", L"農園の注文を一括納品", L"홈 주문 일괄 납품", L"Pedidos del hogar", L"Home Orders"}},
-    {6, L"TestScreenshotTask", {panel::dailyItems[5].name, L"Screenshot Test", L"截圖測試", L"スクリーンショットテスト", L"스크린샷 테스트", L"Prueba de captura"}},
-    {7, L"TestInteractionTask", {panel::dailyItems[6].name, L"输入方式测试", L"Interaction Test", L"Input Test"}},
-    {8, L"TestTreasureBandTask", {panel::dailyItems[7].name, L"颜色带检测", L"Treasure Band Test", L"Lock Band Test"}},
-    {9, L"TestUINavigateTask", {panel::dailyItems[8].name, L"UI导航测试", L"UI Navigation Test"}},
-    {10, L"TestTeleportTask", {panel::dailyItems[9].name, L"Teleport Test", L"傳送測試", L"ワープテスト", L"순간이동 테스트", L"Prueba de teletransporte"}},
+    {6, L"RunRouteTask", {panel::dailyItems[5].name, L"Run Route", L"運行路線", L"ルート実行", L"경로 실행", L"Ejecutar ruta"}},
+    {7, L"TestScreenshotTask", {panel::dailyItems[6].name, L"Screenshot Test", L"截圖測試", L"スクリーンショットテスト", L"스크린샷 테스트", L"Prueba de captura"}},
+    {8, L"TestInteractionTask", {panel::dailyItems[7].name, L"输入方式测试", L"Interaction Test", L"Input Test"}},
+    {9, L"TestTreasureBandTask", {panel::dailyItems[8].name, L"颜色带检测", L"Treasure Band Test", L"Lock Band Test"}},
+    {10, L"TestUINavigateTask", {panel::dailyItems[9].name, L"UI导航测试", L"UI Navigation Test"}},
+    {11, L"TestTeleportTask", {panel::dailyItems[10].name, L"Teleport Test", L"傳送測試", L"ワープテスト", L"순간이동 테스트", L"Prueba de teletransporte"}},
 };
 static_assert(std::size(oneTimeTasks) == std::size(panel::dailyItems));
 

@@ -28,7 +28,8 @@ class Combat {
     ~Combat();
     Combat(const Combat&) = delete;
     Combat& operator=(const Combat&) = delete;
-    CombatStep step(Reader& reader, std::uint64_t now, CharacterLibrary& library, bool smallClient = false);
+    CombatStep step(Reader& reader, std::uint64_t now, CharacterLibrary& library, bool smallClient = false,
+                    bool extraBattleSignal = false);
     // Also drives deterministic simulation. On entry supply the recognized slots.
     CombatStep advance(const Observations& frame, std::uint64_t now, const std::array<Character, 3>& identities);
     void acknowledge(bool sent); // immediately after an emitted action

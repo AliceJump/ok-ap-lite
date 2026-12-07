@@ -605,7 +605,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
                 visibleSubmenu() == side,
             "editing a blacklist lost text or its side window");
     cycle(PanelPage::daily, L"日常");
-    require(GetDlgItem(root, firstDailyId + 4) && !GetDlgItem(root, 201) && !GetDlgItem(root, firstDailyId + 5),
+    require(GetDlgItem(root, firstDailyId + 5) && !GetDlgItem(root, 201) && !GetDlgItem(root, firstDailyId + 6),
             "production daily page mixed debug jobs or trigger tasks");
     SendDlgItemMessageW(root, firstDailyId+4, WM_KEYDOWN, VK_RIGHT, 0);
     side=visibleSubmenu();
@@ -653,7 +653,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     require(GetDlgItem(root, kCharactersRow) && GetDlgItem(root, kAccountsRow) && GetDlgItem(root, kGeneralRow) &&
                 !GetDlgItem(root, firstDailyId),
             "management content did not replace daily jobs");
-    for (int mgmtId : {kComponentsRow, kCharactersRow, kAccountsRow, kScheduleRow, kImportRow, kExportLogsRow, kGeneralRow}) {
+    for (int mgmtId : {kComponentsRow, kCharactersRow, kAccountsRow, kScheduleRow, kRoutesRow, kImportRow, kExportLogsRow, kGeneralRow}) {
         require(!rowHasLeftMark(root, requiredRow(root, mgmtId)),
                 "management row unexpectedly drew a checkbox or mark");
     }
@@ -699,7 +699,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     RECT headerBefore = windowBounds(header), fixed[4]{};
     for (int i = 0; i < 4; ++i)
         fixed[i] = windowBounds(footer[i]);
-    require(!IsWindowVisible(requiredRow(root, firstDailyId + 9)), "test viewport did not require body scrolling");
+    require(!IsWindowVisible(requiredRow(root, firstDailyId + 10)), "test viewport did not require body scrolling");
     SendMessageW(root, WM_VSCROLL, SB_BOTTOM, 0);
     permanent();
     RECT headerAfter = windowBounds(header);
@@ -708,11 +708,11 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
         auto r = windowBounds(footer[i]);
         require(EqualRect(&fixed[i], &r), "scroll moved permanent command");
     }
-    auto tail = windowBounds(requiredRow(root, firstDailyId + 9));
-    require(IsWindowVisible(requiredRow(root, firstDailyId + 9)) && tail.top >= headerAfter.bottom &&
+    auto tail = windowBounds(requiredRow(root, firstDailyId + 10));
+    require(IsWindowVisible(requiredRow(root, firstDailyId + 10)) && tail.top >= headerAfter.bottom &&
                 tail.bottom <= fixed[0].top,
             "last daily row is obscured by fixed controls");
-    SendDlgItemMessageW(root,firstDailyId+9,WM_KEYDOWN,VK_RIGHT,0);
+    SendDlgItemMessageW(root,firstDailyId+10,WM_KEYDOWN,VK_RIGHT,0);
     side=visibleSubmenu();
     sideClick(static_cast<int>(OptionId::TeleportPoint));
     const auto waypoints=optionChoices(OptionId::TeleportPoint);

@@ -22,7 +22,11 @@ struct Fan {
 enum class Element { fire, water, ice, wind, wood, earth, lightning, light, dark, count };
 using Marks = std::array<int, static_cast<int>(Element::count)>;
 
+inline constexpr int kBossBarWidth = 610;
+
 bool battleVisible(Reader& reader);
+bool onFootAttackVisible(Reader& reader);
+std::optional<int> bossHealthWidth(Reader& reader);
 std::array<double, 3> badgeContrasts(Reader& reader);
 TeamHud readTeam(Reader& reader);
 BossHud readBoss(Reader& reader);

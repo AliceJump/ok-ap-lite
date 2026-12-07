@@ -42,7 +42,7 @@ def build(output):
     shutil.copyfile(ROOT.parents[1] / "LICENSE", licenses / "ok-ap-lite.txt")
     (licenses / "SOURCES.txt").write_text(
         "The source gettext catalogs are from longer-sausage/ok-ap and its contributors.\n"
-        "https://github.com/longer-sausage/ok-ap/tree/be97f3f2f7f6dba55f2ac1d3f07091fa7f04f3ca/i18n\n"
+        "https://github.com/longer-sausage/ok-ap/tree/350cfa71e1650f2bb0df4f4179e0c1f63a8b8915/i18n\n"
         "The native interface strings and catalog builder are part of AliceJump/ok-ap-lite.\n"
         "https://github.com/AliceJump/ok-ap-lite\n"
         "Both projects distribute these materials under the GNU Affero General Public License v3.\n",

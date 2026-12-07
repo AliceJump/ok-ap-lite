@@ -571,7 +571,7 @@ void hotRemoval(Scenario& c, bool advanced) {
 }
 
 void cancelForwardedJob(Scenario& c) {
-    constexpr UINT statusMessage=WM_APP+91, prepareMessage=WM_APP+123;
+    constexpr UINT statusMessage=WM_APP+91, prepareMessage=WM_APP+125;
     const auto area=c.profile.parent_path()/L"hot-headless-client";
     const auto profile=area/L"profile", store=area/L"components";
     fs::create_directories(profile);
@@ -596,7 +596,7 @@ void cancelForwardedJob(Scenario& c) {
 
     // This is the public CLI. Do not issue a Run message from the test: the
     // client must obtain a serial from the existing tray and wait on that host.
-    Child cli(c.exe,L"--headless -t 6",c.name);
+    Child cli(c.exe,L"--headless -t 7",c.name);
     DWORD_PTR serial{};
     auto running=hosts.await([&](HWND w) {
         if(windowPid(w)!=tray.pi.dwProcessId || !Child::runtimeLoaded(tray.pi.dwProcessId))return false;
@@ -604,7 +604,7 @@ void cancelForwardedJob(Scenario& c) {
         // to identify the serial the client is waiting on, without scheduling work.
         for(DWORD_PTR n=1;n<=4;++n)if(commandResult(w,statusMessage,n)==0){serial=n;return true;}
         return false;
-    },"CLI failed to start a waiting task 6 on the original tray PID");
+    },"CLI failed to start a waiting task 7 on the original tray PID");
     const auto basic=static_cast<WPARAM>(-static_cast<INT_PTR>(lite::kStarId));
     check(cli.pi.dwProcessId!=tray.pi.dwProcessId && serial &&
           WaitForSingleObject(cli.pi.hProcess,200)==WAIT_TIMEOUT && commandResult(running,statusMessage,serial)==0 &&
@@ -636,7 +636,7 @@ void cancelForwardedJob(Scenario& c) {
           !Child::runtimeLoaded(windowPid(fresh)) && !FindWindowW(L"UnityWndClass",nullptr),
           "installing the runtime replayed a cancelled job without an explicit start");
     checkNativeState(fresh,initialPause);
-    std::printf("Forwarded --headless -t 6: serial %llu, CLI exit %lu; tray %lu -> %lu; no job replay after reinstall.\n",
+    std::printf("Forwarded --headless -t 7: serial %llu, CLI exit %lu; tray %lu -> %lu; no job replay after reinstall.\n",
                 static_cast<unsigned long long>(serial),result,tray.pi.dwProcessId,windowPid(fresh));
     check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.profile.c_str()) &&
           SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",c.store.c_str()),"restore original isolated profile");

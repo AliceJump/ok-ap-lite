@@ -71,13 +71,15 @@ $orderView = @('src/orders/observation.cpp','src/orders/image.cpp','src/orders/n
 $orderPlan = @('src/orders/planner.cpp','src/orders/workflow.cpp')
 $orderFiles = $orderView + $orderPlan + @('src/orders/workshop.cpp','src/orders/screen.cpp','src/orders/channel.cpp','src/orders/task.cpp')
 $mapFiles = @('src/map/catalog.cpp','src/map/labels.cpp','src/map/observation.cpp','src/map/teleport.cpp')
+$routeCoreFiles = @('src/route/store.cpp','src/route/scene_codec.cpp','src/route/kibo_hunt.cpp','src/route/vision_client.cpp','src/route/navigation.cpp','src/route/engine.cpp')
+$routeFiles = $routeCoreFiles + @('src/route/runtime_bridge.cpp','src/route/routes_window.cpp')
 $runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/tray_guide.cpp', 'src/theme_config.cpp',
         'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/account_flyout.cpp','src/schedule/flyout.cpp','src/combat/character_flyout.cpp',
         'src/management/bridge.cpp','src/management/provider.cpp','src/maintenance.cpp',
         'src/daily/controller.cpp','src/daily/gesture.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
         'src/command_line.cpp','src/components/cli.cpp','src/i18n/text.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
-        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles + $templateEditor + $orderFiles + $mapFiles
+        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles + $templateEditor + $orderFiles + $mapFiles + $routeFiles
 
 $productionInputs = @('src/main.cpp','src/base/runtime.cpp') + $runtimeFiles
 $productionInputs | Select-Object -Unique | Set-Content -LiteralPath (Join-Path $include 'runtime_sources.txt') -Encoding ascii
@@ -188,6 +190,9 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
         elseif ($Name -eq 'home_harvest_test') { & $binary (Join-Path $root 'tests/home/fixtures') }
         elseif ($Name -eq 'map_vision_test') { & $binary (Join-Path $out 'okap-vision.dll') (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
         elseif ($Name -eq 'map_teleport_test') { & $binary (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
+        elseif ($Name -eq 'route_store_test') { & $binary (Join-Path $root 'assets/map') }
+        elseif ($Name -eq 'route_vision_test') { & $binary (Join-Path $out 'okap-vision.dll') (Join-Path $root 'assets/map') (Join-Path $root 'tests/route/fixtures') }
+        elseif ($Name -eq 'route_engine_test' -or $Name -eq 'route_integration_test') { & $binary (Join-Path $root 'assets/map') }
         elseif ($Name -eq 'rhythm_test') { & $binary (Join-Path $root 'tests/rhythm/fixtures') }
         elseif ($Name -in @('combat_hud_test','combat_test','character_flyout_test')) { & $binary (Join-Path $root 'tests/combat/fixtures') }
         elseif ($Name -eq 'commission_test') { & $binary (Join-Path $root 'tests/commission/fixtures') }
@@ -247,6 +252,10 @@ try {
         Build-Target 'map_gesture_test' @('src/daily/gesture.cpp','tests/map/gesture_test.cpp') @()
         Build-Target 'map_vision_test' ($mapDataTests + @('src/map/catalog.cpp','tests/map/vision_test.cpp')) @('user32','gdi32')
         Build-Target 'map_teleport_test' ($mapFiles + $dailyTests + $mapDataTests + @('src/orders/names.cpp','src/jenga/vision_module.cpp','tests/map/teleport_test.cpp')) @('user32','gdi32','gdiplus')
+        Build-Target 'route_store_test' ($mapDataTests + @('src/route/store.cpp','src/route/scene_codec.cpp','src/map/catalog.cpp','tests/route/store_test.cpp')) @('user32','gdi32')
+        Build-Target 'route_vision_test' ($routeCoreFiles + $mapDataTests + @('src/map/catalog.cpp','src/combat/hud.cpp','src/jenga/vision_module.cpp','tests/route/vision_test.cpp')) @('user32','gdi32','gdiplus')
+        Build-Target 'route_engine_test' ($routeCoreFiles + $mapDataTests + @('src/map/catalog.cpp','src/combat/hud.cpp','src/jenga/vision_module.cpp','tests/route/engine_test.cpp')) @('user32','gdi32')
+        Build-Target 'route_integration_test' ($runtimeFiles + 'tests/route/integration_test.cpp') @('user32','gdi32','imm32','shell32') -RuntimeObjects
         Build-Target 'home_harvest_test' ($dailyTests + $frameTests + $runnerFiles + 'tests/home/harvest_test.cpp') @('user32','gdi32','gdiplus')
         Build-Target 'orders_planner_test' @('src/orders/planner.cpp','tests/orders/planner_test.cpp') @()
         Build-Target 'orders_workflow_test' ($orderPlan + 'tests/orders/workflow_test.cpp') @()

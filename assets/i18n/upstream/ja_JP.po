@@ -215,6 +215,66 @@ msgstr "回収ブラックリスト"
 msgid "用换行、逗号或顿号分隔正则表达式。名称匹配任一规则时跳过。规则无效或名称识别不清时跳过当前目标。"
 msgstr "正規表現を改行、カンマ、または読点で区切ります。名前がいずれかの式に一致した場合、式が無効な場合、または名前を読み取れない場合は、対象をスキップします。"
 
+#: src/gui/combat_tab.py
+msgid "战斗方案"
+msgstr "戦闘プラン"
+
+#: src/combat/meta.py
+msgid "默认战斗方案"
+msgstr "既定の戦闘プラン"
+
+#: src/gui/combat_tab.py
+msgid "刷新"
+msgstr "更新"
+
+#: src/gui/combat_tab.py
+msgid "打开方案目录"
+msgstr "プランフォルダーを開く"
+
+#: src/gui/combat_tab.py
+msgid "自动战斗、委托每日和刷闪共用此方案，切换后从下一场战斗生效。"
+msgstr "自動戦闘、依頼デイリー、色違い周回で共通のプランを使用します。変更は次の戦闘から反映されます。"
+
+#: src/gui/combat_tab.py
+msgid "查看所选方案和入战时会执行其 meta.py，请只选择可信方案。"
+msgstr "選択したプランの表示時と戦闘開始時に meta.py が実行されます。信頼できるプランのみ選択してください。"
+
+#: src/gui/combat_tab.py
+msgid "所需角色"
+msgstr "必要なキャラクター"
+
+#: src/gui/combat_tab.py
+msgid "此方案不限角色。"
+msgstr "このプランはどのキャラクターでも使用できます。"
+
+#: src/gui/combat_tab.py
+msgid "缺少头像模板"
+msgstr "アイコンのテンプレートがありません"
+
+#: src/gui/combat_tab.py
+msgid "已绑定头像模板"
+msgstr "アイコン登録済み"
+
+#: src/gui/combat_tab.py
+msgid "缺少可用的头像模板。请在「角色管理」中截图并绑定对应角色。"
+msgstr "使用できるアイコンのテンプレートが不足しています。「キャラクター管理」で撮影し、該当するキャラクターに紐付けてください。"
+
+#: src/gui/combat_tab.py
+msgid "无法打开方案目录。"
+msgstr "プランフォルダーを開けません。"
+
+#: src/gui/combat_tab.py src/combat/combat.py
+msgid "加载战斗方案失败。{error}"
+msgstr "戦闘プランを読み込めませんでした。{error}"
+
+#: src/combat/combat.py
+msgid "队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。"
+msgstr "チームの3人全員が「デフォルト」のため、タスクを停止しました。「キャラクター管理」でスクリーンショットを撮り、少なくとも1人のキャラクターをアイコンに割り当ててから、もう一度お試しください。"
+
+#: src/gui/combat_tab.py
+msgid "切换战斗方案失败。{error}"
+msgstr "戦闘プランを切り替えられませんでした。{error}"
+
 #: src/gui/character_tab.py
 msgid "角色管理"
 msgstr "キャラクター管理"
@@ -512,6 +572,10 @@ msgid "急炽之御"
 msgstr "急熾の守り"
 
 #: src/tasks/onetime/commission_daily_task.py
+msgid "请先解锁该关的自动战斗。出现开箱弹窗时，按当前体力选择可领取的最高倍数，最多 3 倍。"
+msgstr "先にこのステージの自動戦闘を解放してください。宝箱の受け取り画面では、現在のスタミナで選べる最大倍率（最大3倍）で報酬を受け取ります。"
+
+#: src/tasks/onetime/commission_daily_task.py
 msgid "使用游戏内自动战斗"
 msgstr "ゲーム内の自動戦闘を使用"
 
@@ -567,10 +631,593 @@ msgstr "「{point}」への到着を確認できませんでした。"
 msgid "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
 msgstr "「{point}」に到着しました。現在のマップは{area}、X={x:.2f}、Z={z:.2f}、向きは{heading:.0f}°です。"
 
-#: src/combat/combat.py
-msgid "队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。"
-msgstr "チームの3人全員が「デフォルト」のため、タスクを停止しました。「キャラクター管理」でスクリーンショットを撮り、少なくとも1人のキャラクターをアイコンに割り当ててから、もう一度お試しください。"
+msgid "按队列顺序运行已录制的路线，同一条路线可以多次添加。"
+msgstr "記録したルートを上から順に実行します。同じルートを複数回追加できます。"
 
-#: src/tasks/onetime/commission_daily_task.py
-msgid "请先解锁该关的自动战斗。出现开箱弹窗时，按当前体力选择可领取的最高倍数，最多 3 倍。"
-msgstr "先にこのステージの自動戦闘を解放してください。宝箱の受け取り画面では、現在のスタミナで選べる最大倍率（最大3倍）で報酬を受け取ります。"
+msgid "路线队列"
+msgstr "ルートの実行順"
+
+msgid "循环运行"
+msgstr "繰り返し実行"
+
+msgid "全部路线完成后，从第一条重新开始。"
+msgstr "すべてのルートが完了したら、最初のルートから再開します。"
+
+msgid "新增"
+msgstr "追加"
+
+msgid "保存方案"
+msgstr "プランを保存"
+
+msgid "读取方案"
+msgstr "プランを読み込む"
+
+msgid "方案名称"
+msgstr "プラン名"
+
+msgid "输入新方案名称，或选择要覆盖的方案。"
+msgstr "新しいプラン名を入力するか、上書きするプランを選択してください。"
+
+msgid "读取后将替换当前路线队列和循环设置。"
+msgstr "読み込むと、現在のルートの実行順と繰り返し設定が置き換わります。"
+
+msgid "尚未保存路线方案。"
+msgstr "保存済みのルートプランはありません。"
+
+msgid "覆盖已有方案「{name}」？"
+msgstr "保存済みのプラン「{name}」を上書きしますか？"
+
+msgid "覆盖"
+msgstr "上書き"
+
+msgid "已保存方案「{name}」。"
+msgstr "プラン「{name}」を保存しました。"
+
+msgid "已读取方案「{name}」。"
+msgstr "プラン「{name}」を読み込みました。"
+
+msgid "路线方案格式有误，请检查 {path}。"
+msgstr "ルートプランの形式が正しくありません。{path} を確認してください。"
+
+msgid "无法访问路线方案。{error}"
+msgstr "ルートプランにアクセスできません。{error}"
+
+msgid "上移"
+msgstr "上へ移動"
+
+msgid "下移"
+msgstr "下へ移動"
+
+msgid "移除"
+msgstr "リストから外す"
+
+msgid "不可用 · {route}"
+msgstr "利用不可 · {route}"
+
+msgid "轮次"
+msgstr "周回"
+
+msgid "请为队列第 {number} 项选择路线。"
+msgstr "リストの {number} 番目のルートを選択してください。"
+
+msgid "无法加载队列第 {number} 项「{route}」。{error}"
+msgstr "リストの {number} 番目のルート「{route}」を読み込めません。{error}"
+
+msgid "仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"
+msgstr "選択したルートを1回実行します。複数のルートや繰り返しは「ルートを実行」タスクで設定してください。"
+
+msgid "选择路线"
+msgstr "ルートを選択"
+
+msgid "路线管理"
+msgstr "ルート管理"
+
+msgid "路线"
+msgstr "ルート"
+
+msgid "路线类型"
+msgstr "ルートの種類"
+
+msgid "刷闪"
+msgstr "色違い周回"
+
+msgid "运行路线"
+msgstr "ルートを実行"
+
+msgid "停止路线"
+msgstr "ルートを停止"
+
+msgid "无法加载 {path}。请检查路线配置。{error}"
+msgstr "{path} を読み込めませんでした。ルート設定を確認してください。{error}"
+
+msgid "打开路线目录"
+msgstr "ルートのフォルダーを開く"
+
+msgid "录制、回放和运行会执行路线目录中的 meta.py，请仅使用可信路线。"
+msgstr "記録・再生・実行時にルートフォルダー内の meta.py が実行されます。信頼できるルートのみ使用してください。"
+
+msgid "暂不支持此路线类型（{type}）"
+msgstr "未対応のルートの種類（{type}）"
+
+msgid "新建路线"
+msgstr "新規ルート"
+
+msgid "路线名称"
+msgstr "ルート名"
+
+msgid "初始传送点 · {name}"
+msgstr "開始転送地点 · {name}"
+
+msgid "途径点"
+msgstr "経由地"
+
+msgid "途径点 {number}（{x:.1f}, {z:.1f}）"
+msgstr "経由地 {number}（{x:.1f}, {z:.1f}）"
+
+msgid "录制下一段"
+msgstr "次の区間を記録"
+
+msgid "重录所选段"
+msgstr "選択区間を再記録"
+
+msgid "回放所选段"
+msgstr "選択区間を再生"
+
+msgid "结束并保存"
+msgstr "終了して保存"
+
+msgid "取消"
+msgstr "キャンセル"
+
+msgid "已取消。"
+msgstr "キャンセルしました。"
+
+msgid "已保存路线。"
+msgstr "ルートを保存しました。"
+
+msgid "已到达本段终点。"
+msgstr "区間の終点に到着しました。"
+
+msgid "正在读取初始传送点…"
+msgstr "開始転送地点を確認中…"
+
+msgid "正在确认起点并回放…"
+msgstr "始点を確認して再生中…"
+
+msgid "请先停止正在运行的任务。"
+msgstr "先に実行中のタスクを停止してください。"
+
+msgid "请站到一个已解锁的传送点旁，再新建路线。"
+msgstr "解放済みの転送地点のそばでルートを作成してください。"
+
+msgid "未能确认骑乘状态。"
+msgstr "騎乗状態を確認できませんでした。"
+
+msgid "无法确认本途径点已清空。"
+msgstr "この経由地の敵をすべて倒したか確認できませんでした。"
+
+msgid "请先录制至少一个途径点。"
+msgstr "先に経由地を1つ以上記録してください。"
+
+msgid "请先在路线管理中录制路线，再选择路线。"
+msgstr "ルート管理でルートを記録してから選択してください。"
+
+msgid "请前往所选路段的起点，并确认小地图地形可见。"
+msgstr "選択区間の始点に移動し、ミニマップの地形を表示してください。"
+
+msgid "无法确认位置或骑乘状态，请重新录制这一段。"
+msgstr "位置または騎乗状態を確認できません。この区間を再記録してください。"
+
+msgid "定位中断期间发生了位移，请重新录制这一段。"
+msgstr "測位が途切れた間に移動しています。区間を再記録してください。"
+
+msgid "游戏窗口已失去焦点。"
+msgstr "ゲームウィンドウのフォーカスが外れました。"
+
+msgid "小地图定位中断超过 3 秒，已停止移动。"
+msgstr "ミニマップで3秒以上位置を確認できなかったため、移動を停止しました。"
+
+msgid "连续 6 秒未能沿路线前进。当前位置（{x:.1f}, {z:.1f}），下一路点（{tx:.1f}, {tz:.1f}）。"
+msgstr "6秒間ルートに沿って進めませんでした。現在地は（{x:.1f}, {z:.1f}）、次の通過点は（{tx:.1f}, {tz:.1f}）です。"
+
+msgid "回放超时，未能到达路点（{x:.1f}, {z:.1f}）。"
+msgstr "再生がタイムアウトし、通過点（{x:.1f}, {z:.1f}）に到達できませんでした。"
+
+msgid "未能从小地图确认角色已停稳，已停止回放。"
+msgstr "ミニマップでキャラクターの停止を確認できなかったため、再生を停止しました。"
+
+msgid "停稳后的坐标（{x:.1f}, {z:.1f}）超出目标（{tx:.1f}, {tz:.1f}）的到达范围。"
+msgstr "停止位置（{x:.1f}, {z:.1f}）が目標（{tx:.1f}, {tz:.1f}）の到達範囲外です。"
+
+msgid "飞行高度或视角无法复核，已停止回放。"
+msgstr "飛行高度または視点を確認できないため再生を停止しました。"
+
+msgid "发现闪光奇波！已停止操作，请前往捕捉。"
+msgstr "色違いキボを発見！操作を停止しました。捕獲してください。"
+
+msgid "请先在游戏中站到起始传送点旁。"
+msgstr "ゲーム内で出発地点のワープポイントのそばに立ってください。"
+
+msgid "创建路线"
+msgstr "ルートを作成"
+
+msgid "删除路线"
+msgstr "ルートを削除"
+
+msgid "将「{name}」和已录制的全部路段移到回收站？"
+msgstr "「{name}」と記録済みのすべての区間をごみ箱に移動しますか？"
+
+msgid "删除路线失败。{error}"
+msgstr "ルートを削除できませんでした。{error}"
+
+msgid "已将「{name}」移到回收站。"
+msgstr "「{name}」をごみ箱に移動しました。"
+
+msgid "无法读取当前位置。请返回游戏主界面，站到起始传送点旁后重试。"
+msgstr "現在地を取得できませんでした。ゲームの操作画面に戻り、出発地点のワープポイントのそばで再度お試しください。"
+
+msgid "路线已创建，可点击「录制下一段」。"
+msgstr "ルートを作成しました。「次の区間を記録」から記録を開始できます。"
+
+msgid "正在确认录制起点…"
+msgstr "記録の開始地点を確認中…"
+
+msgid "站在起始传送点或上一点，点击「录制下一段」。保存时的角色坐标就是新终点。"
+msgstr "最初のワープ地点か直前の地点に立ち、「次の区間を記録」を押します。保存時のキャラクターの座標が新しい終点になります。"
+
+msgid "录制中，到达下一点后停稳，点击「结束并保存」。"
+msgstr "記録中です。次の地点で立ち止まり、「終了して保存」を押してください。"
+
+msgid "尚未离开起点，请移动到下一点后再保存。"
+msgstr "まだ開始地点にいます。次の地点まで移動してから保存してください。"
+
+msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
+msgstr "新しい終点が次の区間の始点から離れすぎているため、元の区間を残しました。次の区間の始点付近で記録を終了してください。"
+
+msgid "分享"
+msgstr "共有"
+
+msgid "下架作品"
+msgstr "公開を停止"
+
+msgid "作品详情"
+msgstr "作品の詳細"
+
+msgid "作品与版本历史"
+msgstr "作品とバージョン履歴"
+
+msgid "查看源码"
+msgstr "ソースを表示"
+
+msgid "下载 ZIP"
+msgstr "ZIP をダウンロード"
+
+msgid "安装"
+msgstr "インストール"
+
+msgid "评论"
+msgstr "コメント"
+
+msgid "评分"
+msgstr "評価"
+
+msgid "下架后无法下载，已安装的版本也会在同步后停用。"
+msgstr "公開を停止するとダウンロードできなくなり、インストール済みのバージョンも次回同期時に無効になります。"
+
+msgid "下一页"
+msgstr "次へ"
+
+msgid "上一页"
+msgstr "前へ"
+
+msgid "删除评论"
+msgstr "コメントを削除"
+
+msgid "写评论"
+msgstr "コメントを書く"
+
+msgid "举报"
+msgstr "通報"
+
+msgid "举报原因"
+msgstr "通報の理由"
+
+msgid "复制分享码"
+msgstr "共有コードをコピー"
+
+msgid "打开网页"
+msgstr "ウェブで開く"
+
+msgid "举报作品"
+msgstr "作品を通報"
+
+msgid "发布新版本"
+msgstr "新しいバージョンを投稿"
+
+msgid "取消点赞"
+msgstr "いいねを取り消す"
+
+msgid "点赞"
+msgstr "いいね"
+
+msgid "取消收藏"
+msgstr "お気に入りから削除"
+
+msgid "收藏"
+msgstr "お気に入りに追加"
+
+msgid "取消订阅"
+msgstr "登録を解除"
+
+msgid "订阅"
+msgstr "登録"
+
+msgid "举报评论"
+msgstr "コメントを通報"
+
+msgid "发表评论"
+msgstr "投稿"
+
+msgid "已复制分享码 {code}"
+msgstr "共有コード {code} をコピーしました"
+
+msgid "更新说明"
+msgstr "更新内容"
+
+msgid "审核说明"
+msgstr "審査コメント"
+
+msgid "已提交举报。"
+msgstr "通報を送信しました。"
+
+msgid "已导出到 {path}"
+msgstr "{path} に保存しました"
+
+msgid "使用 GitHub 登录"
+msgstr "GitHub でログイン"
+
+msgid "正在申请登录码…"
+msgstr "ログインコードを取得中…"
+
+msgid "打开浏览器"
+msgstr "ブラウザーを開く"
+
+msgid "在浏览器中使用 GitHub 登录，核对下方登录码后授权。"
+msgstr "ブラウザーで GitHub にログインし、下のコードと一致することを確認してから許可してください。"
+
+msgid "分享作品"
+msgstr "作品を共有"
+
+msgid "选择本地作品"
+msgstr "ローカル作品を選択"
+
+msgid "可选。路线默认生成地图预览。"
+msgstr "任意。ルートには地図のプレビューが自動生成されます。"
+
+msgid "本地作品"
+msgstr "ローカル作品"
+
+msgid "作品名称"
+msgstr "作品名"
+
+msgid "版本"
+msgstr "バージョン"
+
+msgid "标签（逗号分隔）"
+msgstr "タグ（カンマ区切り）"
+
+msgid "角色类名（逗号分隔）"
+msgstr "キャラクターのクラス名（カンマ区切り）"
+
+msgid "作品介绍"
+msgstr "作品の説明"
+
+msgid "封面"
+msgstr "カバー"
+
+msgid "导出 ZIP"
+msgstr "ZIP に書き出す"
+
+msgid "提交审核"
+msgstr "審査に提出"
+
+msgid "正在读取作品…"
+msgstr "作品を読み込み中…"
+
+msgid "选择封面"
+msgstr "カバーを選択"
+
+msgid "正在打包…"
+msgstr "パッケージを作成中…"
+
+msgid "确认投稿"
+msgstr "投稿の確認"
+
+msgid "正在上传…"
+msgstr "アップロード中…"
+
+msgid "登录码已过期，请重新登录。"
+msgstr "コードの有効期限が切れました。再度ログインしてください。"
+
+msgid "清除"
+msgstr "クリア"
+
+msgid "包中包含 meta.py 和配套文件，提交前请核对文件列表。所有版本都需审核。"
+msgstr "パッケージには meta.py と関連ファイルが含まれます。投稿前に一覧を確認してください。すべてのバージョンが審査対象です。"
+
+msgid "操作失败。{error}"
+msgstr "操作に失敗しました。{error}"
+
+msgid "此作品会在本机执行 Python 代码。请检查源码，仅在信任作者和当前内容时授权。"
+msgstr "この作品はお使いの PC で Python コードを実行します。ソースを確認し、作者と現在の内容を信頼できる場合のみ許可してください。"
+
+msgid "信任此版本"
+msgstr "このバージョンを信頼"
+
+msgid "关闭"
+msgstr "閉じる"
+
+msgid "已提交审核，分享码 {code} 已复制。"
+msgstr "審査に提出し、共有コード {code} をコピーしました。"
+
+msgid "投稿文件（{count} 个）"
+msgstr "投稿ファイル（{count} 件）"
+
+msgid "审核通过后，所有人都可以下载这些文件。请确认其中没有隐私信息。"
+msgstr "審査を通過すると、誰でもこれらのファイルをダウンロードできます。個人情報が含まれていないことをご確認ください。"
+
+msgid "创意工坊"
+msgstr "ワークショップ"
+
+msgid "正在安装…"
+msgstr "インストール中…"
+
+msgid "回退版本"
+msgstr "以前の版に戻す"
+
+msgid "卸载"
+msgstr "アンインストール"
+
+msgid "待审核"
+msgstr "審査待ち"
+
+msgid "已发布"
+msgstr "公開中"
+
+msgid "未通过"
+msgstr "却下"
+
+msgid "已撤销"
+msgstr "取り消し済み"
+
+msgid "已下架"
+msgstr "公開停止"
+
+msgid "全部类型"
+msgstr "すべての種類"
+
+msgid "作品名、作者、标签或分享码 AP-123"
+msgstr "作品名、作者、タグ、共有コード AP-123"
+
+msgid "精确标签"
+msgstr "タグの完全一致"
+
+msgid "将删除本地文件。若正在使用此战斗方案，将恢复内置方案。"
+msgstr "ローカルファイルを削除します。この戦闘プランを選択中の場合は内蔵プランに戻ります。"
+
+msgid "将替换当前文件。安装后需重新查看源码并信任。"
+msgstr "現在のファイルを置き換えます。インストール後にもう一度ソースを確認し、信頼を許可してください。"
+
+msgid "导入 ZIP"
+msgstr "ZIP を読み込む"
+
+msgid "打开目录"
+msgstr "フォルダーを開く"
+
+msgid "浏览作品"
+msgstr "作品を探す"
+
+msgid "已安装"
+msgstr "インストール済み"
+
+msgid "我的投稿"
+msgstr "自分の投稿"
+
+msgid "我的收藏"
+msgstr "お気に入り"
+
+msgid "我的订阅"
+msgstr "登録済み"
+
+msgid "最近更新"
+msgstr "更新順"
+
+msgid "下载最多"
+msgstr "ダウンロード数順"
+
+msgid "点赞最多"
+msgstr "いいね数順"
+
+msgid "评分最高"
+msgstr "評価順"
+
+msgid "搜索"
+msgstr "検索"
+
+msgid "退出登录"
+msgstr "ログアウト"
+
+msgid "已信任"
+msgstr "信頼済み"
+
+msgid "未信任"
+msgstr "未承認"
+
+msgid "本地已修改"
+msgstr "ローカルで変更済み"
+
+msgid "管理"
+msgstr "管理"
+
+msgid "本地修改将备份到 user_data/workshop/backups。"
+msgstr "ローカルの変更を user_data/workshop/backups にバックアップします。"
+
+msgid "安装完成。请在管理中查看源码，确认可信后再运行。"
+msgstr "インストールしました。管理画面でソースを確認し、信頼できる場合のみ実行してください。"
+
+msgid "取消信任"
+msgstr "信頼を取り消す"
+
+msgid "未能同步更新和撤销状态。{error}"
+msgstr "更新と取り消し状況を同期できませんでした。{error}"
+
+msgid "离线包将独立安装，无法同步更新和撤销状态。"
+msgstr "オフラインパッケージは個別にインストールされ、更新と取り消し状況を同期できません。"
+
+msgid "查看并信任"
+msgstr "確認して信頼"
+
+msgid "第 {page} 页，共 {total} 项"
+msgstr "{page} ページ · 全 {total} 件"
+
+msgid "可更新"
+msgstr "更新あり"
+
+msgid "更新"
+msgstr "更新"
+
+msgid "请在「创意工坊」的已安装列表中查看源码并信任此版本。"
+msgstr "ワークショップのインストール済み一覧でソースを確認し、このバージョンを信頼してください。"
+
+msgid "此版本已被撤销，请在「创意工坊」中更换版本。"
+msgstr "このバージョンは取り消されました。ワークショップで別のバージョンを選んでください。"
+
+msgid "作品正在使用，请结束运行后重试。"
+msgstr "作品を使用中です。実行を終了してから再試行してください。"
+
+msgid "作品文件已更改，请重新查看源码后再确认信任。"
+msgstr "作品のファイルが変更されました。再度ソースを確認してから信頼を許可してください。"
+
+msgid "存在本地修改，请先确认保留备份。"
+msgstr "ローカルに変更があります。先にバックアップの保存を確認してください。"
+
+msgid "请通过「创意工坊」导入此作品包后再使用。"
+msgstr "ワークショップでこのパッケージを読み込んでから使用してください。"
+
+msgid "请在「创意工坊」中卸载此路线。"
+msgstr "ワークショップでこのルートをアンインストールしてください。"
+
+msgid "包含飞行路段"
+msgstr "飛行区間あり"
+
+msgid "{segments} 段，约 {distance} 米"
+msgstr "{segments} 区間、約 {distance} m"
+
+msgid "从 ZIP 投稿"
+msgstr "ZIP から投稿"
+
+msgid "新版本的作品类型必须与原作品一致。"
+msgstr "新しいバージョンは元の作品と同じ種類にしてください。"
+
+msgid "本地文件摘要"
+msgstr "ローカルファイルのハッシュ"

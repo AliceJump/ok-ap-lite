@@ -22,7 +22,7 @@ class Gameplay {
 public:
     GameplayStep step(HWND owner, ScreenReader& screen, GameKeys& keys, const TaskSwitches& tasks,
                       const TaskOptions& options, combat::CharacterLibrary* library, std::uint64_t now,
-                      bool rhythmOnly = false);
+                      bool rhythmOnly = false, bool extraCombatSignal = false);
     void clickPosted(std::uint64_t now);
     void reset(GameKeys& keys);
     bool active() const;

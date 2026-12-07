@@ -78,6 +78,9 @@ enum class OptionId : int {
     CommissionAuto,
     ClaimDeleteMail,
     HomeOrderNormal,
+    RouteRepeat = 530,
+    RouteQueue,
+    RouteManager,
     DebugShotDelay = 550,
     DebugMethod,
     DebugV,
@@ -112,6 +115,7 @@ enum class TaskGroup {
     debugBands,
     debugNavigation,
     homeOrders,
+    runRoute,
     debugTeleport
 };
 enum class EditorKind { value, text, choice, command };
@@ -243,6 +247,11 @@ inline constexpr OptionSpec claimOptionSpecs[]{
     {OptionId::ClaimDeleteMail, L"删除已读邮件", 0, 1, L"DeleteReadMail", L"领取邮件奖励后清理已读邮件。"}};
 inline constexpr OptionSpec orderOptionSpecs[]{
     {OptionId::HomeOrderNormal, L"提交普通订单", 0, 1, L"SubmitNormal", L"提交材料齐全的普通订单，缺少材料的普通订单留在看板上。"}};
+inline constexpr OptionSpec routeOptionSpecs[]{
+    {OptionId::RouteRepeat, L"循环运行", 0, 1, L"Repeat", L"按队列顺序重复运行已选择的路线。"},
+    {OptionId::RouteQueue, L"_路线队列", 0, 0, L"Queue", L"按换行分隔的已保存路线队列。", 1, EditorKind::text, 1, true},
+    {OptionId::RouteManager, L"路线管理", 0, 0, L"", L"打开路线管理窗口，录制路线或编辑路线队列与方案。", 1,
+     EditorKind::command}};
 inline constexpr OptionSpec diagnosticSpecs[]{
     {OptionId::TeleportPoint, L"目标传送点", 0, static_cast<int>(std::size(waypoints::destinations)) - 1, L"TeleportPoint",
      L"按地图选择目的地，传送后核对玩家的位置。", 1, EditorKind::choice},
@@ -388,6 +397,9 @@ inline constexpr const OptionSpec* optionSpec(OptionId id) {
     if (id == OptionId::CharacterLibrary)
         return &characterLibraryRow;
     if (id == OptionId::HomeOrderNormal) return &orderOptionSpecs[0];
+    for (const auto& spec : routeOptionSpecs)
+        if (spec.id == id)
+            return &spec;
     for (const auto& spec : collectionOptionSpecs)
         if (spec.id == id)
             return &spec;
@@ -442,6 +454,42 @@ struct MinigameOptions {
     int jengaFallMs = 500, jengaDriftMs = 340;
 };
 
+struct RouteOptions {
+    bool repeat{};
+    std::wstring queue;
+};
+
+inline std::vector<std::wstring> splitRouteQueue(std::wstring_view raw) {
+    std::vector<std::wstring> out;
+    std::size_t pos = 0;
+    while (pos < raw.size()) {
+        const auto end = raw.find(L'\n', pos);
+        std::wstring_view line = end == std::wstring_view::npos ? raw.substr(pos) : raw.substr(pos, end - pos);
+        while (!line.empty() && (line.front() == L' ' || line.front() == L'\t' || line.front() == L'\r'))
+            line.remove_prefix(1);
+        while (!line.empty() && (line.back() == L' ' || line.back() == L'\t' || line.back() == L'\r'))
+            line.remove_suffix(1);
+        if (!line.empty())
+            out.emplace_back(line);
+        if (end == std::wstring_view::npos)
+            break;
+        pos = end + 1;
+    }
+    return out;
+}
+
+inline std::wstring joinRouteQueue(const std::vector<std::wstring>& queue) {
+    std::wstring out;
+    for (const auto& item : queue) {
+        if (item.empty())
+            continue;
+        if (!out.empty())
+            out += L'\n';
+        out += item;
+    }
+    return out;
+}
+
 struct TaskOptions {
     StarOptions star;
     SprintOptions sprint;
@@ -464,6 +512,7 @@ struct TaskOptions {
     daily::CommissionOptions commission;
     daily::ClaimOptions claim;
     bool submitNormalOrders{};
+    RouteOptions route;
     diagnostics::Options debug;
 
     int get(OptionId id) const;
@@ -486,7 +535,8 @@ constexpr std::size_t optionCapacity() {
     std::size_t result=0;
     for(auto n:{std::size(generalOptionSpecs),std::size(minigameOptionSpecs),std::size(diagnosticSpecs),
                 std::size(starOptionSpecs),std::size(sprintOptionSpecs),std::size(collectionOptionSpecs),
-                std::size(dailyOptionSpecs),std::size(commissionOptionSpecs),std::size(claimOptionSpecs)})
+                std::size(dailyOptionSpecs),std::size(commissionOptionSpecs),std::size(claimOptionSpecs),
+                std::size(routeOptionSpecs)})
         if(n>result)result=n;
     return result;
 }
@@ -521,6 +571,10 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
         }
     else if (group == TaskGroup::homeOrders)
         append(OptionId::HomeOrderNormal);
+    else if (group == TaskGroup::runRoute) {
+        append(OptionId::RouteRepeat);
+        append(OptionId::RouteManager);
+    }
     else if (group == TaskGroup::debugTeleport)
         append(OptionId::TeleportPoint);
     else if (group == TaskGroup::debugScreenshot) {

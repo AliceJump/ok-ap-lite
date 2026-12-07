@@ -32,6 +32,22 @@ void checkHud(const std::filesystem::path& fixtures, int width) {
     f.clear();
     f.place(fixtures / "boss_bar.png", 1, 0, 643, 82);
     check(battleVisible(f), "boss");
+    const auto fullBossWidth = bossHealthWidth(f);
+    check(fullBossWidth.has_value() && *fullBossWidth >= 445 && *fullBossWidth <= 485, "boss health width full");
+    for (int y = 94; y < 103; ++y)
+        for (int x = 1020; x < 1265; ++x)
+            f.pixels[y * 1920 + x] = 0;
+    f.changed = true;
+    const auto partialBossWidth = bossHealthWidth(f);
+    check(partialBossWidth.has_value() && *partialBossWidth < *fullBossWidth && *partialBossWidth >= 340,
+          "boss health width partial");
+    f.clear();
+    check(!bossHealthWidth(f).has_value(), "boss health width absent");
+    check(!onFootAttackVisible(f), "on-foot attack absent");
+    f.place(fixtures / "attack_mouse.png", 1, 0, 1437, 1028);
+    check(onFootAttackVisible(f), "on-foot attack mouse");
+    f.clear();
+    f.place(fixtures / "boss_bar.png", 1, 0, 643, 82);
     // Low-HP boss and white damage flash must still register battle visibility.
     for (int y = 93; y < 104; ++y)
         for (int x = 678; x < 1266; ++x)

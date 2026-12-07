@@ -1988,8 +1988,11 @@ void choose(HWND w, int id) {
         if(spec->editor==EditorKind::choice){openNext(*pane,id,keyboard);return;}
         if(spec->editor==EditorKind::command){
             const HWND owner=host;
-            if(hud.editor && (spec->id==OptionId::AccountList || spec->id==OptionId::AccountOverrides || spec->id==OptionId::CharacterLibrary)){
-                PostMessageW(hud.editor,kHudManageRow,spec->id==OptionId::CharacterLibrary?kCharactersRow:kAccountsRow,0);return;
+            if(hud.editor && (spec->id==OptionId::AccountList || spec->id==OptionId::AccountOverrides ||
+                              spec->id==OptionId::CharacterLibrary || spec->id==OptionId::RouteManager)){
+                const int manageRow = spec->id==OptionId::CharacterLibrary ? kCharactersRow
+                    : (spec->id==OptionId::RouteManager ? kRoutesRow : kAccountsRow);
+                PostMessageW(hud.editor,kHudManageRow,manageRow,0);return;
             }
             if(!hud.editor)hideTrayPanel();
             PostMessageW(owner,spec->id==OptionId::CharacterLibrary?kOpenCharacters:kManageSettings,id,0);

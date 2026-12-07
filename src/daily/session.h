@@ -4,6 +4,7 @@
 #include "job_numbers.h"
 #include "map/teleport.h"
 #include "orders/task.h"
+#include "../route/runtime_bridge.h"
 #include "claim.h"
 #include "commission.h"
 #include "frame.h"
@@ -30,6 +31,15 @@ public:
     Tick advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language, const diagnostics::Options& debug,
                  const DailyOptions& daily, const CommissionOptions& commission,
                  const ClaimOptions& claim, bool submitNormalOrders, AccountStore& accounts, std::uint64_t now);
+    void configureRoute(route::RouteRequest request);
+    void notifyRouteControl();
+    bool isRecordingRoute() const;
+    bool routeFinished() const;
+    Tick advanceRoute(HWND owner, HWND target, ScreenReader& screen, GameKeys& keys, Gameplay& gameplay, GameOcr& ocr,
+                      CollectionLanguage language, const TaskOptions& options, combat::CharacterLibrary& library,
+                      std::uint64_t now);
+    void suspendRoute(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, std::uint64_t now);
+    void cancelRoute(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay);
     void acknowledge(bool sent);
     std::uint64_t activeTime(std::uint64_t now) {
         if (previous_ && !pendingSince_ && now >= *previous_) elapsed_ += now - *previous_;
@@ -68,6 +78,8 @@ private:
     std::unique_ptr<diagnostics::Run> diagnostic_;
     std::unique_ptr<orders::Task> orders_;
     std::unique_ptr<map::Teleport> teleport_;
+    std::unique_ptr<route::RouteRunner> routeRunner_;
+    std::optional<route::RouteRequest> pendingRoute_;
     std::unique_ptr<ScreenReader> childCapture_;
     device::InteractionTarget interactionTarget_;
     std::optional<std::uint64_t> interactionStarted_;

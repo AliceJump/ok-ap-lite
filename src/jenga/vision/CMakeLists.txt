@@ -43,9 +43,10 @@ file(GLOB feature_sources CONFIGURE_DEPENDS
     "${root}/src/daily/*_plugin.cpp")
 target_sources(okap_vision PRIVATE ${feature_sources}
     "${root}/src/map/vision/registration.cpp"
-    "${root}/src/map/vision/arrow.cpp")
+    "${root}/src/map/vision/arrow.cpp"
+    "${root}/src/route/vision/route_vision_plugin.cpp")
 target_compile_features(okap_vision PRIVATE cxx_std_17)
-target_compile_definitions(okap_vision PRIVATE OKAP_BUILD_MAP NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_definitions(okap_vision PRIVATE OKAP_BUILD_MAP OKAP_BUILD_ROUTE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_include_directories(okap_vision PRIVATE
     "${root}/src" "${OKAP_GENERATED_INCLUDE}"
     "${OKAP_OPENCV_SOURCE}/3rdparty/zlib" "${CMAKE_BINARY_DIR}/opencv/3rdparty/zlib"

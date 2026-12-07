@@ -24,6 +24,17 @@ void Controller::start(int task) {
     next_=0;
 }
 
+void Controller::startRoute(route::RouteRequest request) {
+    session_ = std::make_unique<Session>(jobs::runRoute);
+    session_->configureRoute(std::move(request));
+    status_ = L"ok-ap · 等待路线任务";
+    next_ = 0;
+}
+
+bool Controller::pollBackgroundRouteFinish() {
+    return session_ && session_->job() == jobs::runRoute && session_->routeFinished();
+}
+
 void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr) {
     if (!session_) return;
     if (gesture_.active()) {
@@ -40,7 +51,10 @@ void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gamepla
     gameplay.reset(keys);
     keys.setExclusive(false);
     ocr.cancel();
-    session_->suspend(realtime::nowMs());
+    if (session_->job() == jobs::runRoute)
+        session_->suspendRoute(keys, screen, gameplay, realtime::nowMs());
+    else
+        session_->suspend(realtime::nowMs());
     held_=0;
     clicked_=confirmOnRelease_=false;
     fight_.clear();
@@ -48,7 +62,12 @@ void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gamepla
 }
 void Controller::stop(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr) {
     suspend(keys,screen,gameplay,ocr);
-    if (session_) session_->cancel();
+    if (session_) {
+        if (session_->job() == jobs::runRoute)
+            session_->cancelRoute(keys, screen, gameplay);
+        else
+            session_->cancel();
+    }
     session_.reset();
     status_.clear();
 }
@@ -110,7 +129,9 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
     }
     if(delegated) return {*delegated};
     if (now<next_) return wait(next_);
-    const auto tick=session_->advance(game,screen,ocr,language,options.debug,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now);
+    const auto tick = (session_->job() == jobs::runRoute)
+        ? session_->advanceRoute(owner, game, screen, keys, gameplay, ocr, language, options, library, now)
+        : session_->advance(game,screen,ocr,language,options.debug,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now);
     round_ = session_->nextFinishedRound();
     if (session_->job() == 1 && tick.status != Status::running) reportIssue_ = session_->reportIssue();
     if (tick.detail && *tick.detail) status_=std::wstring(L"ok-ap · ")+tick.detail;
@@ -143,8 +164,8 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
         case Action::Kind::fight: fight_.begin(a.activeDeadline); sent=fight_.active(); break;
         default: break;
     }
-    confirmOnRelease_=clicked_ && (session_->job()==jobs::homeOrders || session_->job()==jobs::teleport ||
-        session_->job()==jobs::home || session_->runningSubtask()==jobs::home);
+    confirmOnRelease_=clicked_ && (session_->job()==jobs::homeOrders || session_->job()==jobs::runRoute ||
+        session_->job()==jobs::teleport || session_->job()==jobs::home || session_->runningSubtask()==jobs::home);
     if (!confirmOnRelease_) session_->acknowledge(sent);
     if (held_ || clicked_) { releaseAt_=realtime::nowMs()+a.holdMs; return wait(releaseAt_); }
     return fight_.active() ? ControllerTick{1} : wait(next_);

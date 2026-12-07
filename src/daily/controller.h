@@ -12,6 +12,10 @@ public:
     int job() const { return session_ ? session_->job() : 0; }
     int runningSubtask() const { return session_ ? session_->runningSubtask() : 0; }
     void start(int task);
+    void startRoute(route::RouteRequest request);
+    void notifyRouteControl() { if (session_) session_->notifyRouteControl(); }
+    bool isRecordingRoute() const { return session_ && session_->isRecordingRoute(); }
+    bool pollBackgroundRouteFinish();
     void waitingForCapture(std::uint64_t now) { if(session_)session_->waitingForCapture(now); }
     void stop(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr);
     void suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr);

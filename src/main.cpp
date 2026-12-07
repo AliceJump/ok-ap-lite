@@ -15,6 +15,8 @@
 #include "import/upstream.h"
 #include "diagnostics/template_editor.h"
 #include "notifications/delivery.h"
+#include "route/routes_window.h"
+#include "route/runtime_bridge.h"
 #endif
 #include "components/features.h"
 #include "components/cli.h"
@@ -52,6 +54,7 @@
 #include <climits>
 #include <cstring>
 #include <future>
+#include <mutex>
 #include <string>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -70,13 +73,15 @@ constexpr UINT kLayerLayout = WM_APP + 27;
 constexpr UINT kForegroundTransition = WM_APP + 29;
 constexpr UINT kLegacyCliRun=WM_APP+90, kCliStatus=WM_APP+91, kLegacyCliPrepare=WM_APP+92;
 constexpr UINT kCliTrigger=WM_APP+93, kTriggerCallerGone=WM_APP+94;
-constexpr UINT kCliRun=WM_APP+122, kCliPrepare=WM_APP+123;
-constexpr INT_PTR cliProtocol=3;
+constexpr UINT kV3CliRun=WM_APP+122, kV3CliPrepare=WM_APP+123;
+constexpr UINT kCliRun=WM_APP+124, kCliPrepare=WM_APP+125;
+constexpr UINT kRouteAsyncUpdate = WM_APP + 126;
+constexpr INT_PTR cliProtocol=4;
 constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
-constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13, kWatchForeground=14, kStartupGuideTimer=15, kRadialWheelTimer=16;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13, kWatchForeground=14, kStartupGuideTimer=15, kRadialWheelTimer=16, kRoutePollTimer=17;
 constexpr unsigned kSettleForegroundSteps = 10;
 constexpr UINT kTrayId = 1;
 constexpr int kLockHotkey = 1, kPauseHotkey = 2, kScreenshotHotkey=3, kDumpHotkey=4;
@@ -171,6 +176,10 @@ struct Overlay {
     std::unique_ptr<diagnostics::ManualAnalysis> analysis;
     GameOcr ocr;
     daily::Controller dailyRun;
+    std::optional<route::RouteRequest> stagedRouteRequest;
+    std::optional<route::Route> completedRouteResult;
+    std::mutex asyncRouteMutex;
+    std::wstring asyncRouteText;
 #endif
     device::LaunchController launcher;
     device::RuntimeSettings general;
@@ -575,13 +584,24 @@ struct Overlay {
                 publishBusiness(business.finish(jobSerial,job,result.failed,finalStatus));
                 lastSerial=jobSerial; lastJobExit=result.failed ? 1 : 0;
                 KillTimer(window,kJobLimit);
+                KillTimer(window,kRoutePollTimer);
                 if(exitAfterJob) exitCode=lastJobExit;
                 detach();
+                if (job == jobs::runRoute) {
+                    std::optional<route::Route> doneRoute;
+                    {
+                        std::lock_guard<std::mutex> lock(asyncRouteMutex);
+                        doneRoute = std::exchange(completedRouteResult, std::nullopt);
+                    }
+                    route::notifyRoutesWindowJobState(false, false, L"", finalStatus, doneRoute);
+                }
                 if (exitAfterJob) PostMessageW(window,WM_CLOSE,0,0);
                 else {
                     refresh();
                     if (result.failed && finalStatus.size() > 8) notify(finalStatus.substr(8));
-                    else updateControls();
+                    else if (job == jobs::runRoute && finalStatus.find(L"闪光") != std::wstring::npos) {
+                        notify(finalStatus.size() > 8 ? finalStatus.substr(8) : finalStatus);
+                    } else updateControls();
                 }
             } else schedule(result.nextMs);
             return;
@@ -1500,15 +1520,26 @@ void clearLaunch() {
 
 void stopJob(const wchar_t* reason,int code) {
     if(!app.dailyRun.job()) return;
+    const int prevJob = app.dailyRun.job();
 #if !defined(OKAP_STARTER)
     if(code==1 || code==4)
-        app.publishBusiness(app.business.finish(app.jobSerial,app.dailyRun.job(),true,reason ? reason : L""));
+        app.publishBusiness(app.business.finish(app.jobSerial,prevJob,true,reason ? reason : L""));
 #endif
     app.lastSerial=app.jobSerial; app.lastJobExit=code;
     app.dailyRun.stop(app.keys,app.screen,app.gameplay,app.ocr);
     if(app.launcher.pending()) { app.launcher.cancel(); clearLaunch(); }
-    app.clearInitialWait(); KillTimer(app.window,kJobLimit);
+    app.clearInitialWait(); KillTimer(app.window,kJobLimit); KillTimer(app.window,kRoutePollTimer);
     app.detach(); app.refresh(); syncForegroundHook();
+#if !defined(OKAP_STARTER)
+    if (prevJob == jobs::runRoute) {
+        std::optional<route::Route> doneRoute;
+        {
+            std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+            doneRoute = std::exchange(app.completedRouteResult, std::nullopt);
+        }
+        route::notifyRoutesWindowJobState(false, false, L"", reason ? reason : L"已停止。", doneRoute);
+    }
+#endif
     if(reason && *reason) app.notify(reason); else app.updateControls();
     if(app.exitAfterJob) { app.exitCode=code; PostMessageW(app.window,WM_CLOSE,0,0); }
 }
@@ -1609,7 +1640,36 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
     app.detach();
     app.notice.clear();
 #if !defined(OKAP_STARTER)
-    app.dailyRun.start(job);
+    if (job == jobs::runRoute) {
+        route::RouteRequest req = app.stagedRouteRequest
+            ? *std::exchange(app.stagedRouteRequest, std::nullopt)
+            : route::RouteRequest{route::RouteRequest::Mode::queue, route::defaultRoutesRoot(),
+                                  splitRouteQueue(app.options.route.queue), app.options.route.repeat};
+        if (req.mode == route::RouteRequest::Mode::queue && req.queue.empty()) {
+            app.notify(L"请先在路线管理中添加路线到队列。");
+            if (app.headless || app.exitAfterJob) {
+                app.exitCode = 1;
+                PostMessageW(app.window, WM_CLOSE, 0, 0);
+            }
+            return 0;
+        }
+        HWND ownerWin = app.window;
+        req.onState = [ownerWin](std::wstring_view, std::wstring_view text) {
+            std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+            app.asyncRouteText.assign(text);
+            PostMessageW(ownerWin, kRouteAsyncUpdate, 0, 0);
+        };
+        req.onFinished = [ownerWin](const route::RouteResult& res, const std::optional<route::Route>& route) {
+            std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+            app.completedRouteResult = route;
+            app.asyncRouteText = res.message;
+            PostMessageW(ownerWin, kRouteAsyncUpdate, 1, 0);
+        };
+        app.dailyRun.startRoute(std::move(req));
+        route::notifyRoutesWindowJobState(true, app.dailyRun.isRecordingRoute(), L"", app.dailyRun.status());
+    } else {
+        app.dailyRun.start(job);
+    }
     if (!++app.jobSerial) ++app.jobSerial;
     if(hours) SetTimer(app.window,kJobLimit,std::min(hours,12u)*3600000u,nullptr);
     auto game=device::findGameWindow(GetForegroundWindow(),app.options.gameExecutable);
@@ -1629,6 +1689,59 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
     return 0; // A one-time task always enters through the runtime component.
 #endif
 }
+
+#if !defined(OKAP_STARTER)
+route::RoutesWindowCallbacks buildRouteCallbacks() {
+    route::RoutesWindowCallbacks cb;
+    cb.readOptions = [] { return app.options.route; };
+    cb.saveOptions = [](const RouteOptions& opts) {
+        auto next = loadTaskOptions();
+        next.route = opts;
+        if (!persistSettings(next))
+            return false;
+        app.updateControls();
+        return true;
+    };
+    cb.isJobRunning = [] { return app.dailyRun.job() == jobs::runRoute; };
+    cb.isRecording = [] { return app.dailyRun.job() == jobs::runRoute && app.dailyRun.isRecordingRoute(); };
+    cb.startRequest = [](route::RouteRequest req) {
+        app.stagedRouteRequest = std::move(req);
+        if (!startJob(jobs::runRoute, true)) {
+            app.stagedRouteRequest.reset();
+            return false;
+        }
+        if (app.game && IsWindow(app.game)) {
+            if (IsIconic(app.game))
+                ShowWindow(app.game, SW_RESTORE);
+            SetForegroundWindow(app.game);
+        }
+        return true;
+    };
+    cb.stopActive = [] {
+        if (app.dailyRun.job() == jobs::runRoute)
+            stopJob(L"任务已停止", 3);
+    };
+    cb.saveRecording = [](const std::shared_ptr<route::RecordingControl>& control) {
+        if (control)
+            control->save.store(true);
+        app.dailyRun.notifyRouteControl();
+        SetTimer(app.window, kRoutePollTimer, 40, nullptr);
+        if (app.game && IsWindow(app.game)) {
+            if (IsIconic(app.game))
+                ShowWindow(app.game, SW_RESTORE);
+            SetForegroundWindow(app.game);
+        }
+    };
+    cb.cancelRecording = [](const std::shared_ptr<route::RecordingControl>& control) {
+        if (control)
+            control->cancel.store(true);
+        app.dailyRun.notifyRouteControl();
+        if (app.dailyRun.job() == jobs::runRoute)
+            stopJob(L"已取消录制", 3);
+    };
+    return cb;
+}
+#endif
 
 void releaseTriggerLease() {
     if(app.triggerWait)UnregisterWaitEx(app.triggerWait,INVALID_HANDLE_VALUE);
@@ -1955,9 +2068,13 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     finishComponentChange(static_cast<int>(id),message.empty()?L"组件状态已刷新。":message);
                     return FALSE;
                 }
-                if(HWND editor=diagnostics::templateEditorWindow()){
-                    SendMessageW(editor,WM_CLOSE,0,0);
-                    if(IsWindow(editor))return FALSE;
+                if(HWND ed=diagnostics::templateEditorWindow()){
+                    SendMessageW(ed,WM_CLOSE,0,0);
+                    if(IsWindow(ed))return FALSE;
+                }
+                if(HWND rm=route::routesWindow()){
+                    SendMessageW(rm,WM_CLOSE,0,0);
+                    if(IsWindow(rm))return FALSE;
                 }
 #endif
                 if(!maintenance::handOver(hwnd,{id,action,app.paused,app.debug,app.layerMode==LayerMode::editing})){
@@ -1991,7 +2108,11 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if((w==kFullOcrRow || w==kTemplateShotRow || w==kTemplateEditorRow) && !app.debug)return 0;
             if(w==kCharactersRow)return SendMessageW(hwnd,kOpenCharacters,w,l);
             if(!app.allow(components::forManagement(static_cast<int>(w),app.language),{kManageSettings,w,l}))return 0;
-            if(w==kImportRow) {
+            if(w==kRoutesRow || w==static_cast<WPARAM>(OptionId::RouteManager)) {
+#if !defined(OKAP_STARTER)
+                if(!route::showRoutesWindow(hwnd,buildRouteCallbacks()))app.notify(L"无法打开路线管理窗口");
+#endif
+            } else if(w==kImportRow) {
 #if !defined(OKAP_STARTER)
                 if(upstream::importFromUpstream(hwnd)==upstream::ImportResult::applied) {
                     app.detach();
@@ -2039,11 +2160,39 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case kRunOneTime: return startJob(static_cast<int>(w),true);
         case kCliRun: return l>=0 && l<=12 ? startJob(static_cast<int>(w),false,static_cast<unsigned>(l)) : 0;
+        case kV3CliRun:
+            return l>=0 && l<=12 ? startJob(jobs::fromProtocol3(static_cast<int>(w)),false,static_cast<unsigned>(l)) : 0;
         case kLegacyCliRun:
             return l>=0 && l<=12 ? startJob(jobs::fromLegacy(static_cast<int>(w)),false,static_cast<unsigned>(l)) : 0;
         case kLegacyCliPrepare:
             return prepareCli(jobs::fromLegacy(static_cast<int>(static_cast<INT_PTR>(w))));
+        case kV3CliPrepare:
+            return prepareCli(jobs::fromProtocol3(static_cast<int>(static_cast<INT_PTR>(w))));
         case kCliPrepare: return prepareCli(static_cast<int>(static_cast<INT_PTR>(w)));
+        case kRouteAsyncUpdate: {
+#if !defined(OKAP_STARTER)
+            std::wstring text;
+            std::optional<route::Route> doneRoute;
+            {
+                std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+                text = app.asyncRouteText;
+                if (w) doneRoute = app.completedRouteResult;
+            }
+            if (w && app.dailyRun.job() == jobs::runRoute) {
+                if (app.game && app.game == GetForegroundWindow() && !IsIconic(app.game) && IsWindowVisible(app.game)) {
+                    app.schedule(1);
+                } else {
+                    const std::wstring msg = text;
+                    stopJob(msg.empty() ? L"路线任务已结束" : msg.c_str(), 0);
+                }
+                return 0;
+            }
+            route::notifyRoutesWindowJobState(app.dailyRun.job() == jobs::runRoute,
+                                               app.dailyRun.job() == jobs::runRoute && app.dailyRun.isRecordingRoute(),
+                                               L"", text, doneRoute);
+#endif
+            return 0;
+        }
         case kCliTrigger: return runForwardedTrigger(static_cast<int>(w),static_cast<DWORD>(l));
         case kTriggerCallerGone:
             if(app.onlyTrigger && app.triggerClient && app.lease.serial==w) {
@@ -2254,6 +2403,25 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
 #endif
             else if(w==kJobLimit) { KillTimer(hwnd,kJobLimit); stopJob(L"任务已到达计划时限",1); }
+            else if(w==kRoutePollTimer) {
+#if !defined(OKAP_STARTER)
+                if (app.dailyRun.job() != jobs::runRoute) {
+                    KillTimer(hwnd, kRoutePollTimer);
+                } else if (app.dailyRun.pollBackgroundRouteFinish()) {
+                    KillTimer(hwnd, kRoutePollTimer);
+                    if (app.game && app.game == GetForegroundWindow() && !IsIconic(app.game) && IsWindowVisible(app.game))
+                        app.schedule(1);
+                    else {
+                        std::wstring msg;
+                        {
+                            std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+                            msg = app.asyncRouteText;
+                        }
+                        stopJob(msg.empty() ? L"路线任务已结束" : msg.c_str(), 0);
+                    }
+                }
+#endif
+            }
             else if(w==kNoticeTimer) { KillTimer(hwnd,kNoticeTimer); app.notice.clear(); app.updateControls(); }
             else if(w==kExportTimer && app.exporting.valid() &&
                     app.exporting.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
@@ -2345,11 +2513,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
 #if !defined(OKAP_STARTER)
             if(app.analysis)app.analysis->cancel();
             app.balloons.close();
+            if(HWND rm=route::routesWindow())DestroyWindow(rm);
 #endif
             releaseTriggerLease();RemovePropW(hwnd,L"OkAp.JobProtocol");
             components::closeManager();
             KillTimer(hwnd,kManualTimer); app.manual.cancel();
-            KillTimer(hwnd,kJobLimit); KillTimer(hwnd,kNoticeTimer); KillTimer(hwnd,kExportTimer);
+            KillTimer(hwnd,kJobLimit); KillTimer(hwnd,kNoticeTimer); KillTimer(hwnd,kExportTimer); KillTimer(hwnd,kRoutePollTimer);
             app.launcher.cancel(); clearLaunch();
             if(app.debug) { UnregisterHotKey(hwnd,kScreenshotHotkey); UnregisterHotKey(hwnd,kDumpHotkey); }
             KillTimer(hwnd,kUidTimer); app.clearInitialWait();
@@ -2391,8 +2560,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
 }
 int forwardJob(HWND first,const StartOptions& startup) {
     const auto protocol=reinterpret_cast<INT_PTR>(GetPropW(first,L"OkAp.JobProtocol"));
-    if(protocol!=2 && protocol!=cliProtocol)return 3;
-    const int peerJob=protocol==2 ? jobs::toLegacy(startup.job) : startup.job;
+    if(protocol!=2 && protocol!=3 && protocol!=cliProtocol)return 3;
+    const int peerJob=protocol==2 ? jobs::toLegacy(startup.job)
+        : (protocol==3 ? jobs::toProtocol3(startup.job) : startup.job);
     if(startup.job && !peerJob)return 3;
     DWORD pid{};GetWindowThreadProcessId(first,&pid);
     HANDLE owner=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
@@ -2401,11 +2571,12 @@ int forwardJob(HWND first,const StartOptions& startup) {
     AllowSetForegroundWindow(pid);
     const int selection=peerJob ? peerJob : -startup.triggerId;
     const auto deadline=GetTickCount64()+15000;
+    const UINT prepMsg=protocol==2 ? kLegacyCliPrepare : (protocol==3 ? kV3CliPrepare : kCliPrepare);
     HWND target=first;
     for(;;) {
         DWORD current{};DWORD_PTR ready{};
         if(target && GetWindowThreadProcessId(target,&current) && current==pid && reinterpret_cast<INT_PTR>(GetPropW(target,L"OkAp.JobProtocol"))==protocol &&
-           SendMessageTimeoutW(target,protocol==2?kLegacyCliPrepare:kCliPrepare,static_cast<WPARAM>(static_cast<INT_PTR>(selection)),0,SMTO_ABORTIFHUNG,2000,&ready)) {
+           SendMessageTimeoutW(target,prepMsg,static_cast<WPARAM>(static_cast<INT_PTR>(selection)),0,SMTO_ABORTIFHUNG,2000,&ready)) {
             if(ready==1)break;
             if(ready!=2)return ready==5 ? 5 : 3;
         }
@@ -2413,7 +2584,7 @@ int forwardJob(HWND first,const StartOptions& startup) {
         target=FindWindowW(kClass,nullptr);
     }
     DWORD_PTR serial{};
-    const UINT msg=peerJob ? (protocol==2?kLegacyCliRun:kCliRun) : kCliTrigger;
+    const UINT msg=peerJob ? (protocol==2?kLegacyCliRun:(protocol==3?kV3CliRun:kCliRun)) : kCliTrigger;
     const WPARAM id=static_cast<WPARAM>(peerJob ? peerJob : startup.triggerId);
     const LPARAM parameter=startup.job ? startup.timeoutHours : GetCurrentProcessId();
     if(!SendMessageTimeoutW(target,msg,id,parameter,SMTO_ABORTIFHUNG,5000,&serial) || !serial)return 3;

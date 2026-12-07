@@ -685,7 +685,7 @@ void testPages(Host& state, HWND panel) {
             "Unified Scheme B 1-tier rotary header geometry or task row height is incorrect");
     click(panel, tab);
     require(state.commands.page == PanelPage::daily && !GetDlgItem(panel, kDialogId) &&
-                GetDlgItem(panel, firstDailyId + 4) && !GetDlgItem(panel, firstDailyId + 5),
+                GetDlgItem(panel, firstDailyId + 5) && !GetDlgItem(panel, firstDailyId + 6),
             "daily category or debug gate");
     click(panel, firstDailyId + 1);
     require(state.commands.runningOneTime == 2 && state.dailyActions == 1 &&
@@ -795,19 +795,19 @@ void testPages(Host& state, HWND panel) {
     state.commands.debug = true;
     state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
     click(panel, tab);
-    require(GetDlgItem(panel, firstDailyId + 9), "debug tools not reachable in debug mode");
-    SendDlgItemMessageW(panel,firstDailyId+9,WM_KEYDOWN,VK_RIGHT,0);
+    require(GetDlgItem(panel, firstDailyId + 10), "debug tools not reachable in debug mode");
+    SendDlgItemMessageW(panel,firstDailyId+10,WM_KEYDOWN,VK_RIGHT,0);
     require(field(OptionId::TeleportPoint),"teleport option not visible in overlay");
     click(panel,static_cast<int>(OptionId::TeleportPoint));
     require(hudField(panel, 1600) && !hudField(panel, 1500), "map groups must precede destinations");
     click(panel, 1600);
     click(panel, 1501);
     require(state.options.debug.teleportPoint==waypoints::destinations[1].key,"overlay chose the wrong waypoint ID");
-    SendDlgItemMessageW(panel, firstDailyId + 7, WM_KEYDOWN, VK_RIGHT, 0);
+    SendDlgItemMessageW(panel, firstDailyId + 8, WM_KEYDOWN, VK_RIGHT, 0);
     require(field(OptionId::DebugV) && !field(OptionId::DebugBandDuration), "hidden diagnostic fields exposed");
     state.commands.debug = false;
     state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
-    require(!GetDlgItem(panel, firstDailyId + 9) && !field(OptionId::DebugV),
+    require(!GetDlgItem(panel, firstDailyId + 10) && !field(OptionId::DebugV),
             "debug controls survived leaving debug mode");
     click(panel, tab);
     require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kTemplateEditorRow) && !GetDlgItem(panel,kFullOcrRow),"debug management shown in regular mode");

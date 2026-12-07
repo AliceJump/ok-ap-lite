@@ -22,6 +22,7 @@ std::optional<Message> Events::start(unsigned serial, int job, const diagnostics
     std::wstring text;
     switch (job) {
     case jobs::daily: text = i18n::tr(L"开始执行日常任务"); break;
+    case jobs::runRoute: text = i18n::tr(L"开始运行路线"); break;
     case jobs::screenshot: return {}; // the upstream screenshot task only notifies when saving finishes
     case jobs::interaction: text = i18n::format(L"测试输入方式：{0}", {optionChoiceLabel(OptionId::DebugMethod, int(options.method))}); break;
     case jobs::bands: text = i18n::tr(options.autoOverlay ? L"颜色带检测已开始，覆盖层正在画框" : L"颜色带检测已开始，覆盖层未开启"); break;
