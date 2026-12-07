@@ -166,12 +166,21 @@ void mergeIniFile(const fs::path& file, Config& cfg, std::wstring& imageFile) {
     int blur = cfg.capsuleBlur ? 1 : 0;
     readInt(file, L"Capsule", L"BlurBehind", 0, 1, blur);
     cfg.capsuleBlur = blur != 0;
+    const auto adaptiveRaw = iniString(file, L"Capsule", L"AdaptiveTint");
+    const bool hasExplicitAdaptive = !adaptiveRaw.empty();
+    int adaptive = cfg.adaptiveTint ? 1 : 0;
+    readInt(file, L"Capsule", L"AdaptiveTint", 0, 1, adaptive);
+    cfg.adaptiveTint = adaptive != 0;
     readInt(file, L"Capsule", L"TintAlpha", 0, 255, cfg.capsuleTintAlpha);
     readBorder(file, L"BorderRun", cfg.borderRun);
     readBorder(file, L"BorderJob", cfg.borderJob);
     readBorder(file, L"BorderError", cfg.borderError);
     readFloat(file, L"Capsule", L"MarqueeSpeed", 0.05f, 2.0f, cfg.marqueeSpeed);
+    const COLORREF prevHead = cfg.marqueeHead;
     readColor(file, L"Capsule", L"MarqueeHead", cfg.marqueeHead);
+    if (!hasExplicitAdaptive && cfg.marqueeHead != prevHead && cfg.marqueeHead != CLR_INVALID) {
+        cfg.adaptiveTint = false;
+    }
     readColor(file, L"Capsule", L"MarqueeTail", cfg.marqueeTail);
     readColor(file, L"Capsule", L"JobHead", cfg.jobHead);
     readColor(file, L"Capsule", L"JobTail", cfg.jobTail);
@@ -195,6 +204,7 @@ bool forceReload = false;
 
 const Config& current() {
     static Config cached;
+    static bool initialized = false;
     static fs::path cachedRoot, cachedMainIni, cachedPackIni, cachedImgPath;
     static FileStamp mainStamp{}, packStamp{}, imgStamp{};
 
@@ -202,6 +212,13 @@ const Config& current() {
     const fs::path root = files::dataRoot();
     const fs::path mainIni = root.empty() ? fs::path{} : (root / L"theme.ini");
     const FileStamp curMain = stampOf(mainIni);
+    if (initialized && !forceReload && root == cachedRoot && mainIni == cachedMainIni && curMain == mainStamp) {
+        const FileStamp fastPack = cachedPackIni.empty() ? FileStamp{} : stampOf(cachedPackIni);
+        const FileStamp fastImg = cachedImgPath.empty() ? FileStamp{} : stampOf(cachedImgPath);
+        if (fastPack == packStamp && fastImg == imgStamp) {
+            return cached;
+        }
+    }
 
     std::wstring pack;
     fs::path packIni;
@@ -246,6 +263,7 @@ const Config& current() {
     }
 
     cached = std::move(next);
+    initialized = true;
     cachedRoot = root;
     cachedMainIni = mainIni;
     cachedPackIni = packIni;
@@ -319,6 +337,7 @@ ThemePack=default
 ; IdleFadeMs=4000        ; 无变化自动淡化等待 (500-60000 ms)
 ; IdleAlpha=140          ; 淡化后整体不透明度 (40-255，140 ≈ 55%)
 ; BlurBehind=1           ; 直接模糊胶囊背后的实时游戏画面 (0/1)
+; AdaptiveTint=1         ; 零额外开销采样游戏画面主色调，实时驱动流光变色龙折射 (0/1)
 ; TintAlpha=56           ; 毛玻璃底基薄雾浓度 (0-255，越小越通透)
 ; BorderRun=marquee      ; 常驻边框：marquee | dual_marquee | pulse | solid
 ; BorderJob=dual_marquee ; 日常边框：dual_marquee | marquee | pulse | solid

@@ -55,7 +55,20 @@ struct PanelCommands {
     int busyComponent=-1;
     const std::wstring& (*componentFeedback)(int component){};
     bool scheduleActive{};
+    bool non169Window{};
 };
+
+inline bool is16By9ClientSize(LONG w, LONG h) {
+    if (w < 1 || h < 1) return false;
+    const std::int64_t diff = static_cast<std::int64_t>(w) * 9 - static_cast<std::int64_t>(h) * 16;
+    return (diff < 0 ? -diff : diff) <= 32;
+}
+
+inline bool taskRequires16By9(int taskId, const TaskOptions& o) {
+    if (taskId == kSprintId) return false;
+    if (taskId == kMinigameId) return !o.minigames.rhythm;
+    return taskId == kDialogId || taskId == kStarId || taskId == kPickupId || taskId == kCombatId;
+}
 
 struct TaskEntry {
     int id;

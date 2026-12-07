@@ -27,6 +27,9 @@ public:
     void setStatus(const wchar_t* title);
     void update(const TaskSwitches& tasks, const TaskOptions& options, bool paused, bool lockKeyAvailable,
                 bool pauseKeyAvailable, PanelCommands commands = {});
+    void pulseTask(int taskId, COLORREF tint = CLR_INVALID);
+    void showTransientBadge(const wchar_t* text, COLORREF dotColor = CLR_INVALID, ULONGLONG holdMs = 1800);
+    void onUserTaskInteraction(int focusedTaskId = 0);
     bool owns(HWND window) const;
     HWND editorWindow() const;
     bool resumeTextEdit(OptionId id);
@@ -38,5 +41,6 @@ private:
     bool positionSaveFailed_{};
     bool settingsSaveFailed_{};
     std::wstring status_;
+    ULONGLONG lastMixedReasonPopAt_{};
 };
 } // namespace lite

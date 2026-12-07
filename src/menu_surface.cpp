@@ -4,9 +4,12 @@
 
 #include <dwmapi.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <new>
 
 namespace lite::menu {
 namespace {
@@ -145,6 +148,70 @@ int RotaryState::zoneAt(int clientX, int left, int right, float scale) const {
     return 0;
 }
 
+void SpringPill::setTarget(float nx, float ny, float nw, float nh, float nr, float na) {
+    tx = nx;
+    ty = ny;
+    tw = std::max(1.0f, nw);
+    th = std::max(1.0f, nh);
+    tr = std::max(1.0f, nr);
+    targetAlpha = std::clamp(na, 0.0f, 1.0f);
+    if (!initialized && targetAlpha > 0.01f) {
+        x = tx;
+        y = ty;
+        w = tw;
+        h = th;
+        r = tr;
+        vx = vy = vw = vh = vr = 0.0f;
+        initialized = true;
+    }
+}
+
+bool SpringPill::step(float dtSeconds) {
+    const float dt = std::clamp(dtSeconds, 0.001f, 0.033f);
+    if (!initialized) {
+        if (targetAlpha <= 0.001f) {
+            alpha = 0.0f;
+            return false;
+        }
+        x = tx; y = ty; w = tw; h = th; r = tr;
+        vx = vy = vw = vh = vr = 0.0f;
+        initialized = true;
+    }
+    constexpr float k = 540.0f;
+    constexpr float d = 35.0f;
+    vx += (-k * (x - tx) - d * vx) * dt;
+    vy += (-k * (y - ty) - d * vy) * dt;
+    vw += (-k * (w - tw) - d * vw) * dt;
+    vh += (-k * (h - th) - d * vh) * dt;
+    vr += (-k * (r - tr) - d * vr) * dt;
+    x += vx * dt;
+    y += vy * dt;
+    w = std::max(1.0f, w + vw * dt);
+    h = std::max(1.0f, h + vh * dt);
+    r = std::max(1.0f, r + vr * dt);
+    alpha += (targetAlpha - alpha) * std::min(1.0f, dt * 18.0f);
+    if (alpha < 0.008f && targetAlpha <= 0.001f) {
+        alpha = 0.0f;
+        initialized = false;
+        return false;
+    }
+    const bool moving = std::abs(x - tx) > 0.15f || std::abs(y - ty) > 0.15f ||
+                        std::abs(w - tw) > 0.15f || std::abs(h - th) > 0.15f ||
+                        std::abs(vx) > 0.6f || std::abs(vy) > 0.6f ||
+                        std::abs(vw) > 0.6f || std::abs(vh) > 0.6f ||
+                        std::abs(alpha - targetAlpha) > 0.008f;
+    if (!moving) {
+        x = tx; y = ty; w = tw; h = th; r = tr;
+        vx = vy = vw = vh = vr = 0.0f;
+        alpha = targetAlpha;
+    }
+    return moving;
+}
+
+void SpringPill::reset() {
+    *this = {};
+}
+
 FrameBuffer::FrameBuffer() = default;
 FrameBuffer::~FrameBuffer() = default;
 FrameBuffer::FrameBuffer(FrameBuffer&&) noexcept = default;
@@ -174,22 +241,52 @@ void FrameBuffer::present(HDC target, int width, int height) const {
 void FrameBuffer::reset() { tile_.reset(); }
 
 Palette palette() {
-    HIGHCONTRASTW hc{};
-    hc.cbSize = sizeof(hc);
-    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON)) {
-        return {GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT), GetSysColor(COLOR_WINDOWTEXT),
-                GetSysColor(COLOR_HIGHLIGHT), GetSysColor(COLOR_GRAYTEXT), true, false, false};
+    struct SysThemeCache {
+        ULONGLONG tick{};
+        bool valid{};
+        bool highContrast{};
+        DWORD light{};
+        DWORD transparency{1};
+        COLORREF hcWin{}, hcText{}, hcHighlight{}, hcGray{};
+    };
+    static thread_local SysThemeCache sysCache{};
+    const ULONGLONG now = GetTickCount64();
+    if (!sysCache.valid || now < sysCache.tick || now - sysCache.tick >= 250) {
+        sysCache.tick = now;
+        sysCache.valid = true;
+        HIGHCONTRASTW hc{};
+        hc.cbSize = sizeof(hc);
+        sysCache.highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) &&
+                                (hc.dwFlags & HCF_HIGHCONTRASTON);
+        if (sysCache.highContrast) {
+            sysCache.hcWin = GetSysColor(COLOR_WINDOW);
+            sysCache.hcText = GetSysColor(COLOR_WINDOWTEXT);
+            sysCache.hcHighlight = GetSysColor(COLOR_HIGHLIGHT);
+            sysCache.hcGray = GetSysColor(COLOR_GRAYTEXT);
+        } else {
+            static const auto readReg = []() -> decltype(&RegGetValueW) {
+                HMODULE lib = GetModuleHandleW(L"advapi32.dll");
+                if (!lib) lib = LoadLibraryExW(L"advapi32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+                return entry<decltype(&RegGetValueW)>(lib, "RegGetValueW");
+            }();
+            DWORD light = 0, transparency = 1;
+            if (readReg) {
+                constexpr auto key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+                DWORD value{}, size = sizeof(value);
+                if (readReg(HKEY_CURRENT_USER, key, L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
+                    light = value;
+                size = sizeof(value);
+                if (readReg(HKEY_CURRENT_USER, key, L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
+                    transparency = value;
+            }
+            sysCache.light = light;
+            sysCache.transparency = transparency;
+        }
     }
-    DWORD light{}, transparency = 1;
-    HMODULE lib = LoadLibraryExW(L"advapi32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (auto read = entry<decltype(&RegGetValueW)>(lib, "RegGetValueW")) {
-        constexpr auto key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-        DWORD value{}, size = sizeof(value);
-        if (read(HKEY_CURRENT_USER, key, L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS) light = value;
-        size = sizeof(value);
-        if (read(HKEY_CURRENT_USER, key, L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS) transparency = value;
+    if (sysCache.highContrast) {
+        return {sysCache.hcWin, sysCache.hcText, sysCache.hcText, sysCache.hcHighlight, sysCache.hcGray, true, false, false};
     }
-    if (lib) FreeLibrary(lib);
+    const DWORD light = sysCache.light, transparency = sysCache.transparency;
     const auto& cfg = theme::current();
     const bool isLight = cfg.hudTheme == theme::ModeOverride::light ||
                          (cfg.hudTheme == theme::ModeOverride::autoMode && light != 0);
@@ -262,15 +359,68 @@ void flushComposition() {
     FreeLibrary(lib);
 }
 
+struct CachedTile {
+    std::unique_ptr<ui::Dib> dib;
+    bool inUse{};
+    ULONGLONG lastUsed{};
+};
+
+struct TileLease {
+    CachedTile* slot{};
+    std::unique_ptr<ui::Dib> owned;
+    ui::Dib* dib{};
+
+    TileLease(HDC ref, int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        static thread_local std::array<CachedTile, 8> pool{};
+        static thread_local ULONGLONG clock = 0;
+        const ULONGLONG stamp = ++clock;
+        if (w <= 1024 && h <= 1024) {
+            CachedTile* victim = nullptr;
+            for (auto& c : pool) {
+                if (!c.inUse && c.dib && c.dib->width == w && c.dib->height == h) {
+                    c.inUse = true;
+                    c.lastUsed = stamp;
+                    slot = &c;
+                    dib = c.dib.get();
+                    return;
+                }
+                if (!c.inUse && (!victim || !c.dib || (victim->dib && c.lastUsed < victim->lastUsed))) {
+                    victim = &c;
+                }
+            }
+            if (victim) {
+                victim->dib.reset(new(std::nothrow) ui::Dib(ref, w, h));
+                if (victim->dib && victim->dib->pixels) {
+                    victim->inUse = true;
+                    victim->lastUsed = stamp;
+                    slot = victim;
+                    dib = victim->dib.get();
+                    return;
+                }
+                victim->dib.reset();
+            }
+        }
+        owned.reset(new(std::nothrow) ui::Dib(ref, w, h));
+        if (owned && owned->pixels) dib = owned.get();
+    }
+    ~TileLease() {
+        if (slot) slot->inUse = false;
+    }
+    TileLease(const TileLease&) = delete;
+    TileLease& operator=(const TileLease&) = delete;
+};
+
 void paintSurface(HWND window, HDC dc, const Palette& p, bool material, bool printing, float) {
     RECT r{};
     GetClientRect(window, &r);
-    ui::Dib tile(dc, r.right, r.bottom);
-    if (!tile.pixels) {
+    TileLease lease(dc, r.right, r.bottom);
+    if (!lease.dib || !lease.dib->pixels) {
         SetDCBrushColor(dc, p.surface);
         FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         return;
     }
+    auto& tile = *lease.dib;
     const bool glass = material && !printing;
     const Pixel fill = background(p, glass);
     std::fill_n(tile.pixels, tile.width * tile.height, fill);
@@ -307,8 +457,9 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
     const int h = d.rcItem.bottom - d.rcItem.top;
     if (w <= 0 || h <= 0) return;
     const float scale = dpiScale(d.hwndItem);
-    ui::Dib tile(d.hDC, w, h);
-    if (!tile.pixels) return;
+    TileLease lease(d.hDC, w, h);
+    if (!lease.dib || !lease.dib->pixels) return;
+    auto& tile = *lease.dib;
 
     const Pixel surface = background(p, material);
     ui::Canvas canvas(tile.dc, tile.pixels, w, h);
@@ -323,13 +474,23 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
     const unsigned maxHoverAlpha = (material && !p.highContrast) ? 165u : 255u;
     const unsigned hoverAlpha = static_cast<unsigned>(maxHoverAlpha * std::clamp(look.selectedAlpha, 0.0f, 1.0f) + 0.5f);
 
-    if (highlighted && hoverAlpha) {
+    if (look.sharedPill && look.sharedPill->alpha > 0.01f && !p.highContrast) {
+        if (look.split && look.splitHot) {
+            canvas.fillRound({0, 0, w, h}, radius, p.hover, material ? 42u : 64u);
+        }
+        SpringPill local = *look.sharedPill;
+        local.x -= static_cast<float>(d.rcItem.left);
+        local.y -= static_cast<float>(d.rcItem.top);
+        paintSpringPill(canvas, local, p, material, scale, 1.0f);
+    }
+
+    if (highlighted && hoverAlpha && (!look.suppressHoverFill || p.highContrast)) {
         canvas.fillRound({0, 0, w, h}, radius, p.hover, hoverAlpha);
     }
 
     const int splitW = look.split ? static_cast<int>(std::lround(22.0f * scale)) : 0;
     const int splitX = w - splitW;
-    if (look.split && look.splitHot) {
+    if (look.split && look.splitHot && (!look.suppressHoverFill || p.highContrast)) {
         canvas.setClip({splitX, 0, w, h});
         canvas.fillRound({0, 0, w, h}, radius, p.hover, highlighted ? hoverAlpha : maxHoverAlpha);
         canvas.clearClip();
@@ -339,13 +500,18 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
         canvas.strokeRound({0, 0, w, h}, radius, std::max(1.0f, 1.0f * scale), p.muted, 128);
     }
 
+    const int offX = look.contentOffsetX;
+    if (offX != 0) {
+        canvas.setClip({0, 0, look.split ? splitX : w, h});
+    }
+
     const float cy = h * 0.5f;
-    const float cx = 10.5f * scale;
+    const float cx = 10.5f * scale + static_cast<float>(offX);
     const bool hasAvatar = look.avatarPixels && look.avatarW > 0 && look.avatarH > 0;
 
     if (hasAvatar) {
         const int av = std::max(12, static_cast<int>(std::lround(16.0f * scale)));
-        const int avLeft = static_cast<int>(std::lround(4.0f * scale));
+        const int avLeft = static_cast<int>(std::lround(4.0f * scale)) + offX;
         const int avTop = (h - av) / 2;
         drawAvatar(tile.pixels, w, h, {avLeft, avTop, avLeft + av, avTop + av}, 3.5f * scale,
                    look.avatarPixels, look.avatarW, look.avatarH);
@@ -358,8 +524,8 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
                 canvas.line(cx - 1.6f*scale, cy, cx + 1.8f*scale, cy + 3.5f*scale, 1.4f*scale, markInk);
                 break;
             case RowMark::check:
-                canvas.line(6.0f * scale, cy, 9.2f * scale, cy + 3.1f * scale, 1.6f * scale, markInk);
-                canvas.line(9.2f * scale, cy + 3.1f * scale, 15.0f * scale, cy - 3.6f * scale, 1.6f * scale, markInk);
+                canvas.line(6.0f * scale + offX, cy, 9.2f * scale + offX, cy + 3.1f * scale, 1.6f * scale, markInk);
+                canvas.line(9.2f * scale + offX, cy + 3.1f * scale, 15.0f * scale + offX, cy - 3.6f * scale, 1.6f * scale, markInk);
                 break;
             case RowMark::boxOff:
             case RowMark::boxOn: {
@@ -378,14 +544,22 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
                     const COLORREF fill = p.highContrast ? GetSysColor(COLOR_HIGHLIGHT) : accentOf(p);
                     const COLORREF chk = p.highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT)
                         : (p.light ? RGB(255, 255, 255) : RGB(6, 19, 31));
-                    const unsigned fillAlpha = ui::alphaFromCoverage(look.markFill);
+                    const float fillT = std::clamp(look.markFill, 0.0f, 1.0f);
+                    const unsigned fillAlpha = ui::alphaFromCoverage(fillT);
                     if (fillAlpha) {
                         canvas.fillRound(box, boxR, fill, fillAlpha);
                         const float s = look.markScale;
-                        canvas.line(cx - 3.2f * scale * s, cy + 0.1f * scale * s,
-                                    cx - 0.8f * scale * s, cy + 2.5f * scale * s, 1.5f * scale, chk, fillAlpha);
-                        canvas.line(cx - 0.8f * scale * s, cy + 2.5f * scale * s,
-                                    cx + 3.4f * scale * s, cy - 2.4f * scale * s, 1.5f * scale, chk, fillAlpha);
+                        const float x0 = cx - 3.2f * scale * s, y0 = cy + 0.1f * scale * s;
+                        const float x1 = cx - 0.8f * scale * s, y1 = cy + 2.5f * scale * s;
+                        const float x2 = cx + 3.4f * scale * s, y2 = cy - 2.4f * scale * s;
+                        const float p1 = std::clamp(fillT / 0.45f, 0.0f, 1.0f);
+                        const float p2 = std::clamp((fillT - 0.38f) / 0.62f, 0.0f, 1.0f);
+                        if (p1 > 0.01f) {
+                            canvas.line(x0, y0, x0 + (x1 - x0) * p1, y0 + (y1 - y0) * p1, 1.5f * scale, chk, fillAlpha);
+                        }
+                        if (p2 > 0.01f) {
+                            canvas.line(x1, y1, x1 + (x2 - x1) * p2, y1 + (y2 - y1) * p2, 1.5f * scale, chk, fillAlpha);
+                        }
                     }
                 }
                 break;
@@ -450,14 +624,14 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
     }
 
     const int rightPad = static_cast<int>(std::lround((look.split ? 6.0f : 8.0f) * scale));
-    int cursorRight = w - splitW - rightPad;
+    int cursorRight = w - splitW - rightPad + offX;
 
     // Right-side semantic badge (always right-aligned cleanly before split divider)
     cursorRight -= drawRightBadge(canvas, cursorRight, cy, scale, p, look.rightBadge, 255);
 
-    const int textLeft = look.fullLeft
+    const int textLeft = (look.fullLeft
         ? static_cast<int>(std::lround(8.0f * scale))
-        : static_cast<int>(std::lround((hasAvatar ? 24.0f : 21.0f) * scale));
+        : static_cast<int>(std::lround((hasAvatar ? 24.0f : 21.0f) * scale))) + offX;
 
     int trailingReserved = 0;
     bool trailingSqueezed = false;
@@ -481,7 +655,7 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
         cursorRight -= trailingReserved;
     }
 
-    const int textRight = std::max(textLeft, std::min(cursorRight, w - splitW - rightPad - look.editInset));
+    const int textRight = std::max(textLeft, std::min(cursorRight, w - splitW - rightPad - look.editInset + offX));
     const int availLabelW = std::max(0, textRight - textLeft);
     const int natLabelW = (look.label && *look.label) ? ui::textWidth(font, look.label, look.literal) : 0;
     const bool labelSqueezed = (look.label && *look.label && natLabelW + 2 > availLabelW);
@@ -497,6 +671,8 @@ void drawMenuRow(const DRAWITEMSTRUCT& d, const Palette& p, bool material,
     if (labelSqueezed && look.showSqueezedExclaim && theme::current().showSqueezedBadge && !p.highContrast && !hasAvatar) {
         drawSqueezedExclaim(canvas, cx, cy, scale, p, look.mark != RowMark::none, 255);
     }
+
+    if (offX != 0) canvas.clearClip();
 
     if (look.split) {
         const float divX = static_cast<float>(splitX) + 0.5f;
@@ -550,118 +726,198 @@ void drawCategoryIcon(HDC dc,const RECT& bounds,HWND window,const Palette& p,boo
 void drawRotaryHeader(HDC dc, const RECT& bounds, HWND window, const Palette& p, bool material,
                       const wchar_t* const labels[3], const RotaryState& rotary, LampState lamp,
                       bool drawLamp, const bool pageErrors[3], HFONT normalFont, HFONT smallFont,
-                      bool focused, ULONGLONG now, bool animationsOk, float opacity) {
+                      bool focused, ULONGLONG now, bool animationsOk, float opacity,
+                      float pageSlidePx, bool suppressSlotHover, float crownSpark, int crownDir,
+                      const SpringPill* sharedPill) {
     const int w = bounds.right - bounds.left, h = bounds.bottom - bounds.top;
     if (w <= 0 || h <= 0) return;
     const float s = dpiScale(window);
-    ui::Dib tile(dc, w, h);
-    if (!tile.pixels) return;
+    TileLease lease(dc, w, h);
+    if (!lease.dib || !lease.dib->pixels) return;
+    auto& tile = *lease.dib;
     const Pixel surface = background(p, material);
     ui::Canvas c(tile.dc, tile.pixels, w, h);
     c.clear(surface);
 
     const auto& cfg = theme::current();
-    const float cy = h * 0.5f;
     const float exp = rotary.currentExpand(now, cfg.headerTransitionMs, animationsOk);
-    if (rotary.hovered || exp > 0.01f) {
-        const unsigned bgA = static_cast<unsigned>(std::lround((rotary.hovered ? 26.0f : 18.0f * exp)));
-        c.fillRound({0, 0, w, h}, 6.0f * s, p.hover, p.highContrast ? 255 : bgA);
-    }
-    if (focused) c.strokeRound({0, 0, w, h}, 6.0f * s, std::max(1.0f, s), p.muted, 150);
+    const COLORREF acc = accentOf(p);
+    const COLORREF errCol = errorOf(p);
+    const int curPage = ((rotary.page % 3) + 3) % 3;
 
-    int vpLeft = static_cast<int>(std::lround(4.0f * s));
+    // Scheme B: Top Breathing Status Crown centered symmetrically across [0.18*w, 0.82*w].
     if (drawLamp) {
         COLORREF lampCol = idleOf(p);
         switch (lamp) {
-            case LampState::error: lampCol = errorOf(p); break;
+            case LampState::error: lampCol = errCol; break;
             case LampState::paused: lampCol = warnOf(p); break;
-            case LampState::job: lampCol = accentOf(p); break;
+            case LampState::job: lampCol = acc; break;
             case LampState::active: lampCol = okOf(p); break;
             case LampState::idle: lampCol = idleOf(p); break;
         }
-        c.fillCircle(10.5f * s, cy, 3.5f * s, lampCol, 255);
-        vpLeft = static_cast<int>(std::lround(20.0f * s));
-    }
+        const float pulse = !animationsOk
+            ? 1.0f
+            : (lamp == LampState::error
+                   ? (0.50f + 0.50f * static_cast<float>(0.5 + 0.5 * std::sin(static_cast<double>(now) * 0.01)))
+                   : (lamp == LampState::idle
+                          ? 0.72f
+                          : (0.74f + 0.26f * static_cast<float>(0.5 + 0.5 * std::sin(static_cast<double>(now) * 0.0036)))));
 
-    const int vpRight = w - static_cast<int>(std::lround(3.0f * s));
-    const int vpW = std::max(1, vpRight - vpLeft);
-    c.setClip({vpLeft, 0, vpRight, h});
+        const float cx0 = static_cast<float>(w) * 0.18f;
+        const float cx1 = static_cast<float>(w) * 0.82f;
+        const float cy0 = 0.8f * s;
+        const float cy1 = std::max(cy0 + 2.6f * s, 3.8f * s);
 
-    const int curPage = ((rotary.page % 3) + 3) % 3;
-    const COLORREF acc = accentOf(p);
-    const COLORREF errCol = errorOf(p);
-
-    if (exp < 0.04f) {
-        // Resting minimal header: active category label + 3 tiny micro-dots (•••) on the right
-        const wchar_t* cur = labels[curPage];
-        const int textW = ui::textWidth(normalFont, cur);
-        const int tx = drawLamp ? vpLeft : std::max(vpLeft, (vpLeft + vpRight - textW) / 2);
-        c.text({tx, 0, std::max(tx, vpRight - static_cast<int>(std::lround(20.0f * s))), h}, cur, normalFont,
-               (p.highContrast && rotary.hovered) ? GetSysColor(COLOR_HIGHLIGHTTEXT) : p.ink,
-               DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, 255);
-        for (int i = 0; i < 3; ++i) {
-            const float dx = vpRight - static_cast<float>(3 - i) * 5.6f * s + 1.5f * s;
-            const COLORREF dcCol = pageErrors[i] ? errCol : (i == curPage ? acc : p.muted);
-            const unsigned da = (pageErrors[i] || i == curPage) ? 255u : 115u;
-            c.fillCircle(dx, cy, 1.7f * s, dcCol, da);
-        }
-    } else {
-        // Expanded 3-slot cyclic rotary ring ("中间大两边小")
-        const float vcx = vpLeft + vpW * 0.5f;
-        const int centerW = std::max(ui::textWidth(normalFont, labels[curPage]) + static_cast<int>(std::lround(12.0f * s)),
-                                     static_cast<int>(std::lround(36.0f * s)));
-        const int pillL = static_cast<int>(std::lround(vcx - centerW * 0.5f));
-        const int pillR = static_cast<int>(std::lround(vcx + centerW * 0.5f));
-        c.fillRound({pillL, static_cast<LONG>(std::lround(1.5f * s)), pillR, h - static_cast<LONG>(std::lround(1.5f * s))},
-                    5.0f * s, acc, static_cast<unsigned>(std::lround((p.light ? 38.0f : 48.0f) * exp)));
-
-        const float wingShift = std::clamp(vpW * 0.34f, 28.0f * s, 38.0f * s) * exp;
-        for (int idx = 0; idx < 3; ++idx) {
-            int rel = (idx - curPage + 3) % 3;
-            if (rel == 2) rel = -1;
-            const wchar_t* lbl = labels[idx];
-            if (rel == 0) {
-                const COLORREF curCol = p.highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : lerpColor(p.ink, acc, exp * 0.85f);
-                c.text({pillL, 0, pillR, h}, lbl, normalFont, curCol,
-                       DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, 255);
-                if (pageErrors[idx]) {
-                    c.fillCircle(pillR - 3.5f * s, 4.5f * s, 2.0f * s, errCol, 255);
-                }
-            } else {
-                const float wcx = vcx + rel * wingShift;
-                const int ww = ui::textWidth(smallFont, lbl) + static_cast<int>(std::lround(8.0f * s));
-                const int wl = static_cast<int>(std::lround(wcx - ww * 0.5f));
-                const int wr = static_cast<int>(std::lround(wcx + ww * 0.5f));
-                const bool wingHot = rotary.hovered && rotary.hotZone == rel;
-                if (wingHot) {
-                    c.fillRound({wl, static_cast<LONG>(std::lround(2.5f * s)), wr, h - static_cast<LONG>(std::lround(2.5f * s))},
-                                4.5f * s, p.hover,
-                                p.highContrast ? 200u : static_cast<unsigned>(std::lround(130.0f * exp)));
-                }
-                const COLORREF wingCol = wingHot ? (p.highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : p.ink) : p.muted;
-                const unsigned wingA = static_cast<unsigned>(std::lround((wingHot ? 235.0f : 170.0f) * exp));
-                c.text({wl, 0, wr, h}, lbl, smallFont, wingCol,
-                       DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, wingA);
-                if (pageErrors[idx]) {
-                    const float pipX = std::clamp(static_cast<float>(wr) - 2.0f * s, static_cast<float>(vpLeft) + 2.0f * s, static_cast<float>(vpRight) - 2.0f * s);
-                    c.fillCircle(pipX, 4.5f * s, 1.9f * s, errCol, static_cast<unsigned>(std::lround(235.0f * exp)));
+        // Soft downward atmospheric crown wash (live animation only, deterministic on WM_PRINTCLIENT)
+        if (animationsOk && !p.highContrast && tile.pixels) {
+            const float washCx = w * 0.5f;
+            const float washRx = std::max(24.0f * s, (cx1 - cx0) * 0.72f);
+            const float washRy = std::min(static_cast<float>(h), 18.0f * s);
+            const int maxY = std::min(h, static_cast<int>(std::ceil(washRy)));
+            for (int y = 0; y < maxY; ++y) {
+                const float ny = (y + 0.5f) / washRy;
+                const float fy = (1.0f - ny) * (1.0f - ny);
+                for (int x = 0; x < w; ++x) {
+                    const float nx = (x + 0.5f - washCx) / washRx;
+                    const float d2 = nx * nx + ny * ny * 0.65f;
+                    if (d2 >= 1.0f) continue;
+                    const float falloff = (1.0f - d2) * fy;
+                    const unsigned wa = static_cast<unsigned>(std::lround((p.light ? 22.0f : 28.0f) * pulse * falloff));
+                    if (wa > 1) {
+                        const auto idx = static_cast<std::size_t>(y) * w + x;
+                        tile.pixels[idx] = ui::over(tile.pixels[idx], lampCol, wa);
+                    }
                 }
             }
         }
 
-        // Soft horizontal edge fade inside the expanded rotary viewport
+        const RECT crownRc{
+            static_cast<LONG>(std::lround(cx0)),
+            static_cast<LONG>(std::lround(cy0)),
+            static_cast<LONG>(std::lround(cx1)),
+            static_cast<LONG>(std::lround(cy1))
+        };
+        const unsigned crownAlpha = p.highContrast ? 255u : static_cast<unsigned>(std::lround(255.0f * pulse));
+        c.fillRound(crownRc, 1.6f * s, lampCol, crownAlpha);
+
+        if (animationsOk && crownSpark < 0.99f && !p.highContrast) {
+            const float sp = easeOutCubic(crownSpark);
+            const float sx = crownDir >= 0 ? (cx0 + (cx1 - cx0) * sp) : (cx1 - (cx1 - cx0) * sp);
+            const float sy = (cy0 + cy1) * 0.5f;
+            const float fade = 1.0f - std::clamp(crownSpark, 0.0f, 1.0f);
+            c.fillCircle(sx, sy, 5.2f * s, lampCol, static_cast<unsigned>(std::lround(145.0f * fade)));
+            c.fillCircle(sx, sy, 2.4f * s, RGB(255, 255, 255), static_cast<unsigned>(std::lround(220.0f * fade)));
+        }
+    }
+
+    const int vpLeft = static_cast<int>(std::lround(4.0f * s));
+    const int vpRight = std::max(vpLeft + 1, w - vpLeft);
+    const int vpW = std::max(1, vpRight - vpLeft);
+    const int dialTop = drawLamp ? static_cast<int>(std::lround(5.0f * s)) : static_cast<int>(std::lround(1.0f * s));
+    const int dialBot = std::max(dialTop + 1, h - static_cast<int>(std::lround(1.0f * s)));
+    const float dialCy = (dialTop + dialBot) * 0.5f;
+
+    // Subtle recessed coaxial dial track
+    if (!p.highContrast) {
+        const float trackMix = 0.30f + 0.70f * exp;
+        const unsigned trackA = static_cast<unsigned>(std::lround((p.light ? 22.0f : 28.0f) * trackMix));
+        c.fillRound({vpLeft, dialTop, vpRight, dialBot}, 6.0f * s, p.hover, trackA);
+    } else if (rotary.hovered) {
+        c.fillRound({vpLeft, dialTop, vpRight, dialBot}, 6.0f * s, p.hover, 255);
+    }
+    if (focused) c.strokeRound({vpLeft, dialTop, vpRight, dialBot}, 6.0f * s, std::max(1.0f, s), p.muted, 150);
+
+    c.setClip({vpLeft, dialTop, vpRight, dialBot});
+
+    if (sharedPill && sharedPill->alpha > 0.01f && !p.highContrast) {
+        SpringPill local = *sharedPill;
+        local.x -= static_cast<float>(bounds.left);
+        local.y -= static_cast<float>(bounds.top);
+        paintSpringPill(c, local, p, material, s, 1.0f);
+    }
+
+    // 100% centered coaxial dial: active category stays centered at all exp values (zero threshold jump).
+    const float vcx = vpLeft + vpW * 0.5f;
+    const float curCx = vcx + pageSlidePx;
+    const int centerW = std::max(ui::textWidth(normalFont, labels[curPage]) + static_cast<int>(std::lround(14.0f * s)),
+                                 static_cast<int>(std::lround(38.0f * s)));
+    const int pillL = static_cast<int>(std::lround(curCx - centerW * 0.5f));
+    const int pillR = static_cast<int>(std::lround(curCx + centerW * 0.5f));
+
+    if (!suppressSlotHover && (rotary.hovered || exp > 0.02f)) {
+        const float slotStrength = std::max(rotary.hovered ? 0.45f : 0.0f, exp);
+        c.fillRound({pillL, dialTop + static_cast<LONG>(std::lround(1.0f * s)),
+                     pillR, dialBot - static_cast<LONG>(std::lround(1.0f * s))},
+                    5.5f * s, acc, static_cast<unsigned>(std::lround((p.light ? 34.0f : 44.0f) * slotStrength)));
+    }
+
+    const COLORREF curCol = (p.highContrast && rotary.hovered)
+        ? GetSysColor(COLOR_HIGHLIGHTTEXT)
+        : (exp > 0.05f ? lerpColor(p.ink, acc, exp * 0.80f) : p.ink);
+    c.text({pillL, dialTop, pillR, dialBot}, labels[curPage], normalFont, curCol,
+           DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, 255);
+    if (pageErrors[curPage]) {
+        c.fillCircle(static_cast<float>(pillR) - 3.5f * s, dialTop + 4.0f * s, 1.9f * s, errCol, 255);
+    }
+
+    // Symmetrical resting micro-ticks (· 常驻 ·) that cross-fade smoothly into cylindrical wings
+    const float tickFade = std::clamp(1.0f - exp * 1.7f, 0.0f, 1.0f);
+    if (tickFade > 0.01f) {
+        const float tickOff = std::min(std::max(centerW * 0.5f + 7.5f * s, 26.0f * s), vpW * 0.38f);
+        const int prevIdx = (curPage + 2) % 3;
+        const int nextIdx = (curPage + 1) % 3;
+        const COLORREF lCol = pageErrors[prevIdx] ? errCol : p.muted;
+        const COLORREF rCol = pageErrors[nextIdx] ? errCol : p.muted;
+        const unsigned lA = static_cast<unsigned>(std::lround((pageErrors[prevIdx] ? 255.0f : 120.0f) * tickFade));
+        const unsigned rA = static_cast<unsigned>(std::lround((pageErrors[nextIdx] ? 255.0f : 120.0f) * tickFade));
+        c.fillCircle(vcx - tickOff, dialCy, 1.7f * s, lCol, lA);
+        c.fillCircle(vcx + tickOff, dialCy, 1.7f * s, rCol, rA);
+    }
+
+    // Continuous cylindrical wing unfolding
+    const float wingFade = std::clamp((exp - 0.06f) / 0.94f, 0.0f, 1.0f);
+    if (wingFade > 0.01f) {
+        const float targetShift = std::clamp(vpW * 0.34f, 28.0f * s, 42.0f * s);
+        const float wingShift = 22.0f * s + (targetShift - 22.0f * s) * exp;
+        for (int idx = 0; idx < 3; ++idx) {
+            int rel = (idx - curPage + 3) % 3;
+            if (rel == 0) continue;
+            if (rel == 2) rel = -1;
+            const wchar_t* lbl = labels[idx];
+            const float wcx = vcx + rel * wingShift + pageSlidePx * 0.7f;
+            const int ww = ui::textWidth(smallFont, lbl) + static_cast<int>(std::lround(8.0f * s));
+            const int wl = static_cast<int>(std::lround(wcx - ww * 0.5f));
+            const int wr = static_cast<int>(std::lround(wcx + ww * 0.5f));
+            const bool wingHot = rotary.hovered && rotary.hotZone == rel;
+            if (!suppressSlotHover && wingHot) {
+                c.fillRound({wl, dialTop + static_cast<LONG>(std::lround(1.5f * s)),
+                             wr, dialBot - static_cast<LONG>(std::lround(1.5f * s))},
+                            4.5f * s, p.hover,
+                            p.highContrast ? 200u : static_cast<unsigned>(std::lround(130.0f * wingFade)));
+            }
+            const COLORREF wingCol = wingHot ? (p.highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : p.ink) : p.muted;
+            const unsigned wingA = static_cast<unsigned>(std::lround((wingHot ? 240.0f : 175.0f) * wingFade));
+            c.text({wl, dialTop, wr, dialBot}, lbl, smallFont, wingCol,
+                   DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, wingA);
+            if (pageErrors[idx]) {
+                const float pipX = std::clamp(static_cast<float>(wr) - 2.0f * s,
+                                              static_cast<float>(vpLeft) + 2.0f * s,
+                                              static_cast<float>(vpRight) - 2.0f * s);
+                c.fillCircle(pipX, dialTop + 4.0f * s, 1.8f * s, errCol, static_cast<unsigned>(std::lround(235.0f * wingFade)));
+            }
+        }
+
+        // Soft horizontal edge fade inside the coaxial dial viewport
         if (!p.highContrast) {
-            const float fadeW = std::max(8.0f * s, vpW * 0.14f);
-            for (int y = 0; y < h; ++y) {
+            const float fadeW = std::max(8.0f * s, vpW * 0.13f);
+            for (int y = dialTop; y < dialBot; ++y) {
                 for (int x = vpLeft; x < vpRight; ++x) {
                     const float dEdge = std::min(static_cast<float>(x - vpLeft), static_cast<float>(vpRight - 1 - x));
                     if (dEdge >= fadeW) continue;
                     const float keep = 0.25f + 0.75f * (dEdge / fadeW);
-                    const float fAmt = 1.0f - keep * exp;
-                    if (fAmt < 0.999f) {
-                        const auto idxPx = static_cast<std::size_t>(y) * w + x;
-                        tile.pixels[idxPx] = ui::fade(tile.pixels[idxPx], surface, ui::alphaFromCoverage(1.0f - (1.0f - keep) * exp));
-                    }
+                    const auto idxPx = static_cast<std::size_t>(y) * w + x;
+                    tile.pixels[idxPx] = ui::fade(tile.pixels[idxPx], surface,
+                                                  ui::alphaFromCoverage(1.0f - (1.0f - keep) * wingFade));
                 }
             }
         }
@@ -675,14 +931,99 @@ void drawRotaryHeader(HDC dc, const RECT& bounds, HWND window, const Palette& p,
     tile.copyTo(dc, bounds.left, bounds.top);
 }
 
+void paintSpringPill(ui::Canvas& canvas, const SpringPill& pill, const Palette& p, bool material,
+                     float scale, float opacity) {
+    if (p.highContrast || pill.alpha <= 0.01f || opacity <= 0.01f) return;
+    const float stretch = std::clamp(std::abs(pill.vy) * 0.0055f, 0.0f, 4.5f * scale);
+    const RECT rc{
+        static_cast<LONG>(std::lround(pill.x)),
+        static_cast<LONG>(std::lround(pill.y - stretch * 0.5f)),
+        static_cast<LONG>(std::lround(pill.x + pill.w)),
+        static_cast<LONG>(std::lround(pill.y + pill.h + stretch * 0.5f))
+    };
+    if (rc.right <= rc.left || rc.bottom <= rc.top) return;
+    const float vis = std::clamp(pill.alpha * opacity, 0.0f, 1.0f);
+    const COLORREF acc = accentOf(p);
+    const unsigned fillA = static_cast<unsigned>(std::lround((material ? (p.light ? 52.0f : 56.0f) : (p.light ? 44.0f : 52.0f)) * vis));
+    const unsigned baseHoverA = static_cast<unsigned>(std::lround((material ? 130.0f : 185.0f) * vis));
+    canvas.fillRound(rc, pill.r, p.hover, baseHoverA);
+    canvas.fillRound(rc, pill.r, acc, fillA);
+    canvas.strokeRound(rc, pill.r, std::max(1.0f, 1.0f * scale), acc,
+                       static_cast<unsigned>(std::lround((p.light ? 88.0f : 102.0f) * vis)));
+}
+
+void drawRevealBorder(ui::Canvas& canvas, RECT bounds, float radius, POINT clientCursor, const Palette& p,
+                      float scale, COLORREF glowColor, float opacity) {
+    if (p.highContrast || !canvas.pixels() || opacity <= 0.01f) return;
+    const int cw = canvas.width(), ch = canvas.height();
+    const int x0 = std::max<int>(0, bounds.left), y0 = std::max<int>(0, bounds.top);
+    const int x1 = std::min<int>(cw, bounds.right), y1 = std::min<int>(ch, bounds.bottom);
+    if (x0 >= x1 || y0 >= y1) return;
+
+    const float maxR = 124.0f * std::max(0.75f, scale);
+    const float dxBox = clientCursor.x < bounds.left ? static_cast<float>(bounds.left - clientCursor.x)
+        : (clientCursor.x > bounds.right ? static_cast<float>(clientCursor.x - bounds.right) : 0.0f);
+    const float dyBox = clientCursor.y < bounds.top ? static_cast<float>(bounds.top - clientCursor.y)
+        : (clientCursor.y > bounds.bottom ? static_cast<float>(clientCursor.y - bounds.bottom) : 0.0f);
+    if (dxBox * dxBox + dyBox * dyBox > maxR * maxR) return;
+
+    const float cx = (bounds.left + bounds.right) * 0.5f;
+    const float cy = (bounds.top + bounds.bottom) * 0.5f;
+    const float rr = std::clamp(radius, 1.0f, std::min(bounds.right - bounds.left, bounds.bottom - bounds.top) * 0.5f);
+    const float hx = std::max(1.0f, (bounds.right - bounds.left) * 0.5f - rr);
+    const float hy = std::max(1.0f, (bounds.bottom - bounds.top) * 0.5f - rr);
+    const int skipL = static_cast<int>(std::ceil(bounds.left + rr + 2.0f));
+    const int skipR = static_cast<int>(std::floor(bounds.right - rr - 2.0f));
+    const int skipT = static_cast<int>(std::ceil(bounds.top + 3.0f * scale));
+    const int skipB = static_cast<int>(std::floor(bounds.bottom - 3.0f * scale));
+
+    const COLORREF col = glowColor != CLR_INVALID ? glowColor : accentOf(p);
+    const float peakA = (p.light ? 195.0f : 225.0f) * std::clamp(opacity, 0.0f, 1.0f);
+    ui::Pixel* dst = canvas.pixels();
+    const float maxR2 = maxR * maxR;
+    const float invR2 = 1.0f / maxR2;
+
+    for (int y = y0; y < y1; ++y) {
+        const bool midY = (y > skipT && y < skipB);
+        const float py = y + 0.5f;
+        const float qy = std::abs(py - cy) - hy;
+        const float dyc = py - static_cast<float>(clientCursor.y);
+        const float dyc2 = dyc * dyc;
+        if (dyc2 >= maxR2) continue;
+        for (int x = x0; x < x1; ++x) {
+            if (midY && x > skipL && x < skipR) {
+                x = skipR - 1;
+                continue;
+            }
+            const float px = x + 0.5f;
+            const float dxc = px - static_cast<float>(clientCursor.x);
+            const float d2 = dxc * dxc + dyc2;
+            if (d2 >= maxR2) continue;
+            const float qx = std::abs(px - cx) - hx;
+            const float sd = (qx <= 0.0f || qy <= 0.0f)
+                ? (std::max(qx, qy) - rr)
+                : (std::hypot(qx, qy) - rr);
+            const float edgeCov = std::clamp(1.25f - std::abs(sd + 0.65f), 0.0f, 1.0f);
+            if (edgeCov <= 0.01f) continue;
+            const float fall = 1.0f - d2 * invR2;
+            const unsigned a = static_cast<unsigned>(std::lround(peakA * fall * fall * edgeCov));
+            if (a > 1) {
+                const auto idx = static_cast<std::size_t>(y) * cw + x;
+                dst[idx] = ui::over(dst[idx], col, a);
+            }
+        }
+    }
+}
+
 void drawStatusRow(HDC dc, const RECT& bounds, HWND window, const Palette& p, bool material,
                    const wchar_t* text, StatusTone tone, HFONT font, float opacity) {
     const int w = bounds.right - bounds.left;
     const int h = bounds.bottom - bounds.top;
     if (w <= 0 || h <= 0) return;
     const float scale = dpiScale(window);
-    ui::Dib tile(dc, w, h);
-    if (!tile.pixels) return;
+    TileLease lease(dc, w, h);
+    if (!lease.dib || !lease.dib->pixels) return;
+    auto& tile = *lease.dib;
 
     const Pixel surface = background(p, material);
     ui::Canvas canvas(tile.dc, tile.pixels, w, h);

@@ -21,7 +21,8 @@ float roundedSd(float x, float y, float left, float top, float right, float bott
     const float py = std::abs(y - cy) - (hh - r);
     const float qx = std::max(px, 0.0f);
     const float qy = std::max(py, 0.0f);
-    return std::hypot(qx, qy) + std::min(std::max(px, py), 0.0f) - r;
+    const float corner = (qx > 0.0f && qy > 0.0f) ? std::sqrt(qx * qx + qy * qy) : (qx + qy);
+    return corner + std::min(std::max(px, py), 0.0f) - r;
 }
 
 } // namespace
@@ -136,15 +137,50 @@ void Canvas::fillRound(RECT r, float radius, COLORREF color, unsigned alpha) {
     const float ft = static_cast<float>(r.top);
     const float fr = static_cast<float>(r.right);
     const float fb = static_cast<float>(r.bottom);
-    for (int y = y0; y < y1; ++y) {
-        for (int x = x0; x < x1; ++x) {
-            const float sd = roundedSd(x + 0.5f, y + 0.5f, fl, ft, fr, fb, radius);
+    const float rr = std::clamp(radius, 0.0f, std::min(fr - fl, fb - ft) * 0.5f);
+    const int pad = static_cast<int>(std::ceil(rr + 2.0f));
+    const int ix0 = std::max<int>(x0, static_cast<int>(r.left) + pad);
+    const int ix1 = std::min<int>(x1, static_cast<int>(r.right) - pad);
+    const int iy0 = std::max<int>(y0, static_cast<int>(r.top) + pad);
+    const int iy1 = std::min<int>(y1, static_cast<int>(r.bottom) - pad);
+    const Pixel solidPm = premultiply(color, alpha);
+    const unsigned inv = 255u - alpha;
+
+    auto blendAa = [&](Pixel* row, int y, int fromX, int toX) {
+        const float py = static_cast<float>(y) + 0.5f;
+        for (int x = fromX; x < toX; ++x) {
+            const float sd = roundedSd(static_cast<float>(x) + 0.5f, py, fl, ft, fr, fb, radius);
             const unsigned cov = alphaFromCoverage(0.5f - sd);
             if (!cov) continue;
             const unsigned a = (cov * alpha + 127) / 255;
             if (!a) continue;
-            auto& p = pixels_[y * width_ + x];
-            p = over(p, color, a);
+            row[x] = over(row[x], color, a);
+        }
+    };
+
+    for (int y = y0; y < y1; ++y) {
+        Pixel* row = pixels_ + y * width_;
+        if (y >= iy0 && y < iy1 && ix1 > ix0) {
+            blendAa(row, y, x0, ix0);
+            if (alpha == 255u) {
+                std::fill_n(row + ix0, ix1 - ix0, solidPm);
+            } else {
+                for (int x = ix0; x < ix1; ++x) {
+                    const Pixel b = row[x];
+                    if (!b) {
+                        row[x] = solidPm;
+                    } else {
+                        row[x] = solidPm +
+                            ((((b >> 24) * inv + 127u) / 255u) << 24 |
+                             ((((b >> 16) & 255u) * inv + 127u) / 255u) << 16 |
+                             ((((b >> 8) & 255u) * inv + 127u) / 255u) << 8 |
+                             (((b & 255u) * inv + 127u) / 255u));
+                    }
+                }
+            }
+            blendAa(row, y, ix1, x1);
+        } else {
+            blendAa(row, y, x0, x1);
         }
     }
 }
@@ -162,15 +198,32 @@ void Canvas::strokeRound(RECT r, float radius, float weight, COLORREF color, uns
     const float fr = static_cast<float>(r.right);
     const float fb = static_cast<float>(r.bottom);
     const float half = weight * 0.5f;
-    for (int y = y0; y < y1; ++y) {
-        for (int x = x0; x < x1; ++x) {
-            const float sd = roundedSd(x + 0.5f, y + 0.5f, fl, ft, fr, fb, radius);
+    const float rr = std::clamp(radius, 0.0f, std::min(fr - fl, fb - ft) * 0.5f);
+    const int pad = static_cast<int>(std::ceil(rr + weight + 2.0f));
+    const int ix0 = std::max<int>(x0, static_cast<int>(r.left) + pad);
+    const int ix1 = std::min<int>(x1, static_cast<int>(r.right) - pad);
+    const int iy0 = std::max<int>(y0, static_cast<int>(r.top) + pad);
+    const int iy1 = std::min<int>(y1, static_cast<int>(r.bottom) - pad);
+
+    auto strokeSpan = [&](Pixel* row, int y, int fromX, int toX) {
+        const float py = static_cast<float>(y) + 0.5f;
+        for (int x = fromX; x < toX; ++x) {
+            const float sd = roundedSd(static_cast<float>(x) + 0.5f, py, fl, ft, fr, fb, radius);
             const unsigned cov = alphaFromCoverage(half + 0.5f - std::abs(sd + half));
             if (!cov) continue;
             const unsigned a = (cov * alpha + 127) / 255;
             if (!a) continue;
-            auto& p = pixels_[y * width_ + x];
-            p = over(p, color, a);
+            row[x] = over(row[x], color, a);
+        }
+    };
+
+    for (int y = y0; y < y1; ++y) {
+        Pixel* row = pixels_ + y * width_;
+        if (y >= iy0 && y < iy1 && ix1 > ix0) {
+            strokeSpan(row, y, x0, ix0);
+            strokeSpan(row, y, ix1, x1);
+        } else {
+            strokeSpan(row, y, x0, x1);
         }
     }
 }
@@ -182,15 +235,26 @@ void Canvas::fillCircle(float cx, float cy, float radius, COLORREF color, unsign
     const int y0 = std::max<int>(clip_.top, static_cast<int>(std::floor(cy - radius - 1)));
     const int x1 = std::min<int>(clip_.right, static_cast<int>(std::ceil(cx + radius + 1)));
     const int y1 = std::min<int>(clip_.bottom, static_cast<int>(std::ceil(cy + radius + 1)));
+    const float rOuter = radius + 0.5f;
+    const float rOuter2 = rOuter * rOuter;
+    const float rInner = std::max(0.0f, radius - 0.5f);
+    const float rInner2 = rInner * rInner;
     for (int y = y0; y < y1; ++y) {
+        const float dy = static_cast<float>(y) + 0.5f - cy;
+        const float dy2 = dy * dy;
+        Pixel* row = pixels_ + y * width_;
         for (int x = x0; x < x1; ++x) {
-            const float dist = std::hypot(x + 0.5f - cx, y + 0.5f - cy);
-            const unsigned cov = alphaFromCoverage(radius + 0.5f - dist);
-            if (!cov) continue;
-            const unsigned a = (cov * alpha + 127) / 255;
-            if (!a) continue;
-            auto& p = pixels_[y * width_ + x];
-            p = over(p, color, a);
+            const float dx = static_cast<float>(x) + 0.5f - cx;
+            const float d2 = dx * dx + dy2;
+            if (d2 >= rOuter2) continue;
+            unsigned a = alpha;
+            if (d2 > rInner2) {
+                const unsigned cov = alphaFromCoverage(rOuter - std::sqrt(d2));
+                if (!cov) continue;
+                a = (cov * alpha + 127) / 255;
+                if (!a) continue;
+            }
+            row[x] = over(row[x], color, a);
         }
     }
 }
@@ -203,23 +267,29 @@ void Canvas::line(float x1, float y1, float x2, float y2, float weight, COLORREF
     const float dy = y2 - y1;
     const float length2 = dx * dx + dy * dy;
     if (length2 == 0) return;
+    const float invLen2 = 1.0f / length2;
+    const float rOuter = radius + 0.5f;
+    const float rOuter2 = rOuter * rOuter;
     const int left = std::max<int>(clip_.left, static_cast<int>(std::floor(std::min(x1, x2) - radius - 1)));
     const int top = std::max<int>(clip_.top, static_cast<int>(std::floor(std::min(y1, y2) - radius - 1)));
     const int right = std::min<int>(clip_.right, static_cast<int>(std::ceil(std::max(x1, x2) + radius + 1)));
     const int bottom = std::min<int>(clip_.bottom, static_cast<int>(std::ceil(std::max(y1, y2) + radius + 1)));
     for (int y = top; y < bottom; ++y) {
+        const float fy = static_cast<float>(y) + 0.5f - y1;
+        Pixel* row = pixels_ + y * width_;
         for (int x = left; x < right; ++x) {
-            float vx = x + 0.5f - x1;
-            float vy = y + 0.5f - y1;
-            const float t = std::clamp((vx * dx + vy * dy) / length2, 0.0f, 1.0f);
+            float vx = static_cast<float>(x) + 0.5f - x1;
+            float vy = fy;
+            const float t = std::clamp((vx * dx + vy * dy) * invLen2, 0.0f, 1.0f);
             vx -= t * dx;
             vy -= t * dy;
-            const unsigned cov = alphaFromCoverage(radius + 0.5f - std::sqrt(vx * vx + vy * vy));
+            const float d2 = vx * vx + vy * vy;
+            if (d2 >= rOuter2) continue;
+            const unsigned cov = alphaFromCoverage(rOuter - std::sqrt(d2));
             if (!cov) continue;
             const unsigned a = (cov * alpha + 127) / 255;
             if (!a) continue;
-            auto& p = pixels_[y * width_ + x];
-            p = over(p, color, a);
+            row[x] = over(row[x], color, a);
         }
     }
 }
@@ -238,26 +308,52 @@ void Canvas::text(RECT r, const wchar_t* str, HFONT font, COLORREF color, UINT d
     const int y1 = std::min<int>(clip_.bottom, r.bottom);
     if (x0 >= x1 || y0 >= y1) return;
 
-    if (!scratch_ || scratch_->width < rw || scratch_->height < rh) {
-        const int nextW = std::max(rw, scratch_ ? scratch_->width : 0);
-        const int nextH = std::max(rh, scratch_ ? scratch_->height : 0);
-        std::unique_ptr<Dib> next(new(std::nothrow) Dib(dc_, nextW, nextH));
-        if (!next || !next->pixels) return;
-        scratch_ = std::move(next);
-    }
-    for (int sy = 0; sy < rh; ++sy)
-        std::fill_n(scratch_->pixels + sy * scratch_->width, rw, 0);
+    struct ScratchLease {
+        Dib* dib{};
+        bool* busyFlag{};
+        ~ScratchLease() { if (busyFlag) *busyFlag = false; }
+    };
+    static thread_local std::unique_ptr<Dib> tlTextScratch;
+    static thread_local bool tlTextBusy = false;
 
-    HGDIOBJ old = SelectObject(scratch_->dc, font ? static_cast<HGDIOBJ>(font) : GetStockObject(DEFAULT_GUI_FONT));
-    SetTextColor(scratch_->dc, RGB(255, 255, 255));
-    SetBkMode(scratch_->dc, TRANSPARENT);
+    ScratchLease lease{};
+    if (!tlTextBusy && rw <= 1024 && rh <= 256) {
+        if (!tlTextScratch || tlTextScratch->width < rw || tlTextScratch->height < rh) {
+            const int nextW = std::min(1024, std::max(rw, tlTextScratch ? tlTextScratch->width : 0));
+            const int nextH = std::min(256, std::max(rh, tlTextScratch ? tlTextScratch->height : 0));
+            std::unique_ptr<Dib> next(new(std::nothrow) Dib(nullptr, nextW, nextH));
+            if (next && next->pixels) tlTextScratch = std::move(next);
+        }
+        if (tlTextScratch && tlTextScratch->pixels && tlTextScratch->width >= rw && tlTextScratch->height >= rh) {
+            tlTextBusy = true;
+            lease.dib = tlTextScratch.get();
+            lease.busyFlag = &tlTextBusy;
+        }
+    }
+    if (!lease.dib) {
+        if (!scratch_ || scratch_->width < rw || scratch_->height < rh) {
+            const int nextW = std::max(rw, scratch_ ? scratch_->width : 0);
+            const int nextH = std::max(rh, scratch_ ? scratch_->height : 0);
+            std::unique_ptr<Dib> next(new(std::nothrow) Dib(dc_, nextW, nextH));
+            if (!next || !next->pixels) return;
+            scratch_ = std::move(next);
+        }
+        lease.dib = scratch_.get();
+    }
+    Dib* activeScratch = lease.dib;
+    for (int sy = 0; sy < rh; ++sy)
+        std::fill_n(activeScratch->pixels + sy * activeScratch->width, rw, 0);
+
+    HGDIOBJ old = SelectObject(activeScratch->dc, font ? static_cast<HGDIOBJ>(font) : GetStockObject(DEFAULT_GUI_FONT));
+    SetTextColor(activeScratch->dc, RGB(255, 255, 255));
+    SetBkMode(activeScratch->dc, TRANSPARENT);
     RECT local{0, 0, rw, rh};
-    DrawTextW(scratch_->dc, str, -1, &local, dtFlags);
-    SelectObject(scratch_->dc, old);
+    DrawTextW(activeScratch->dc, str, -1, &local, dtFlags);
+    SelectObject(activeScratch->dc, old);
     GdiFlush();
 
     for (int y = y0; y < y1; ++y) {
-        const Pixel* srcRow = scratch_->pixels + (y - r.top) * scratch_->width;
+        const Pixel* srcRow = activeScratch->pixels + (y - r.top) * activeScratch->width;
         Pixel* dstRow = pixels_ + y * width_;
         for (int x = x0; x < x1; ++x) {
             const Pixel sp = srcRow[x - r.left];
@@ -274,13 +370,17 @@ int textWidth(HFONT font, const wchar_t* str,bool literal) {
     const i18n::Label label(str,literal);
     str=label.get();
     if (!str || !*str) return 0;
-    HDC dc = CreateCompatibleDC(nullptr);
+    struct ThreadMeasureDc {
+        HDC dc = CreateCompatibleDC(nullptr);
+        ~ThreadMeasureDc() { if (dc) DeleteDC(dc); }
+    };
+    static thread_local ThreadMeasureDc measure;
+    HDC dc = measure.dc;
     if (!dc) return 0;
     HGDIOBJ old = SelectObject(dc, font ? static_cast<HGDIOBJ>(font) : GetStockObject(DEFAULT_GUI_FONT));
     SIZE sz{};
     GetTextExtentPoint32W(dc, str, static_cast<int>(std::wcslen(str)), &sz);
     SelectObject(dc, old);
-    DeleteDC(dc);
     return sz.cx;
 }
 

@@ -1,4 +1,5 @@
 #include "game_overlay.h"
+#include "ambient_colors.h"
 #include "i18n/text.h"
 #include "components/features.h"
 #include "option_editor.h"
@@ -9,6 +10,7 @@
 #include "ui_canvas.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -26,9 +28,9 @@ namespace lite {
 namespace {
 constexpr wchar_t editorClass[] = L"OkApGameEditor", hudClass[] = L"OkApGameHud";
 constexpr int lockId = 401, pauseId = 402, closeId = 403, headerLockId = 405;
-constexpr int topBarHeight = 24, rotaryBarTop = 24, rotaryBarBottom = 46, headHeight = 48;
-constexpr int rowHeight = 26, footerHeight = 36;
-constexpr int headerActionsWidth = 48;
+constexpr int topBarHeight = 30, rotaryBarTop = 0, rotaryBarBottom = 30, headHeight = 30;
+constexpr int rowHeight = 26, footerHeight = 30;
+constexpr int headerActionsWidth = 40;
 constexpr int capsuleHeight = 24;
 constexpr int taskCount = static_cast<int>(std::size(trayTasks));
 constexpr UINT repaint = WM_APP + 1, reflow = WM_APP + 2;
@@ -60,8 +62,18 @@ const TaskEntry* taskFor(int id) {
 }
 
 bool animationsAllowed(bool highContrast) {
-    BOOL enabled = TRUE;
-    return !highContrast && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled;
+    if (highContrast) return false;
+    static thread_local ULONGLONG lastTick = 0;
+    static thread_local bool valid = false;
+    static thread_local bool cached = true;
+    const ULONGLONG now = GetTickCount64();
+    if (!valid || now < lastTick || now - lastTick >= 250) {
+        BOOL enabled = TRUE;
+        cached = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled;
+        lastTick = now;
+        valid = true;
+    }
+    return cached;
 }
 
 float clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
@@ -113,90 +125,129 @@ Proc loadProc(HMODULE lib, const char* name) {
     return proc;
 }
 
+struct AccentPolicy {
+    int accentState;
+    int accentFlags;
+    DWORD gradientColor;
+    int animationId;
+};
+struct WindowCompAttrData {
+    DWORD attrib;
+    void* pvData;
+    SIZE_T cbData;
+};
+using SetCompAttrFn = BOOL(WINAPI*)(HWND, WindowCompAttrData*);
+
+struct DwmApi {
+    decltype(&DwmIsCompositionEnabled) isCompositionEnabled{};
+    decltype(&DwmExtendFrameIntoClientArea) extendFrame{};
+    decltype(&DwmSetWindowAttribute) setAttr{};
+    decltype(&DwmEnableBlurBehindWindow) enableBlurBehind{};
+    SetCompAttrFn setCompAttr{};
+};
+
+const DwmApi& dwmApi() {
+    static const DwmApi api = [] {
+        DwmApi a{};
+        if (HMODULE dwm = GetModuleHandleW(L"dwmapi.dll");
+            dwm || (dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))) {
+            a.isCompositionEnabled = loadProc<decltype(&DwmIsCompositionEnabled)>(dwm, "DwmIsCompositionEnabled");
+            a.extendFrame = loadProc<decltype(&DwmExtendFrameIntoClientArea)>(dwm, "DwmExtendFrameIntoClientArea");
+            a.setAttr = loadProc<decltype(&DwmSetWindowAttribute)>(dwm, "DwmSetWindowAttribute");
+            a.enableBlurBehind = loadProc<decltype(&DwmEnableBlurBehindWindow)>(dwm, "DwmEnableBlurBehindWindow");
+        }
+        if (HMODULE user = GetModuleHandleW(L"user32.dll");
+            user || (user = LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))) {
+            a.setCompAttr = loadProc<SetCompAttrFn>(user, "SetWindowCompositionAttribute");
+        }
+        return a;
+    }();
+    return api;
+}
+
 bool isDefaultDesktop() {
+    static thread_local HDESK cachedDesk = nullptr;
+    static thread_local bool cachedResult = false;
+    HDESK desk = GetThreadDesktop(GetCurrentThreadId());
+    if (!desk) return false;
+    if (desk == cachedDesk) return cachedResult;
     wchar_t name[64]{};
     DWORD needed{};
-    HDESK desk = GetThreadDesktop(GetCurrentThreadId());
-    return desk && GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name), &needed) &&
-           _wcsicmp(name, L"Default") == 0;
+    cachedResult = GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name), &needed) &&
+                   _wcsicmp(name, L"Default") == 0;
+    cachedDesk = desk;
+    return cachedResult;
+}
+
+struct DwmCompCache {
+    ULONGLONG tick{};
+    bool valid{};
+    bool active{};
+};
+thread_local DwmCompCache tlDwmCache{};
+
+void invalidateDwmCache() {
+    tlDwmCache.valid = false;
 }
 
 bool dwmCompositionActive() {
-    HMODULE lib = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!lib) return false;
-    BOOL enabled = FALSE;
-    auto check = loadProc<decltype(&DwmIsCompositionEnabled)>(lib, "DwmIsCompositionEnabled");
-    const bool ok = check && SUCCEEDED(check(&enabled)) && enabled;
-    FreeLibrary(lib);
-    return ok;
+    const ULONGLONG now = GetTickCount64();
+    if (!tlDwmCache.valid || now < tlDwmCache.tick || now - tlDwmCache.tick >= 500) {
+        BOOL enabled = FALSE;
+        const auto& api = dwmApi();
+        tlDwmCache.active = api.isCompositionEnabled && SUCCEEDED(api.isCompositionEnabled(&enabled)) && enabled;
+        tlDwmCache.tick = now;
+        tlDwmCache.valid = true;
+    }
+    return tlDwmCache.active;
 }
 
 bool setWindowBlurPolicy(HWND hwnd, int accentState) {
-    HMODULE user = LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!user) return false;
-    struct AccentPolicy {
-        int accentState;
-        int accentFlags;
-        DWORD gradientColor;
-        int animationId;
-    };
-    struct WindowCompAttrData {
-        DWORD attrib;
-        void* pvData;
-        SIZE_T cbData;
-    };
-    using SetCompAttrFn = BOOL(WINAPI*)(HWND, WindowCompAttrData*);
-    auto setCompAttr = loadProc<SetCompAttrFn>(user, "SetWindowCompositionAttribute");
+    const auto& api = dwmApi();
     AccentPolicy acc{accentState, 0, 0, 0};
     WindowCompAttrData data{19, &acc, sizeof(acc)};
-    const bool ok = setCompAttr && setCompAttr(hwnd, &data) != FALSE;
-    FreeLibrary(user);
-    return ok;
+    return api.setCompAttr && api.setCompAttr(hwnd, &data) != FALSE;
 }
 
 bool configureDwmBlur(HWND hwnd, bool enable, bool& outWin11Rounded) {
     outWin11Rounded = false;
-    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!dwm) return false;
-    auto extend = loadProc<decltype(&DwmExtendFrameIntoClientArea)>(dwm, "DwmExtendFrameIntoClientArea");
-    auto setAttr = loadProc<decltype(&DwmSetWindowAttribute)>(dwm, "DwmSetWindowAttribute");
-    auto enableBlurBehind = loadProc<decltype(&DwmEnableBlurBehindWindow)>(dwm, "DwmEnableBlurBehindWindow");
+    const auto& api = dwmApi();
+    if (!api.extendFrame && !api.setAttr && !api.enableBlurBehind) return false;
     bool ok = false;
     if (enable) {
         MARGINS m{-1, -1, -1, -1};
-        if (extend && SUCCEEDED(extend(hwnd, &m)) && setWindowBlurPolicy(hwnd, 3 /* ACCENT_ENABLE_BLURBEHIND */)) {
-            if (setAttr) {
+        if (api.extendFrame && SUCCEEDED(api.extendFrame(hwnd, &m)) && setWindowBlurPolicy(hwnd, 3 /* ACCENT_ENABLE_BLURBEHIND */)) {
+            if (api.setAttr) {
                 const int round = 2; // DWMWCP_ROUND
-                outWin11Rounded = SUCCEEDED(setAttr(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof(round)));
+                outWin11Rounded = SUCCEEDED(api.setAttr(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof(round)));
                 if (outWin11Rounded) {
                     const DWORD noBorder = 0xFFFFFFFEu; // DWMWA_COLOR_NONE
-                    setAttr(hwnd, 34 /* DWMWA_BORDER_COLOR */, &noBorder, sizeof(noBorder));
+                    api.setAttr(hwnd, 34 /* DWMWA_BORDER_COLOR */, &noBorder, sizeof(noBorder));
                 }
             }
             ok = true;
         } else {
             m = {};
-            if (extend) extend(hwnd, &m);
+            if (api.extendFrame) api.extendFrame(hwnd, &m);
             setWindowBlurPolicy(hwnd, 0);
         }
     } else {
         setWindowBlurPolicy(hwnd, 0);
         MARGINS m{};
-        if (extend) extend(hwnd, &m);
-        if (enableBlurBehind) {
+        if (api.extendFrame) api.extendFrame(hwnd, &m);
+        if (api.enableBlurBehind) {
             DWM_BLURBEHIND bb{};
             bb.dwFlags = DWM_BB_ENABLE;
             bb.fEnable = FALSE;
-            enableBlurBehind(hwnd, &bb);
+            api.enableBlurBehind(hwnd, &bb);
         }
-        if (setAttr) {
+        if (api.setAttr) {
             const int defCorner = 0;
-            setAttr(hwnd, 33, &defCorner, sizeof(defCorner));
+            api.setAttr(hwnd, 33, &defCorner, sizeof(defCorner));
         }
         SetWindowRgn(hwnd, nullptr, FALSE);
         ok = true;
     }
-    FreeLibrary(dwm);
     return ok;
 }
 
@@ -210,19 +261,17 @@ void resetLayeredMode(HWND hwnd) {
 
 void applyWin10BlurRegion(HWND hwnd, int w, int h, float scale) {
     SetWindowRgn(hwnd, nullptr, FALSE);
-    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!dwm) return;
-    if (auto enableBlurBehind = loadProc<decltype(&DwmEnableBlurBehindWindow)>(dwm, "DwmEnableBlurBehindWindow")) {
+    const auto& api = dwmApi();
+    if (api.enableBlurBehind) {
         const int r2 = std::max(2, static_cast<int>(std::lround(16.0f * scale)));
         HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r2, r2);
         DWM_BLURBEHIND bb{};
         bb.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
         bb.fEnable = TRUE;
         bb.hRgnBlur = rgn;
-        enableBlurBehind(hwnd, &bb);
+        api.enableBlurBehind(hwnd, &bb);
         if (rgn) SetWindowRgn(hwnd, rgn, FALSE);
     }
-    FreeLibrary(dwm);
 }
 
 Colors themeColors(const menu::Palette& sysPal, const theme::Config& cfg, bool blurActive = false) {
@@ -369,7 +418,8 @@ void drawPlayTri(ui::Canvas& c, float cx, float cy, float scale, COLORREF color,
     c.line(lx, cy + h, lx, cy - h, 1.3f * scale, color, alpha);
 }
 
-void drawCheckbox(ui::Canvas& c, float cx, float cy, float scale, bool on, const Colors& col, unsigned alpha) {
+void drawCheckbox(ui::Canvas& c, float cx, float cy, float scale, bool on, const Colors& col, unsigned alpha,
+                  float fillT = 1.0f) {
     const float half = 5.5f * scale;
     const RECT box{
         static_cast<LONG>(std::lround(cx - half)),
@@ -378,9 +428,19 @@ void drawCheckbox(ui::Canvas& c, float cx, float cy, float scale, bool on, const
         static_cast<LONG>(std::lround(cy + half))
     };
     if (on) {
+        const float ft = clamp01(fillT);
         c.fillRound(box, 3.0f * scale, col.accent, alpha);
-        c.line(cx - 2.9f * scale, cy + 0.1f * scale, cx - 0.7f * scale, cy + 2.3f * scale, 1.4f * scale, col.onAccent, alpha);
-        c.line(cx - 0.7f * scale, cy + 2.3f * scale, cx + 3.1f * scale, cy - 2.2f * scale, 1.4f * scale, col.onAccent, alpha);
+        const float p1 = clamp01(ft / 0.45f);
+        const float p2 = clamp01((ft - 0.38f) / 0.62f);
+        const float ax = cx - 2.9f * scale, ay = cy + 0.1f * scale;
+        const float mx = cx - 0.7f * scale, my = cy + 2.3f * scale;
+        const float bx = cx + 3.1f * scale, by = cy - 2.2f * scale;
+        if (p1 > 0.01f) {
+            c.line(ax, ay, ax + (mx - ax) * p1, ay + (my - ay) * p1, 1.4f * scale, col.onAccent, alpha);
+        }
+        if (p2 > 0.01f) {
+            c.line(mx, my, mx + (bx - mx) * p2, my + (by - my) * p2, 1.4f * scale, col.onAccent, alpha);
+        }
     } else {
         c.strokeRound(box, 3.0f * scale, 1.2f * scale, col.muted, alpha);
     }
@@ -433,9 +493,9 @@ void pillPerimeterPoint(float left, float top, float right, float bottom, float 
 }
 
 void paintComet(ui::Canvas& c, float left, float top, float right, float bottom, float radius, float headU,
-                float tailFraction, COLORREF headCol, COLORREF tailCol, float width, unsigned baseAlpha) {
+                float tailFraction, COLORREF headCol, COLORREF tailCol, float width, unsigned baseAlpha,
+                unsigned darkRimAlpha = 0) {
     constexpr int segs = 22;
-    const float step = tailFraction / static_cast<float>(segs);
     for (int i = 0; i < segs; ++i) {
         const float t0 = static_cast<float>(i) / static_cast<float>(segs);
         const float t1 = static_cast<float>(i + 1) / static_cast<float>(segs);
@@ -445,6 +505,10 @@ void paintComet(ui::Canvas& c, float left, float top, float right, float bottom,
         pillPerimeterPoint(left, top, right, bottom, radius, u0, x0, y0);
         pillPerimeterPoint(left, top, right, bottom, radius, u1, x1, y1);
         const float fade = (1.0f - t0);
+        if (darkRimAlpha > 2) {
+            const unsigned da = static_cast<unsigned>(std::lround(darkRimAlpha * fade * fade));
+            if (da > 2) c.line(x0, y0, x1, y1, width * (0.45f + 0.55f * fade) + 1.6f, RGB(8, 13, 24), da);
+        }
         const unsigned a = static_cast<unsigned>(std::lround(baseAlpha * fade * fade));
         if (a > 2) c.line(x0, y0, x1, y1, width * (0.45f + 0.55f * fade), lerpColor(headCol, tailCol, t0), a);
     }
@@ -477,6 +541,15 @@ struct GameOverlay::View {
     menu::RotaryState hudRotary{};
     int hudClickZone{};
     bool hudPressedExpanded{};
+    menu::SpringPill editorPill{};
+    ULONGLONG hudPageSlideStart{};
+    ULONGLONG hudCrownSparkStart{};
+    int hudPageSlideDir{1};
+    bool hudMouseActive{};
+    ULONGLONG lastMoveRepaintTick{};
+    bool hudHeaderDragArmed{};
+    POINT hudHeaderDragStart{};
+    mutable std::unique_ptr<ui::Dib> rotaryTile;
     std::wstring activeThemePack;
     theme::ModeOverride activeHudTheme{theme::ModeOverride::autoMode};
     static bool hasOptions(const overlay::Entry& e) {
@@ -528,6 +601,23 @@ struct GameOverlay::View {
     ULONGLONG nameAnimStart[taskCount]{};
     bool nameAnimActive[taskCount]{};
 
+    struct Shockwave { ULONGLONG start{}; COLORREF tint{CLR_INVALID}; };
+    std::array<Shockwave, 3> shockwaves{};
+    ULONGLONG taskFlashStart[taskCount]{};
+    ULONGLONG taskCheckAnimStart[taskCount]{};
+    std::wstring badgeText;
+    COLORREF badgeColor{CLR_INVALID};
+    ULONGLONG badgeStart{};
+    ULONGLONG badgeHoldMs{1800};
+    bool badgeActive{};
+    bool badgeIsMixedReason{};
+    int badgeBaseW{};
+    ULONGLONG* lastMixedReasonPopAt{};
+    bool prevMixedOrState{};
+
+    bool hasChameleon{};
+    float chamR[2]{}, chamG[2]{}, chamB[2]{};
+
     ULONGLONG pulseStart{};
     int pulseCount{};
     ULONGLONG lastAnimTick{};
@@ -543,19 +633,18 @@ struct GameOverlay::View {
     bool win11RoundCorners{};
     BYTE appliedLayeredAlpha{255};
     SIZE lastBlurRegionSize{};
+    UINT activeAnimInterval{};
 
-    void syncBlurMode() {
+    void syncBlurMode(const menu::Palette& sysPal, const theme::Config& cfg) {
         if (!window) return;
-        const auto& cfg = theme::current();
-        const auto sysPal = menu::palette();
         const bool wantBlur = !editing && !highContrast && !sysPal.highContrast &&
                               cfg.capsuleBlur && sysPal.transparency &&
                               isDefaultDesktop() && dwmCompositionActive();
         if (wantBlur == blurBehindActive) return;
         if (wantBlur) {
             resetLayeredMode(window);
-            appliedLayeredAlpha = idleAlpha;
-            SetLayeredWindowAttributes(window, 0, appliedLayeredAlpha, LWA_ALPHA);
+            appliedLayeredAlpha = 255;
+            SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
             bool win11 = false;
             if (configureDwmBlur(window, true, win11)) {
                 blurBehindActive = true;
@@ -577,6 +666,10 @@ struct GameOverlay::View {
         }
     }
 
+    void syncBlurMode() {
+        syncBlurMode(menu::palette(), theme::current());
+    }
+
     RECT capsuleBoundsNow(ULONGLONG now) const {
         if (morphActive) {
             const float t = clamp01(static_cast<float>(now - morphStart) / static_cast<float>(collapseMs));
@@ -596,10 +689,10 @@ struct GameOverlay::View {
     int px(int n) const { return MulDiv(n, dpi, 96); }
     RECT headerAction(int right, int top, int id) const {
         if (id == overlay::categoryId) {
-            return {px(4), top + px(rotaryBarTop), std::max(px(4) + 1, right - px(4)), top + px(rotaryBarBottom)};
+            return {px(18), top + px(4), std::max(px(19), right - px(39)), top + px(28)};
         }
         const int slot = id == closeId ? 0 : 1;
-        return {right - px(4 + 21 * slot + 20), top + px(2), right - px(4 + 21 * slot), top + px(22)};
+        return {right - px(3 + 18 * slot + 17), top + px(5), right - px(3 + 18 * slot), top + px(25)};
     }
     float scale() const { return dpi / 96.0f; }
 
@@ -621,15 +714,19 @@ struct GameOverlay::View {
         return false;
     }
 
+    bool pickupHasRuleError() const {
+        return tasks.pickup && options.collection.filterNames &&
+               (collectionRuleError(options.collection.miningBlacklist) ||
+                collectionRuleError(options.collection.loggingBlacklist) ||
+                collectionRuleError(options.collection.pickupBlacklist));
+    }
+
     bool taskHasError(int id) const {
         if (id == kGeneralRow) return *settingsSaveFailed;
         if (const auto* t = taskFor(id)) {
             if (tasks.*t->enabled && components::missingRow(t->id, options, commands) != 0) return true;
-            if (t->id == kPickupId && tasks.pickup && options.collection.filterNames) {
-                return collectionRuleError(options.collection.miningBlacklist) ||
-                       collectionRuleError(options.collection.loggingBlacklist) ||
-                       collectionRuleError(options.collection.pickupBlacklist);
-            }
+            if (t->id == kPickupId && pickupHasRuleError()) return true;
+            if (commands.non169Window && tasks.*t->enabled && taskRequires16By9(t->id, options)) return true;
             return false;
         }
         if (id >= firstDailyId && id < firstDailyId + static_cast<int>(std::size(panel::dailyItems))) {
@@ -637,6 +734,16 @@ struct GameOverlay::View {
                    components::missingRow(id, options, commands) != 0;
         }
         return false;
+    }
+
+    void evaluateOrCounts(int& outRunnable, int& outBlocked) const {
+        outRunnable = 0;
+        outBlocked = 0;
+        for (const auto& t : trayTasks) {
+            if (!(tasks.*t.enabled)) continue;
+            if (taskHasError(t.id)) ++outBlocked;
+            else ++outRunnable;
+        }
     }
 
     void computePageErrors(bool out[3]) const {
@@ -661,18 +768,118 @@ struct GameOverlay::View {
     }
 
     bool capsuleHasError() const {
-        return *settingsSaveFailed || *positionSaveFailed || !lockKey || !pauseKey ||
-               (status && !status->empty()) || anyEnabledTaskError();
+        if (*settingsSaveFailed || *positionSaveFailed || !lockKey || !pauseKey ||
+            (status && !status->empty()))
+            return true;
+        if (const int j = commands.runningOneTime; j > 0 && j <= static_cast<int>(std::size(panel::dailyItems))) {
+            if (taskHasError(panel::dailyItems[j - 1].id)) return true;
+        }
+        int runnable = 0, blocked = 0;
+        evaluateOrCounts(runnable, blocked);
+        return blocked > 0 && runnable == 0;
     }
 
     menu::LampState editorLampState(const bool pageErrors[3]) const {
         if (*settingsSaveFailed || *positionSaveFailed || !lockKey || !pauseKey ||
-            (status && !status->empty() && !paused) || pageErrors[0] || pageErrors[1] || pageErrors[2])
+            (status && !status->empty() && !paused) || pageErrors[1] || pageErrors[2])
             return menu::LampState::error;
+        if (pageErrors[0]) {
+            int runnable = 0, blocked = 0;
+            evaluateOrCounts(runnable, blocked);
+            if (blocked > 0 && runnable == 0) return menu::LampState::error;
+        }
         if (paused) return menu::LampState::paused;
         if (runningName()) return menu::LampState::job;
         if (tasks.any()) return menu::LampState::active;
         return menu::LampState::idle;
+    }
+
+    std::wstring formatMixedReasonText(int focusTaskId) const {
+        struct BlockedItem { int id; const wchar_t* shortName; const wchar_t* reason; };
+        std::vector<BlockedItem> items;
+        for (const auto& t : trayTasks) {
+            if (!(tasks.*t.enabled)) continue;
+            if (!taskHasError(t.id)) continue;
+            const wchar_t* rsn = (t.id == kPickupId && pickupHasRuleError())
+                ? i18n::tr(L"正则有误")
+                : (components::missingRow(t.id, options, commands) != 0 ? i18n::tr(L"缺少组件") : i18n::tr(L"需 16:9"));
+            items.push_back({t.id, i18n::tr(t.shortName), rsn});
+        }
+        if (items.empty()) return {};
+        if (focusTaskId) {
+            for (std::size_t i = 1; i < items.size(); ++i) {
+                if (items[i].id == focusTaskId) {
+                    const auto chosen = items[i];
+                    items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
+                    items.insert(items.begin(), chosen);
+                    break;
+                }
+            }
+        }
+        const wchar_t* primaryReason = items[0].reason;
+        std::vector<const wchar_t*> names;
+        for (const auto& it : items) {
+            if (std::wcscmp(it.reason, primaryReason) == 0) names.push_back(it.shortName);
+        }
+        if (names.size() == 1) {
+            return std::wstring(names[0]) + L"：" + primaryReason;
+        }
+        if (names.size() == 2) {
+            return std::wstring(names[0]) + L"/" + names[1] + L"：" + primaryReason;
+        }
+        return std::wstring(names[0]) + L"等" + std::to_wstring(names.size()) + L"项：" + primaryReason;
+    }
+
+    void triggerOrUpdateMixedReason(int focusTaskId, ULONGLONG now) {
+        if (!window || editing) return;
+        int runnable = 0, blocked = 0;
+        evaluateOrCounts(runnable, blocked);
+        const bool isMixedOr = !paused && !runningName() && !capsuleHasError() && runnable > 0 && blocked > 0;
+        if (!isMixedOr) {
+            if (badgeActive && badgeIsMixedReason) {
+                badgeActive = false;
+                badgeIsMixedReason = false;
+                badgeText.clear();
+                if (!IsRectEmpty(&work)) {
+                    curCapW = toCapW = fromCapW = measureBaseCapsuleWidth();
+                    position(work, true);
+                }
+                syncAnimTimer();
+                invalidate();
+            }
+            return;
+        }
+        const std::wstring text = formatMixedReasonText(focusTaskId);
+        if (text.empty()) return;
+        const ULONGLONG lastPop = lastMixedReasonPopAt ? *lastMixedReasonPopAt : 0;
+        const bool cooldownReady = !lastPop || now < lastPop || (now - lastPop) >= 2000u;
+        const bool openReason = badgeActive && badgeIsMixedReason && now >= badgeStart &&
+                                (now - badgeStart) < (200u + badgeHoldMs);
+        if (cooldownReady) {
+            if (lastMixedReasonPopAt) *lastMixedReasonPopAt = now;
+            badgeBaseW = measureBaseCapsuleWidth();
+            badgeText = text;
+            badgeColor = RGB(248, 113, 113);
+            badgeStart = now;
+            badgeHoldMs = 1650u;
+            badgeActive = true;
+            badgeIsMixedReason = true;
+            resetIdleTimer();
+            if (!IsRectEmpty(&work)) {
+                curCapW = toCapW = measureCapsuleWidth();
+                position(work, true);
+            }
+            syncAnimTimer();
+            invalidate();
+        } else if (openReason && badgeText != text) {
+            badgeBaseW = measureBaseCapsuleWidth();
+            badgeText = text;
+            if (!IsRectEmpty(&work)) {
+                curCapW = toCapW = measureCapsuleWidth();
+                position(work, true);
+            }
+            invalidate();
+        }
     }
 
     ~View() {
@@ -682,6 +889,7 @@ struct GameOverlay::View {
             for (UINT_PTR t : {animTimerId, idleTimerId, helpTimerId, expireHelpTimerId, submenuTimerId,
                                leaveTimerId, hudRotaryHoverTimer, hudRotaryLeaveTimer, hudRotaryDwellTimer})
                 KillTimer(window, t);
+            activeAnimInterval = 0;
             DestroyWindow(window);
         }
         if (normal) DeleteObject(normal);
@@ -760,7 +968,31 @@ struct GameOverlay::View {
         }
     }
 
-    int measureCapsuleWidth() const {
+    int measureBadgeExtraWidth() const {
+        if (!badgeActive || badgeText.empty()) return 0;
+        const int tw = ui::textWidth(normal, badgeText.c_str(), true);
+        return std::min(px(180), px(22) + tw);
+    }
+
+    float badgeProgress(ULONGLONG now) const {
+        if (!badgeActive || !badgeStart || now < badgeStart) return 0.0f;
+        const ULONGLONG el = now - badgeStart;
+        constexpr ULONGLONG openMs = 200, closeMs = 220;
+        if (el < openMs) return easeOutBack(static_cast<float>(el) / static_cast<float>(openMs));
+        if (el < openMs + badgeHoldMs) return 1.0f;
+        if (el < openMs + badgeHoldMs + closeMs) {
+            return 1.0f - easeOutCubic(static_cast<float>(el - openMs - badgeHoldMs) / static_cast<float>(closeMs));
+        }
+        return 0.0f;
+    }
+
+    int currentBadgeExtra(ULONGLONG now) const {
+        const float p = badgeProgress(now);
+        if (p <= 0.005f) return 0;
+        return std::max(0, static_cast<int>(std::lround(measureBadgeExtraWidth() * p)));
+    }
+
+    int measureBaseCapsuleWidth() const {
         const int padX = px(12);
         int contentW = 0;
         const int n = selected();
@@ -784,6 +1016,13 @@ struct GameOverlay::View {
         }
         const int maxCap = IsRectEmpty(&work) ? px(420) : std::min(std::max(px(64), static_cast<int>(work.right - work.left) - px(24)), px(420));
         return std::clamp(padX + contentW + padX + px(2), px(56), maxCap);
+    }
+
+    int measureCapsuleWidth() const {
+        const int baseW = measureBaseCapsuleWidth();
+        const int extra = badgeActive ? currentBadgeExtra(GetTickCount64()) : 0;
+        const int maxCap = IsRectEmpty(&work) ? px(460) : std::min(std::max(px(64), static_cast<int>(work.right - work.left) - px(24)), px(460));
+        return std::clamp(baseW + extra, px(56), maxCap);
     }
 
     void refreshStatus(bool warnAppearedOrChanged) {
@@ -830,7 +1069,7 @@ struct GameOverlay::View {
         }
         const auto footer = std::max(ui::textWidth(normal, paused ? L"继续" : L"暂停"), ui::textWidth(normal, L"锁定"));
         w = std::max(w, 2 * (footer + px(28)));
-        const int minHeaderW = px(18 + 8 + 7 + 8 + headerActionsWidth) + ui::textWidth(heading, L"ok-ap", true);
+        const int minHeaderW = px(148);
         w = std::max(w, minHeaderW);
         cachedEditorWidth = std::clamp(w, minW, capW);
         return cachedEditorWidth;
@@ -890,10 +1129,108 @@ struct GameOverlay::View {
         return scene != theme::SceneKind::none;
     }
 
+    bool shockwaveActive(ULONGLONG now) const {
+        for (const auto& sw : shockwaves) {
+            if (sw.start && now >= sw.start && now - sw.start < 380) return true;
+        }
+        for (int i = 0; i < taskCount; ++i) {
+            if (taskFlashStart[i] && now >= taskFlashStart[i] && now - taskFlashStart[i] < 420) return true;
+        }
+        return false;
+    }
+
+    bool editorPillMoving() const {
+        if (!editing) return false;
+        const auto& p = editorPill;
+        if (!p.initialized) return p.targetAlpha > 0.008f;
+        return std::abs(p.x - p.tx) > 0.15f || std::abs(p.y - p.ty) > 0.15f ||
+               std::abs(p.w - p.tw) > 0.15f || std::abs(p.h - p.th) > 0.15f ||
+               std::abs(p.vx) > 0.6f || std::abs(p.vy) > 0.6f ||
+               std::abs(p.alpha - p.targetAlpha) > 0.008f;
+    }
+
+    void syncEditorPillTarget() {
+        if (!editing || !window) return;
+        RECT wr{};
+        if (!GetWindowRect(window, &wr)) return;
+        const int w = morphActive ? (targetShape.right - targetShape.left) : (wr.right - wr.left);
+        const int hWin = morphActive ? (targetShape.bottom - targetShape.top) : (wr.bottom - wr.top);
+        const float s = scale();
+        if (hot) {
+            const int id = GetDlgCtrlID(hot);
+            if (id == overlay::categoryId) {
+                const RECT r{px(4), px(5), std::max(px(5), w - px(4)), px(headHeight - 1)};
+                const float vpW = std::max(12.0f, static_cast<float>(r.right - r.left) - 8.0f * s);
+                const float vcx = (r.left + r.right) * 0.5f;
+                const float h = std::max(6.0f, static_cast<float>(r.bottom - r.top) - 2.0f * s);
+                if (hudRotary.expanded && hudRotary.hotZone != 0) {
+                    const float shift = std::clamp(vpW * 0.34f, 28.0f * s, 42.0f * s);
+                    const float wcx = vcx + hudRotary.hotZone * shift;
+                    const float ww = std::clamp(vpW * 0.30f, 34.0f * s, 56.0f * s);
+                    editorPill.setTarget(wcx - ww * 0.5f, static_cast<float>(r.top) + 1.0f * s, ww, h - 1.0f * s, 5.0f * s, 1.0f);
+                } else {
+                    const float cw = std::clamp(vpW * 0.36f, 40.0f * s, 64.0f * s);
+                    editorPill.setTarget(vcx - cw * 0.5f, static_cast<float>(r.top) + 0.5f * s, cw, h, 5.5f * s, 1.0f);
+                }
+                return;
+            }
+            if (id == headerLockId || id == closeId) {
+                const RECT r = headerAction(w, 0, id);
+                editorPill.setTarget(static_cast<float>(r.left), static_cast<float>(r.top),
+                                     static_cast<float>(std::max<LONG>(1L, r.right - r.left)),
+                                     static_cast<float>(std::max<LONG>(1L, r.bottom - r.top)), 4.5f * s, 0.9f);
+                return;
+            }
+            if (id == pauseId || id == lockId) {
+                const int footY = hWin - px(footerHeight) + px(3);
+                const int mid = w / 2;
+                const int fx0 = (id == pauseId) ? px(6) : (mid + px(2));
+                const int fx1 = (id == pauseId) ? (mid - px(2)) : (w - px(6));
+                editorPill.setTarget(static_cast<float>(fx0), static_cast<float>(footY),
+                                     static_cast<float>(std::max(1, fx1 - fx0)),
+                                     static_cast<float>(px(24)), 5.5f * s, 1.0f);
+                return;
+            }
+            const int pad = px(4), row = px(rowHeight);
+            int y = px(headHeight) + px(3) - scroll;
+            for (const auto& e : entries) {
+                const int rowRight = hasOptions(e) ? w - pad - px(22) : w - pad;
+                if (id == e.id) {
+                    editorPill.setTarget(static_cast<float>(pad), static_cast<float>(y),
+                                         static_cast<float>(std::max(1, rowRight - pad)), static_cast<float>(row),
+                                         5.0f * s, 1.0f);
+                    return;
+                }
+                if (hasOptions(e) && id == overlay::expanderId(e)) {
+                    editorPill.setTarget(static_cast<float>(rowRight), static_cast<float>(y),
+                                         static_cast<float>(px(22)), static_cast<float>(row),
+                                         5.0f * s, 1.0f);
+                    return;
+                }
+                y += row;
+            }
+        }
+        editorPill.setTarget(editorPill.tx, editorPill.ty, editorPill.tw, editorPill.th, editorPill.tr, 0.0f);
+    }
+
+    bool badgeTransitioning(ULONGLONG now) const {
+        if (!badgeActive || !badgeStart || now < badgeStart) return false;
+        const ULONGLONG el = now - badgeStart;
+        constexpr ULONGLONG openMs = 200;
+        return el < openMs + 32 || el + 32 >= openMs + badgeHoldMs;
+    }
+
     bool fastAnimRunning(ULONGLONG now, const theme::Config& cfg) const {
-        if (morphActive || capWidthAnim || idleFading) return true;
+        if (morphActive || capWidthAnim || idleFading || badgeTransitioning(now)) return true;
         if (animationsAllowed(highContrast)) {
-            if (editing && rotaryAnimRunning(now, cfg)) return true;
+            if (!editing && shockwaveActive(now)) return true;
+            if (editing && (rotaryAnimRunning(now, cfg) || editorPillMoving())) return true;
+            if (editing && hudPageSlideStart && now >= hudPageSlideStart && now - hudPageSlideStart < 230) return true;
+            if (editing && hudCrownSparkStart && now >= hudCrownSparkStart && now - hudCrownSparkStart < 380) return true;
+            if (editing) {
+                for (int i = 0; i < taskCount; ++i)
+                    if (taskCheckAnimStart[i] && now >= taskCheckAnimStart[i] && now - taskCheckAnimStart[i] < 160) return true;
+            }
             if (hot && now - hotSince < hoverMs) return true;
             for (int i = 0; i < taskCount; ++i)
                 if (nameAnimActive[i] && now - nameAnimStart[i] < nameInMs) return true;
@@ -902,23 +1239,39 @@ struct GameOverlay::View {
         return false;
     }
 
+    bool editorCrownBreathing() const {
+        if (!editing || !animationsAllowed(highContrast)) return false;
+        bool pageErrors[3]{};
+        computePageErrors(pageErrors);
+        return editorLampState(pageErrors) != menu::LampState::idle;
+    }
+
     void syncAnimTimer() {
         if (!window) return;
         if (!IsWindowVisible(window) || !animationsAllowed(highContrast)) {
-            KillTimer(window, animTimerId);
+            if (activeAnimInterval) {
+                KillTimer(window, animTimerId);
+                activeAnimInterval = 0;
+            }
             return;
         }
         const ULONGLONG now = GetTickCount64();
         const auto& cfg = theme::current();
-        if (fastAnimRunning(now, cfg)) {
-            lastAnimTick = lastAnimTick ? lastAnimTick : now;
-            SetTimer(window, animTimerId, 16, nullptr);
-        } else if (capsuleIdleAnimating(cfg)) {
-            lastAnimTick = lastAnimTick ? lastAnimTick : now;
-            SetTimer(window, animTimerId, 33, nullptr);
-        } else {
+        UINT wanted = 0;
+        if (fastAnimRunning(now, cfg)) wanted = 16;
+        else if (badgeActive || capsuleIdleAnimating(cfg) || editorCrownBreathing()) wanted = 33;
+        if (wanted == 0) {
             lastAnimTick = 0;
-            KillTimer(window, animTimerId);
+            if (activeAnimInterval) {
+                KillTimer(window, animTimerId);
+                activeAnimInterval = 0;
+            }
+        } else {
+            lastAnimTick = lastAnimTick ? lastAnimTick : now;
+            if (activeAnimInterval != wanted) {
+                SetTimer(window, animTimerId, wanted, nullptr);
+                activeAnimInterval = wanted;
+            }
         }
     }
 
@@ -1070,7 +1423,7 @@ struct GameOverlay::View {
                 body(overlay::expanderId(e), right, y, w - pad, y + row);
             y += row;
         }
-        const int footY = panelHeight - px(footerHeight) + px(4), mid = w / 2;
+        const int footY = panelHeight - px(footerHeight) + px(3), mid = w / 2;
         set(pauseId, px(6), footY, mid - px(2), px(24), true);
         set(lockId, mid + px(2), footY, w - px(6), px(24), true);
     }
@@ -1141,7 +1494,8 @@ struct GameOverlay::View {
                           collectionRuleError(options.collection.loggingBlacklist) ||
                           collectionRuleError(options.collection.pickupBlacklist);
             }
-            if (!squeezed && !ruleErr) return entry->help;
+            const bool ratioErr = commands.non169Window && checked(entry->id) && taskRequires16By9(entry->id, options);
+            if (!squeezed && !ruleErr && !ratioErr) return entry->help;
             contextualHelp.clear();
             if (entry->name && *entry->name) {
                 contextualHelp += i18n::tr(entry->name);
@@ -1149,6 +1503,10 @@ struct GameOverlay::View {
             }
             if (ruleErr) {
                 contextualHelp += i18n::tr(L"正则规则语法有误，请在黑名单中修正。");
+                if (ratioErr || (entry->help && *entry->help)) contextualHelp += L"\n";
+            }
+            if (ratioErr) {
+                contextualHelp += i18n::tr(L"当前游戏窗口非 16:9，此任务暂不生效。");
                 if (entry->help && *entry->help) contextualHelp += L"\n";
             }
             if (entry->help && *entry->help) contextualHelp += i18n::tr(entry->help);
@@ -1240,9 +1598,14 @@ struct GameOverlay::View {
             if (window) KillTimer(window, hudRotaryDwellTimer);
         }
         const int delta = dir < 0 ? -1 : 1;
+        hudPageSlideStart = now;
+        hudCrownSparkStart = now;
+        hudPageSlideDir = delta;
         const auto next = static_cast<PanelPage>((static_cast<int>(page) + delta + 3) % 3);
-        if (selectPage(next, commands.debug, true))
+        if (selectPage(next, commands.debug, true)) {
+            syncAnimTimer();
             SendMessageW(owner, kPanelPageChanged, static_cast<WPARAM>(next), 0);
+        }
     }
     bool showOptions(const overlay::Entry& e, bool focus) {
         if (!hasOptions(e))
@@ -1402,6 +1765,14 @@ struct GameOverlay::View {
         }
     }
 
+    COLORREF activeChameleonColor(int idx, COLORREF fallback, const theme::Config& cfg) const {
+        if (!cfg.adaptiveTint || !hasChameleon) return fallback;
+        return RGB(
+            static_cast<BYTE>(std::clamp(static_cast<int>(std::lround(chamR[idx])), 0, 255)),
+            static_cast<BYTE>(std::clamp(static_cast<int>(std::lround(chamG[idx])), 0, 255)),
+            static_cast<BYTE>(std::clamp(static_cast<int>(std::lround(chamB[idx])), 0, 255)));
+    }
+
     void paintCapsuleScene(ui::Canvas& c, RECT shape, float radius, const Colors& col, const theme::Config& cfg,
                            unsigned capAlpha) const {
         if (!capAlpha || col.highContrast) return;
@@ -1435,28 +1806,38 @@ struct GameOverlay::View {
         }
 
         if (scene == theme::SceneKind::clouds) {
-            const COLORREF cloudCol = paused ? col.capAmber
-                : (cfg.particleColor != CLR_INVALID ? cfg.particleColor : (col.lightCap ? RGB(255, 255, 255) : RGB(210, 232, 255)));
-            const float cy = shape.top + bh * 0.54f;
+            const COLORREF starAccent = activeChameleonColor(0, col.capAccent, cfg);
+            const COLORREF cloudBase = paused ? col.capAmber
+                : (cfg.particleColor != CLR_INVALID ? cfg.particleColor
+                   : (col.lightCap ? RGB(255, 255, 255) : lerpColor(RGB(232, 244, 255), starAccent, 0.20f)));
+            const COLORREF cloudCore = paused ? col.capAmber : RGB(246, 251, 255);
+            const float cy = shape.top + bh * 0.56f;
             for (int k = 0; k < 3; ++k) {
-                const float span = bw + 44.0f * s;
-                const float drift = static_cast<float>(std::fmod(scenePhase * (10.0 + k * 4.5) + k * 37.0, static_cast<double>(span)));
-                const float cx = shape.left - 22.0f * s + drift;
+                const float span = bw + 52.0f * s;
+                const float drift = static_cast<float>(std::fmod(scenePhase * (11.0 + k * 4.8) + k * 54.0, static_cast<double>(span)));
+                const float cx = shape.left - 24.0f * s + drift;
                 const float y = cy + (k - 1) * 2.8f * s;
-                const unsigned a = scA(col.lightCap ? (28u - k * 4u) : (26u - k * 4u));
-                c.fillCircle(cx, y, (6.5f - k * 0.8f) * s, cloudCol, a);
-                c.fillCircle(cx - 5.5f * s, y + 1.2f * s, (4.8f - k * 0.6f) * s, cloudCol, a);
-                c.fillCircle(cx + 5.8f * s, y + 1.4f * s, (4.5f - k * 0.5f) * s, cloudCol, a);
+                // 29% boosted base opacity (~74/255) with layered soft cloud body + bright puff core
+                const unsigned outerA = scA(col.lightCap ? (78u - k * 11u) : (74u - k * 11u));
+                const unsigned coreA = scA(col.lightCap ? (48u - k * 7u) : (44u - k * 7u));
+                const float rMain = (7.4f - k * 0.8f) * s;
+                c.fillCircle(cx, y, rMain, cloudBase, outerA);
+                c.fillCircle(cx - 6.2f * s, y + 1.3f * s, rMain * 0.74f, cloudBase, outerA);
+                c.fillCircle(cx + 6.4f * s, y + 1.5f * s, rMain * 0.70f, cloudBase, outerA);
+                c.fillCircle(cx, y - 0.6f * s, rMain * 0.56f, cloudCore, coreA);
             }
-            const int stars = std::min(3, cfg.particleCount);
+            const int stars = std::min(4, cfg.particleCount);
             for (int i = 0; i < stars; ++i) {
-                const float sx = shape.left + (0.22f + i * 0.27f) * bw;
-                const float sy = shape.top + (0.28f + (i % 2) * 0.38f) * bh;
-                const float tw = 0.45f + 0.55f * static_cast<float>(0.5 + 0.5 * std::sin(scenePhase * 2.4 + i * 1.9));
-                c.fillCircle(sx, sy, 1.3f * s, col.capAccent, scA(static_cast<unsigned>(95.0f * tw)));
+                const float sx = shape.left + (0.17f + i * 0.22f) * bw;
+                const float sy = shape.top + (0.26f + (i % 2) * 0.42f) * bh;
+                const float tw = 0.42f + 0.58f * static_cast<float>(0.5 + 0.5 * std::sin(scenePhase * 2.5 + i * 1.9));
+                c.fillCircle(sx, sy, 3.4f * s, starAccent, scA(static_cast<unsigned>(48.0f * tw)));
+                c.fillCircle(sx, sy, 1.35f * s, lerpColor(starAccent, RGB(255, 255, 255), 0.55f),
+                             scA(static_cast<unsigned>(170.0f * tw)));
             }
         } else if (scene == theme::SceneKind::fireflies) {
-            const COLORREF moteCol = cfg.particleColor != CLR_INVALID ? cfg.particleColor : col.capAccent;
+            const COLORREF moteCol = cfg.particleColor != CLR_INVALID ? cfg.particleColor
+                : activeChameleonColor(0, col.capAccent, cfg);
             const int count = std::max(1, std::min(8, cfg.particleCount));
             const float midY = shape.top + bh * 0.5f;
             for (int i = 0; i < count; ++i) {
@@ -1464,21 +1845,22 @@ struct GameOverlay::View {
                 const float mx = shape.left + px(8) + frac * std::max(4.0f, bw - px(16));
                 const float my = midY + std::sin(static_cast<float>(scenePhase * 2.0 + i * 1.7)) * 4.5f * s;
                 const float glow = 0.4f + 0.6f * static_cast<float>(0.5 + 0.5 * std::sin(scenePhase * 3.1 + i * 2.1));
-                c.fillCircle(mx, my, 3.6f * s, moteCol, scA(static_cast<unsigned>(32.0f * glow)));
-                c.fillCircle(mx, my, 1.4f * s, moteCol, scA(static_cast<unsigned>(135.0f * glow)));
+                c.fillCircle(mx, my, 4.2f * s, moteCol, scA(static_cast<unsigned>(66.0f * glow)));
+                c.fillCircle(mx, my, 1.6f * s, moteCol, scA(static_cast<unsigned>(210.0f * glow)));
             }
         } else if (scene == theme::SceneKind::silk) {
             const float span = bw + 40.0f * s;
             const float sx = shape.left - 20.0f * s + static_cast<float>(std::fmod(scenePhase * 16.0, static_cast<double>(span)));
-            const COLORREF sheen = col.lightCap ? RGB(255, 255, 255) : RGB(220, 236, 255);
+            const COLORREF sheen = col.lightCap ? RGB(255, 255, 255)
+                : lerpColor(RGB(220, 236, 255), activeChameleonColor(0, col.capAccent, cfg), 0.25f);
             c.line(sx - 6.0f * s, static_cast<float>(shape.bottom - px(3)),
                    sx + 8.0f * s, static_cast<float>(shape.top + px(3)),
-                   7.0f * s, sheen, scA(col.lightCap ? 32u : 18u));
+                   8.0f * s, sheen, scA(col.lightCap ? 64u : 48u));
         }
     }
 
     void paintCapsuleBorder(ui::Canvas& c, RECT shape, float radius, const Colors& col, const theme::Config& cfg,
-                            unsigned capAlpha) const {
+                            unsigned capAlpha, ULONGLONG now) const {
         const float s = scale();
         if (col.highContrast) {
             c.strokeRound(shape, radius, 1.2f * s, col.edge, capAlpha);
@@ -1510,22 +1892,40 @@ struct GameOverlay::View {
             return;
         }
         const float u = static_cast<float>(borderPhase - std::floor(borderPhase));
+        const unsigned darkRim = col.lightCap ? 0u : scA(130u);
         if (style == theme::BorderStyle::dualMarquee) {
             const COLORREF defaultViolet = col.lightCap ? RGB(124, 58, 237) : RGB(167, 139, 250);
-            const COLORREF head = cfg.jobHead != CLR_INVALID ? cfg.jobHead : col.capAccent;
-            const COLORREF tail = cfg.jobTail != CLR_INVALID ? cfg.jobTail : defaultViolet;
+            const COLORREF head = cfg.jobHead != CLR_INVALID ? cfg.jobHead : activeChameleonColor(0, col.capAccent, cfg);
+            const COLORREF tail = cfg.jobTail != CLR_INVALID ? cfg.jobTail : activeChameleonColor(1, defaultViolet, cfg);
             paintComet(c, static_cast<float>(shape.left), static_cast<float>(shape.top),
                        static_cast<float>(shape.right), static_cast<float>(shape.bottom),
-                       radius, u, 0.24f, head, tail, 1.7f * s, scA(235));
+                       radius, u, 0.24f, head, tail, 1.8f * s, scA(245), darkRim);
             paintComet(c, static_cast<float>(shape.left), static_cast<float>(shape.top),
                        static_cast<float>(shape.right), static_cast<float>(shape.bottom),
-                       radius, u + 0.5f, 0.22f, tail, head, 1.6f * s, scA(215));
+                       radius, u + 0.5f, 0.22f, tail, head, 1.65f * s, scA(225), (darkRim * 2u) / 3u);
         } else {
-            const COLORREF head = cfg.marqueeHead != CLR_INVALID ? cfg.marqueeHead : col.capGreen;
-            const COLORREF tail = cfg.marqueeTail != CLR_INVALID ? cfg.marqueeTail : col.capAccent;
+            const COLORREF head = cfg.marqueeHead != CLR_INVALID ? cfg.marqueeHead : activeChameleonColor(0, col.capGreen, cfg);
+            const COLORREF tail = cfg.marqueeTail != CLR_INVALID ? cfg.marqueeTail : activeChameleonColor(1, col.capAccent, cfg);
             paintComet(c, static_cast<float>(shape.left), static_cast<float>(shape.top),
                        static_cast<float>(shape.right), static_cast<float>(shape.bottom),
-                       radius, u, 0.28f, head, tail, 1.7f * s, scA(235));
+                       radius, u, 0.28f, head, tail, 1.85f * s, scA(248), darkRim);
+        }
+
+        // Dynamic-Island Action Heartbeat Shockwaves (dual-symmetric comets racing along perimeter)
+        for (const auto& sw : shockwaves) {
+            if (!sw.start || now < sw.start) continue;
+            const ULONGLONG el = now - sw.start;
+            if (el >= 360) continue;
+            const float p = static_cast<float>(el) / 360.0f;
+            const float ep = easeOutCubic(p);
+            const unsigned a = scA(static_cast<unsigned>(std::lround(245.0f * (1.0f - p))));
+            const COLORREF swCol = sw.tint != CLR_INVALID ? sw.tint : activeChameleonColor(0, col.capGreen, cfg);
+            paintComet(c, static_cast<float>(shape.left), static_cast<float>(shape.top),
+                       static_cast<float>(shape.right), static_cast<float>(shape.bottom),
+                       radius, 0.78f + ep * 0.52f, 0.22f * (1.0f - p * 0.4f), RGB(255, 255, 255), swCol, 2.3f * s, a);
+            paintComet(c, static_cast<float>(shape.left), static_cast<float>(shape.top),
+                       static_cast<float>(shape.right), static_cast<float>(shape.bottom),
+                       radius, 0.78f - ep * 0.52f, -0.22f * (1.0f - p * 0.4f), RGB(255, 255, 255), swCol, 2.3f * s, a);
         }
     }
 
@@ -1533,9 +1933,28 @@ struct GameOverlay::View {
         if (!contentAlpha) return;
         const int padX = px(12);
         const int xStart = box.left + padX;
-        const int xLimit = std::max<int>(xStart, box.right - padX);
+        const int badgeExtra = badgeActive ? currentBadgeExtra(now) : 0;
+        const int xLimit = std::max<int>(xStart, box.right - padX - badgeExtra);
         const int y0 = box.top, y1 = box.bottom;
         const int n = selected();
+
+        auto drawTransientBadge = [&]() {
+            if (!badgeActive || badgeExtra <= px(10) || badgeText.empty()) return;
+            const float p = clamp01(badgeProgress(now));
+            const unsigned ba = static_cast<unsigned>(std::lround(contentAlpha * p));
+            if (ba <= 2) return;
+            const int divX = std::min<int>(box.right - px(10), box.left + (badgeBaseW > 0 ? badgeBaseW : measureBaseCapsuleWidth()) - px(4));
+            const float s = scale();
+            const float cy = (y0 + y1) * 0.5f;
+            c.line(static_cast<float>(divX), y0 + 5.0f * s, static_cast<float>(divX), y1 - 5.0f * s,
+                   1.0f * s, col.capMuted, (ba * 115u + 127u) / 255u);
+            const COLORREF dotCol = badgeColor != CLR_INVALID ? badgeColor : col.capGreen;
+            c.fillCircle(static_cast<float>(divX) + 8.5f * s, cy, 2.7f * s, dotCol, ba);
+            const int tx = divX + px(15);
+            const int tr = std::max<int>(tx, box.right - px(8));
+            c.text({tx, y0, tr, y1}, badgeText.c_str(), normal, col.capInk,
+                   DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, ba, true);
+        };
 
         // Locked Capsule contains ZERO status circles/dots (not even on error).
         const wchar_t* errTxt = !paused ? statusText() : L"";
@@ -1558,6 +1977,7 @@ struct GameOverlay::View {
                 c.text({ex, y0, xLimit, y1}, errTxt, normal, col.capError,
                        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
             }
+            drawTransientBadge();
             return;
         }
         if (n <= 0) {
@@ -1578,6 +1998,7 @@ struct GameOverlay::View {
                            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
                 }
             }
+            drawTransientBadge();
             return;
         }
 
@@ -1591,45 +2012,28 @@ struct GameOverlay::View {
         }
 
         const unsigned baseNameAlpha = paused ? (contentAlpha * 165u + 127u) / 255u : contentAlpha;
-        if (totalW + errReserve > xLimit - xStart) {
-            std::wstring joined;
-            bool first = true;
-            for (const auto& t : trayTasks) {
-                if (!(tasks.*t.enabled)) continue;
-                if (!first) joined += L" · ";
-                joined += i18n::tr(t.shortName);
-                first = false;
-            }
-            const COLORREF colTxt = anyEnabledTaskError() ? col.capError : col.capInk;
-            const int mainLim = std::max(xStart, xLimit - (hasErrText ? std::min(errReserve, (xLimit - xStart) / 2) : 0));
-            c.text({xStart, y0, mainLim, y1}, joined.c_str(), normal, colTxt,
-                   DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, baseNameAlpha, true);
-            if (hasErrText && mainLim + sepW < xLimit) {
-                int ex = mainLim;
-                c.text({ex, y0, std::min(ex + sepW + 2, xLimit), y1}, L" · ", normal, col.capMuted,
-                       DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
-                ex += sepW;
-                c.text({ex, y0, xLimit, y1}, errTxt, normal, col.capError,
-                       DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
-            }
-            return;
-        }
+        const int mainLim = (totalW + errReserve > xLimit - xStart)
+            ? std::max(xStart, xLimit - (hasErrText ? std::min(errReserve, (xLimit - xStart) / 2) : 0))
+            : xLimit;
 
         int x = xStart;
         bool first = true;
         for (int i = 0; i < taskCount; ++i) {
             if (!(tasks.*trayTasks[i].enabled)) continue;
+            if (x >= mainLim) break;
             if (!first) {
                 const unsigned sepAlpha = (baseNameAlpha * 155u + 127u) / 255u;
-                c.text({x, y0, std::min(x + sepW + 2, xLimit), y1}, L" · ", normal, col.capMuted,
+                c.text({x, y0, std::min(x + sepW + 2, mainLim), y1}, L" · ", normal, col.capMuted,
                        DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, sepAlpha);
                 x += sepW;
+                if (x >= mainLim) break;
             }
             const wchar_t* label = trayTasks[i].shortName;
             const int w = ui::textWidth(normal, label);
             const bool errTask = taskHasError(trayTasks[i].id);
             COLORREF nameCol = errTask ? col.capError : col.capInk;
-            unsigned nameAlpha = baseNameAlpha;
+            unsigned nameAlpha = errTask ? std::min<unsigned>(255u, baseNameAlpha + 32u) : baseNameAlpha;
+            int yLift = 0;
             if (!errTask && nameAnimActive[i] && animationsAllowed(highContrast)) {
                 const ULONGLONG el = now - nameAnimStart[i];
                 if (el < nameInMs) {
@@ -1638,29 +2042,45 @@ struct GameOverlay::View {
                     nameCol = lerpColor(col.highlight, col.capInk, t);
                 }
             }
-            c.text({x, y0, std::min(x + w + 2, xLimit), y1}, label, normal, nameCol,
-                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, nameAlpha);
+            if (!errTask && taskFlashStart[i] && now >= taskFlashStart[i] && animationsAllowed(highContrast)) {
+                const ULONGLONG el = now - taskFlashStart[i];
+                if (el < 400) {
+                    const float f = 1.0f - static_cast<float>(el) / 400.0f;
+                    nameCol = lerpColor(nameCol, col.lightCap ? col.capAccent : RGB(255, 255, 255), f);
+                    nameAlpha = std::max(nameAlpha, contentAlpha);
+                    yLift = -static_cast<int>(std::lround(1.5f * scale() * std::sin(f * 3.14159265f)));
+                }
+            }
+            const bool clipped = (x + w > mainLim);
+            c.text({x, y0 + yLift, std::min(x + w + 2, mainLim), y1 + yLift}, label, normal, nameCol,
+                   DT_SINGLELINE | DT_VCENTER | (clipped ? DT_END_ELLIPSIS : 0u) | DT_NOPREFIX, nameAlpha);
             x += w;
             first = false;
         }
-        if (hasErrText && x + sepW < xLimit) {
-            c.text({x, y0, std::min(x + sepW + 2, xLimit), y1}, L" · ", normal, col.capMuted,
-                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
-            x += sepW;
-            c.text({x, y0, xLimit, y1}, errTxt, normal, col.capError,
-                   DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
+        if (hasErrText) {
+            int ex = std::min(x, mainLim);
+            if (ex + sepW < xLimit) {
+                c.text({ex, y0, std::min(ex + sepW + 2, xLimit), y1}, L" · ", normal, col.capMuted,
+                       DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
+                ex += sepW;
+                c.text({ex, y0, xLimit, y1}, errTxt, normal, col.capError,
+                       DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX, contentAlpha);
+            }
         }
+        drawTransientBadge();
     }
 
     void compositeRotaryBar(ui::Canvas& c, const RECT& rotaryRc, const menu::Palette& hudPal, COLORREF panelBg,
                             const bool pageErrors[3], menu::LampState lamp, ULONGLONG now,
-                            unsigned panAlpha) const {
+                            unsigned panAlpha, bool liveFx) const {
         const int rw = rotaryRc.right - rotaryRc.left;
         const int rh = rotaryRc.bottom - rotaryRc.top;
         if (rw <= 0 || rh <= 0 || !c.pixels()) return;
 
-        ui::Dib rTile(c.dc(), rw, rh);
-        if (!rTile.pixels) return;
+        if (!rotaryTile || rotaryTile->width != rw || rotaryTile->height != rh) {
+            rotaryTile.reset(new(std::nothrow) ui::Dib(c.dc(), rw, rh));
+        }
+        if (!rotaryTile || !rotaryTile->pixels) return;
         menu::Palette rp = hudPal;
         rp.surface = panelBg;
 
@@ -1671,9 +2091,23 @@ struct GameOverlay::View {
         rot.page = static_cast<int>(page);
         HWND catBtn = GetDlgItem(window, overlay::categoryId);
         const bool catFocused = keyboard && catBtn && GetFocus() == catBtn;
-        menu::drawRotaryHeader(rTile.dc, {0, 0, rw, rh}, window, rp, false, labels, rot, lamp,
-                               false, pageErrors, normal, smallFont ? smallFont : normal, catFocused, now,
-                               animationsAllowed(highContrast), 1.0f);
+        float pageSlidePx = 0.0f;
+        if (liveFx && hudPageSlideStart && now >= hudPageSlideStart && now - hudPageSlideStart < 210) {
+            const float u = 1.0f - static_cast<float>(now - hudPageSlideStart) / 210.0f;
+            pageSlidePx = static_cast<float>(hudPageSlideDir) * (u * u * u) * 20.0f * scale();
+        }
+        float crownSpark = 1.0f;
+        if (liveFx && hudCrownSparkStart && now >= hudCrownSparkStart && now - hudCrownSparkStart < 360) {
+            crownSpark = static_cast<float>(now - hudCrownSparkStart) / 360.0f;
+        }
+        const bool usePill = liveFx && !highContrast && editorPill.alpha > 0.01f;
+        menu::SpringPill localPill = editorPill;
+        localPill.x -= static_cast<float>(rotaryRc.left);
+        localPill.y -= static_cast<float>(rotaryRc.top);
+        menu::drawRotaryHeader(rotaryTile->dc, {0, 0, rw, rh}, window, rp, false, labels, rot, lamp,
+                               true, pageErrors, normal, smallFont ? smallFont : normal, catFocused, now,
+                               liveFx, 1.0f, pageSlidePx, usePill, crownSpark, hudPageSlideDir,
+                               usePill ? &localPill : nullptr);
         GdiFlush();
 
         const ui::Pixel bgSolid = ui::premultiply(panelBg, 255);
@@ -1685,7 +2119,7 @@ struct GameOverlay::View {
             for (int sx = 0; sx < rw; ++sx) {
                 const int dx = rotaryRc.left + sx;
                 if (dx < 0 || dx >= dstW) continue;
-                const ui::Pixel pxSrc = rTile.pixels[static_cast<std::size_t>(sy) * rw + sx];
+                const ui::Pixel pxSrc = rotaryTile->pixels[static_cast<std::size_t>(sy) * rw + sx];
                 if (pxSrc == bgSolid) continue;
                 if (panAlpha == 255) {
                     dst[static_cast<std::size_t>(dy) * dstW + dx] = pxSrc;
@@ -1698,72 +2132,60 @@ struct GameOverlay::View {
     }
 
     void paintEditorContent(ui::Canvas& c, RECT box, const Colors& col, const menu::Palette& hudPal,
-                            unsigned contentAlpha, ULONGLONG now) const {
+                            unsigned contentAlpha, ULONGLONG now, bool liveFx) const {
         if (!contentAlpha) return;
         squeezedRows.clear();
         const float s = scale();
         const int w = box.right - box.left;
-        const int topH = px(topBarHeight);
         const int head = px(headHeight);
         const int hy0 = box.top;
         const int hy1 = hy0 + head;
-        const int topY1 = hy0 + topH;
 
         bool pageErrors[3]{};
         computePageErrors(pageErrors);
         const menu::LampState lamp = editorLampState(pageErrors);
 
-        // Tier 1: Top drag grip + "ok-ap" + Single global status lamp + lock/close icon buttons
+        // Unified Scheme B Single-Tier Header: Zenith Breathing Crown + Coaxial 3-Category Dial
+        // (Zero duplicate round lamp, zero "ok-ap" title stack, zero horizontal gray divider!)
         {
-            const float gripX = box.left + 10.5f * s;
-            const float topCy = (hy0 + topY1) * 0.5f;
-            for (int r = -1; r <= 1; ++r) {
-                for (int colIdx = 0; colIdx <= 1; ++colIdx) {
-                    c.fillCircle(gripX + colIdx * 3.0f * s, topCy + r * 3.0f * s, 0.9f * s, col.muted, contentAlpha);
+            const RECT rotaryAbs{box.left, hy0, box.right, hy1};
+            compositeRotaryBar(c, rotaryAbs, hudPal, col.panelBg, pageErrors, lamp, now, contentAlpha, liveFx);
+
+            const float rotExp = hudRotary.currentExpand(now, theme::current().headerTransitionMs, liveFx);
+            const float cornerFade = clamp01(1.0f - rotExp * 0.80f);
+            const unsigned cornerA = static_cast<unsigned>(std::lround(contentAlpha * cornerFade));
+
+            // Subtle 2x3 drag grip on far left
+            if (cornerA > 4) {
+                const float gripX = box.left + 8.5f * s;
+                const float dialCy = hy0 + 17.0f * s;
+                const unsigned gripA = (cornerA * 145u + 127u) / 255u;
+                for (int r = -1; r <= 1; ++r) {
+                    for (int colIdx = 0; colIdx <= 1; ++colIdx) {
+                        c.fillCircle(gripX + colIdx * 3.0f * s, dialCy + r * 3.0f * s, 0.85f * s, col.muted, gripA);
+                    }
                 }
             }
-            const int titleL = box.left + px(18);
-            const int titleW = ui::textWidth(heading, L"ok-ap", true);
-            c.text({titleL, hy0, titleL + titleW + 2, topY1}, L"ok-ap", heading, col.ink,
-                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha, true);
 
-            const float dotR = 3.5f * s;
-            const float dotCx = titleL + titleW + px(7) + dotR;
-            COLORREF dotCol = col.muted;
-            switch (lamp) {
-                case menu::LampState::error: dotCol = col.error; break;
-                case menu::LampState::paused: dotCol = col.amber; break;
-                case menu::LampState::job: dotCol = col.accent; break;
-                case menu::LampState::active: dotCol = col.green; break;
-                case menu::LampState::idle: dotCol = col.muted; break;
-            }
-            c.fillCircle(dotCx, topCy, dotR, dotCol, contentAlpha);
-
-            for (int id : {headerLockId, closeId}) {
-                const RECT rect = headerAction(box.right, hy0, id);
-                const auto button = GetDlgItem(window, id);
-                const bool highlighted = button && (hot == button || (keyboard && GetFocus() == button));
-                if (highlighted)
-                    c.fillRound(rect, 4.f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
-                const auto ink = col.highContrast && highlighted ? col.onAccent : col.muted;
-                const float cx = (rect.left + rect.right) * .5f, cy = (rect.top + rect.bottom) * .5f;
-                if (id == closeId) {
-                    c.line(cx - 3.5f * s, cy - 3.5f * s, cx + 3.5f * s, cy + 3.5f * s, 1.3f * s, ink, contentAlpha);
-                    c.line(cx + 3.5f * s, cy - 3.5f * s, cx - 3.5f * s, cy + 3.5f * s, 1.3f * s, ink, contentAlpha);
-                } else {
-                    drawPadlock(c, cx, cy, s, ink, contentAlpha);
+            // Right micro Lock & Close icons (fading cleanly out of the way when rotary wings unfold)
+            if (cornerA > 4 || col.highContrast) {
+                for (int id : {headerLockId, closeId}) {
+                    const RECT rect = headerAction(box.right, hy0, id);
+                    const auto button = GetDlgItem(window, id);
+                    const bool highlighted = button && (hot == button || (keyboard && GetFocus() == button));
+                    const unsigned iconA = (highlighted || col.highContrast) ? contentAlpha : (cornerA * 185u + 127u) / 255u;
+                    if (highlighted && (col.highContrast || !liveFx))
+                        c.fillRound(rect, 4.f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
+                    const auto ink = col.highContrast && highlighted ? col.onAccent : (highlighted ? col.ink : col.muted);
+                    const float cx = (rect.left + rect.right) * .5f, cy = (rect.top + rect.bottom) * .5f;
+                    if (id == closeId) {
+                        c.line(cx - 3.0f * s, cy - 3.0f * s, cx + 3.0f * s, cy + 3.0f * s, 1.25f * s, ink, iconA);
+                        c.line(cx + 3.0f * s, cy - 3.0f * s, cx - 3.0f * s, cy + 3.0f * s, 1.25f * s, ink, iconA);
+                    } else {
+                        drawPadlock(c, cx, cy, s * 0.88f, ink, iconA);
+                    }
                 }
             }
-        }
-
-        // Tier 2: Full-width Rotary Ring Category Bar (no extra lamp inside)
-        {
-            const RECT rotaryLocal = headerAction(w, 0, overlay::categoryId);
-            const RECT rotaryAbs{box.left + rotaryLocal.left, hy0 + rotaryLocal.top,
-                                 box.left + rotaryLocal.right, hy0 + rotaryLocal.bottom};
-            compositeRotaryBar(c, rotaryAbs, hudPal, col.panelBg, pageErrors, lamp, now, contentAlpha);
-            c.fillRect({box.left + px(4), hy1 - 1, box.right - px(4), hy1}, col.edge,
-                       (col.edgeAlpha * contentAlpha + 127u) / 255u);
         }
 
         const int bodyStart = hy1;
@@ -1774,20 +2196,46 @@ struct GameOverlay::View {
         int y = bodyStart + px(3) - scroll;
         HWND focused = GetFocus();
 
+        // Single unbroken Magnetic Liquid Hover Pill spanning Header -> Rows -> Bottom Actions
+        const bool useEditorPill = liveFx && !col.highContrast && editorPill.alpha > 0.01f;
+        if (useEditorPill) {
+            c.setClip(box);
+            menu::SpringPill shifted = editorPill;
+            shifted.x += static_cast<float>(box.left);
+            shifted.y += static_cast<float>(box.top);
+            // Draw pill behind body rows & footer (header draws its own clipped slice inside compositeRotaryBar)
+            if (shifted.y + shifted.h > static_cast<float>(hy1)) {
+                menu::paintSpringPill(c, shifted, hudPal, false, s, static_cast<float>(contentAlpha) / 255.0f);
+            }
+            c.setClip(bodyClip);
+        }
+
+        int entryIdx = 0;
         for (const auto& t : entries) {
             HWND rowWin = GetDlgItem(window, t.id);
             const int rowRight = hasOptions(t) ? box.right - pad - px(22) : box.right - pad;
             const RECT r{box.left + pad, y, rowRight, y + row};
             const bool hov = rowWin && (hot == rowWin || hudOptionsOpen(window, t.id));
             const bool foc = keyboard && rowWin && focused == rowWin;
-            if (hov || foc) {
-                const float hAlpha = hov && animationsAllowed(highContrast)
+            if ((hov || foc) && (!useEditorPill || foc || hudOptionsOpen(window, t.id))) {
+                const float hAlpha = hov && liveFx
                     ? clamp01(static_cast<float>(now - hotSince) / static_cast<float>(hoverMs)) : 1.0f;
                 c.fillRound(r, 5.0f * s, col.hover,
                             static_cast<unsigned>((col.hoverAlpha * contentAlpha * hAlpha) / 255.0f + 0.5f));
             }
+            int slideX = 0;
+            if (liveFx && hudPageSlideStart && now >= hudPageSlideStart) {
+                const ULONGLONG delay = static_cast<ULONGLONG>(std::min(entryIdx, 6)) * 14u;
+                const ULONGLONG el = now - hudPageSlideStart;
+                if (el < delay + 175u) {
+                    const float localT = el <= delay ? 0.0f : clamp01(static_cast<float>(el - delay) / 175.0f);
+                    const float u = 1.0f - localT;
+                    slideX = static_cast<int>(std::lround(hudPageSlideDir * (u * u * u) * 18.0f * s));
+                }
+            }
+            ++entryIdx;
             const float cy = (r.top + r.bottom) * 0.5f;
-            const float cx = r.left + 11.5f * s;
+            const float cx = r.left + 11.5f * s + static_cast<float>(slideX);
             int labelOffset = 22, trail = px(6);
             const bool unavailable = disabled(t);
             COLORREF textCol = (col.highContrast && (hov || foc)) ? col.onAccent
@@ -1795,7 +2243,17 @@ struct GameOverlay::View {
 
             menu::RightBadge badge = menu::RightBadge::none;
             if (t.kind == overlay::Kind::trigger) {
-                drawCheckbox(c, cx, cy, s, checked(t.id), col, unavailable ? contentAlpha / 2 : contentAlpha);
+                float fillT = 1.0f;
+                if (liveFx && checked(t.id)) {
+                    for (int ti = 0; ti < taskCount; ++ti) {
+                        if (trayTasks[ti].id == t.id && taskCheckAnimStart[ti] && now >= taskCheckAnimStart[ti]) {
+                            const ULONGLONG el = now - taskCheckAnimStart[ti];
+                            if (el < 140u) fillT = static_cast<float>(el) / 140.0f;
+                            break;
+                        }
+                    }
+                }
+                drawCheckbox(c, cx, cy, s, checked(t.id), col, unavailable ? contentAlpha / 2 : contentAlpha, fillT);
             } else if (t.kind == overlay::Kind::daily) {
                 if (checked(t.id)) {
                     drawPauseBars(c, cx, cy, s, col.amber, contentAlpha);
@@ -1812,10 +2270,10 @@ struct GameOverlay::View {
 
             int badgeConsumed = 0;
             if (badge != menu::RightBadge::none) {
-                badgeConsumed = menu::drawRightBadge(c, r.right - px(6), cy, s, hudPal, badge, contentAlpha);
+                badgeConsumed = menu::drawRightBadge(c, r.right - px(6) + slideX, cy, s, hudPal, badge, contentAlpha);
             }
-            const int textL = r.left + px(labelOffset);
-            const int textR = std::max<int>(textL, r.right - trail - badgeConsumed);
+            const int textL = r.left + px(labelOffset) + slideX;
+            const int textR = std::max<int>(textL, r.right - trail - badgeConsumed + slideX);
             const int natW = ui::textWidth(normal, t.name);
             const bool squeezed = natW > std::max(0, textR - textL);
             if (squeezed) {
@@ -1832,7 +2290,7 @@ struct GameOverlay::View {
                 const RECT cr{box.right - pad - px(22), y, box.right - pad, y + row};
                 const bool chov = optBtn && hot == optBtn;
                 const bool cfoc = keyboard && optBtn && focused == optBtn;
-                if (chov || cfoc) {
+                if ((chov || cfoc) && (!useEditorPill || cfoc)) {
                     c.fillRound(cr, 5.0f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
                 }
                 const float divAlpha = col.edgeAlpha * contentAlpha / 255.0f;
@@ -1851,9 +2309,9 @@ struct GameOverlay::View {
             y += row;
         }
 
-        // Footer buttons
+        // Unified Slim Inline Bottom Action Row (Pause | Lock) sharing the exact same SpringPill!
         c.setClip(box);
-        const int footY = box.bottom - px(footerHeight) + px(4);
+        const int footY = box.bottom - px(footerHeight) + px(3);
         const int mid = box.left + w / 2;
         const RECT pRect{box.left + px(6), footY, mid - px(2), footY + px(24)};
         const RECT lRect{mid + px(2), footY, box.right - px(6), footY + px(24)};
@@ -1863,19 +2321,29 @@ struct GameOverlay::View {
         const bool phov = pBtn && (hot == pBtn || (keyboard && focused == pBtn));
         const bool lhov = lBtn && (hot == lBtn || (keyboard && focused == lBtn));
 
-        auto paintFooterBg = [&](const RECT& rect, bool hov) {
+        // Center subtle vertical divider between Pause and Lock
+        if (!col.highContrast) {
+            const float divAlpha = col.edgeAlpha * contentAlpha / 255.0f;
+            if (divAlpha > 0.5f) {
+                c.line(static_cast<float>(mid) + 0.5f, footY + 6.0f * s,
+                       static_cast<float>(mid) + 0.5f, footY + 18.0f * s, 1.0f * s,
+                       col.edge, static_cast<unsigned>(divAlpha));
+            }
+        }
+
+        auto paintFooterFallbackBg = [&](const RECT& rect, bool hov) {
             if (col.highContrast) {
                 if (hov) c.fillRound(rect, 5.0f * s, col.hover, contentAlpha);
                 else c.strokeRound(rect, 5.0f * s, 1.0f * s, col.edge, contentAlpha);
                 return;
             }
-            const unsigned base = std::min(255u, static_cast<unsigned>(std::lround(
-                hov ? col.hoverAlpha * 1.8f : static_cast<float>(col.hoverAlpha))));
-            c.fillRound(rect, 5.0f * s, col.hover, (base * contentAlpha + 127u) / 255u);
+            if (hov && (!useEditorPill || (keyboard && (focused == pBtn || focused == lBtn)))) {
+                c.fillRound(rect, 5.5f * s, col.hover, (col.hoverAlpha * contentAlpha + 127u) / 255u);
+            }
         };
 
         if (paused) {
-            c.fillRound(pRect, 5.0f * s, col.warnBtn, contentAlpha);
+            c.fillRound(pRect, 5.5f * s, col.warnBtn, contentAlpha);
             const int tw = ui::textWidth(normal, L"继续");
             const int totalW = px(12) + tw;
             const int startX = (pRect.left + pRect.right - totalW) / 2;
@@ -1883,7 +2351,7 @@ struct GameOverlay::View {
             c.text({startX + px(11), pRect.top, pRect.right, pRect.bottom}, L"继续", normal, col.warnText,
                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
         } else {
-            paintFooterBg(pRect, phov);
+            paintFooterFallbackBg(pRect, phov);
             const COLORREF pc = (col.highContrast && phov) ? col.onAccent : col.ink;
             const int tw = ui::textWidth(normal, L"暂停");
             const int totalW = px(12) + tw;
@@ -1893,7 +2361,7 @@ struct GameOverlay::View {
                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
         }
 
-        paintFooterBg(lRect, lhov);
+        paintFooterFallbackBg(lRect, lhov);
         const COLORREF lc = (col.highContrast && lhov) ? col.onAccent : col.ink;
         const int lw = ui::textWidth(normal, L"锁定");
         const int lTotalW = px(13) + lw;
@@ -1926,6 +2394,39 @@ struct GameOverlay::View {
                 borderPhase += dt * cfg.marqueeSpeed;
             } else if (capsuleHasError() && cfg.borderError == theme::BorderStyle::pulse) {
                 borderPhase += dt * cfg.marqueeSpeed;
+            }
+            // Smooth exponential Chameleon ambient color interpolation
+            COLORREF rawHead{}, rawTail{};
+            if (cfg.adaptiveTint && ambient::read(rawHead, rawTail)) {
+                const float k = hasChameleon ? (1.0f - std::exp(static_cast<float>(-dt) * 4.5f)) : 1.0f;
+                const COLORREF raw[2]{rawHead, rawTail};
+                for (int i = 0; i < 2; ++i) {
+                    chamR[i] += (static_cast<float>(GetRValue(raw[i])) - chamR[i]) * k;
+                    chamG[i] += (static_cast<float>(GetGValue(raw[i])) - chamG[i]) * k;
+                    chamB[i] += (static_cast<float>(GetBValue(raw[i])) - chamB[i]) * k;
+                }
+                hasChameleon = true;
+            } else if (!cfg.adaptiveTint) {
+                hasChameleon = false;
+            }
+        }
+        if (editing && animationsAllowed(highContrast)) {
+            editorPill.step(dt > 0.0 ? static_cast<float>(dt) : 0.016f);
+        }
+        if (badgeActive) {
+            constexpr ULONGLONG openMs = 200, closeMs = 220;
+            if (now >= badgeStart + openMs + badgeHoldMs + closeMs) {
+                badgeActive = false;
+                badgeIsMixedReason = false;
+                badgeText.clear();
+                curCapW = toCapW = fromCapW = measureBaseCapsuleWidth();
+                if (!editing && !morphActive && !dragging) position(work, true);
+            } else {
+                const int wanted = measureCapsuleWidth();
+                if (wanted != curCapW) {
+                    curCapW = toCapW = wanted;
+                    if (!editing && !morphActive && !dragging) position(work, true);
+                }
             }
         }
         if (morphActive) {
@@ -1968,8 +2469,10 @@ struct GameOverlay::View {
         syncAnimTimer();
     }
 
-    bool paint() {
-        syncBlurMode();
+    bool paint(bool printing = false) {
+        const auto sysPal = menu::palette();
+        const auto& cfg = theme::current();
+        syncBlurMode(sysPal, cfg);
         const ULONGLONG now = GetTickCount64();
         RECT wr{};
         if (!GetWindowRect(window, &wr) || IsRectEmpty(&wr)) return false;
@@ -1993,15 +2496,31 @@ struct GameOverlay::View {
         if (ref) ReleaseDC(window, ref);
         if (!dc || !frame.pixels()) return false;
 
-        const auto sysPal = menu::palette();
-        const auto& cfg = theme::current();
         const Colors col = themeColors(sysPal, cfg, blurBehindActive);
         const menu::Palette hudPal = toMenuPalette(col, sysPal, cfg);
         const float s = scale();
         const float capRadius = 8.0f * s;
+        const bool liveFx = !printing && animationsAllowed(highContrast);
         ui::Canvas c(dc, frame.pixels(), frame.width(), frame.height());
         c.setClip({0, 0, winW, winH});
         c.clear(0);
+
+        // Decoupled per-layer idle attenuation:
+        // Backing & center text follow the exact original idleAlpha fade (~55%),
+        // inner clouds/particles retain gentle visibility (~82%), and outer Chameleon
+        // marquee border ALWAYS remains 100% vivid!
+        BYTE effectiveIdle = editing ? 255 : idleAlpha;
+        if (!editing && idleDimmed && shockwaveActive(now)) {
+            float maxBoost = 0.0f;
+            for (const auto& sw : shockwaves) {
+                if (sw.start && now >= sw.start && now - sw.start < 380) {
+                    maxBoost = std::max(maxBoost, 1.0f - static_cast<float>(now - sw.start) / 380.0f);
+                }
+            }
+            const int lifted = static_cast<int>(idleAlpha) + static_cast<int>(std::lround((215 - static_cast<int>(idleAlpha)) * maxBoost));
+            effectiveIdle = static_cast<BYTE>(std::clamp(lifted, static_cast<int>(idleAlpha), 255));
+        }
+        const float idleFactor = editing ? 1.0f : (static_cast<float>(effectiveIdle) / 255.0f);
 
         RECT shape{};
         float radius = 0;
@@ -2044,7 +2563,7 @@ struct GameOverlay::View {
                 shape.right = cw;
             }
             radius = editing ? 8.0f * s : capRadius;
-            bgAlpha = editing ? col.panelAlpha : col.capsuleAlpha;
+            bgAlpha = editing ? col.panelAlpha : static_cast<unsigned>(std::lround(col.capsuleAlpha * idleFactor));
             capAlpha = editing ? 0 : 255;
             panAlpha = editing ? 255 : 0;
         }
@@ -2055,27 +2574,37 @@ struct GameOverlay::View {
 
         c.setClip(shape);
         if (capAlpha) {
-            paintCapsuleScene(c, shape, radius, col, cfg, capAlpha);
-            paintCapsuleContent(c, shape, col, capAlpha, now);
+            const unsigned sceneAlpha = static_cast<unsigned>(std::lround(capAlpha * (0.18f + 0.82f * idleFactor)));
+            const unsigned textAlpha = static_cast<unsigned>(std::lround(capAlpha * idleFactor));
+            paintCapsuleScene(c, shape, radius, col, cfg, sceneAlpha);
+            paintCapsuleContent(c, shape, col, textAlpha, now);
         }
         if (panAlpha) {
-            paintEditorContent(c, shape, col, hudPal, panAlpha, now);
+            paintEditorContent(c, shape, col, hudPal, panAlpha, now, liveFx);
         }
         c.clearClip();
 
         if (!editing && !morphActive) {
-            paintCapsuleBorder(c, shape, radius, col, cfg, capAlpha);
+            // Outer border / Chameleon marquee stays 100% vivid (capAlpha == 255) even when idle-dimmed!
+            paintCapsuleBorder(c, shape, radius, col, cfg, capAlpha, now);
         } else {
             c.strokeRound(shape, radius, 1.0f * s, (editing && dragging && !col.highContrast) ? col.accent : col.edge,
                           (editing && dragging && !col.highContrast) ? 160u : col.edgeAlpha);
+            if (editing && !morphActive && hudMouseActive && liveFx && !col.highContrast) {
+                POINT cur{};
+                if (GetCursorPos(&cur)) {
+                    ScreenToClient(window, &cur);
+                    menu::drawRevealBorder(c, shape, radius, cur, hudPal, s, col.accent, 1.0f);
+                }
+            }
         }
 
         GdiFlush();
-        const BYTE globalAlpha = editing ? 255 : idleAlpha;
+        if (printing) return true;
         if (blurBehindActive) {
-            if (appliedLayeredAlpha != globalAlpha) {
-                SetLayeredWindowAttributes(window, 0, globalAlpha, LWA_ALPHA);
-                appliedLayeredAlpha = globalAlpha;
+            if (appliedLayeredAlpha != 255) {
+                SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+                appliedLayeredAlpha = 255;
             }
             if (IsWindowVisible(window)) {
                 RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
@@ -2084,7 +2613,7 @@ struct GameOverlay::View {
         }
         POINT dst{wr.left, wr.top}, src{};
         SIZE size{winW, winH};
-        BLENDFUNCTION blend{AC_SRC_OVER, 0, globalAlpha, AC_SRC_ALPHA};
+        BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
         return UpdateLayeredWindow(window, nullptr, &dst, &size, dc, &src, 0, &blend, ULW_ALPHA) != FALSE;
     }
 
@@ -2106,6 +2635,8 @@ struct GameOverlay::View {
             self->keyboard = false;
             self->hudClickZone = 0;
             self->hudPressedExpanded = false;
+            self->hudHeaderDragArmed = (id == overlay::categoryId);
+            if (self->hudHeaderDragArmed) GetCursorPos(&self->hudHeaderDragStart);
             if (id == overlay::categoryId && self->hudRotary.expanded) {
                 self->hudPressedExpanded = true;
                 RECT rc{};
@@ -2116,18 +2647,36 @@ struct GameOverlay::View {
             }
         }
         if (msg == WM_LBUTTONUP) {
+            self->hudHeaderDragArmed = false;
             const auto res = CallWindowProcW(self->standardButton, row, msg, wp, lp);
             self->hudClickZone = 0;
             self->hudPressedExpanded = false;
             return res;
         }
         if (msg == WM_MOUSEMOVE) {
+            if (self->hudHeaderDragArmed && (wp & MK_LBUTTON)) {
+                POINT cur{};
+                if (GetCursorPos(&cur) &&
+                    (std::abs(cur.x - self->hudHeaderDragStart.x) >= GetSystemMetrics(SM_CXDRAG) ||
+                     std::abs(cur.y - self->hudHeaderDragStart.y) >= GetSystemMetrics(SM_CYDRAG))) {
+                    self->hudHeaderDragArmed = false;
+                    ReleaseCapture();
+                    SendMessageW(self->window, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(cur.x, cur.y));
+                    return 0;
+                }
+            } else {
+                self->hudHeaderDragArmed = false;
+            }
+            self->hudMouseActive = true;
             const bool entered = self->keyboard || self->hot != row;
             self->keyboard = false;
+            const ULONGLONG nowMove = GetTickCount64();
             if (entered) {
                 self->cancelHelp();
                 self->hot = row;
-                self->hotSince = GetTickCount64();
+                self->hotSince = nowMove;
+                self->lastMoveRepaintTick = nowMove;
+                self->syncEditorPillTarget();
                 KillTimer(self->window, leaveTimerId);
                 if (!hudOptionsEditing(self->window))
                     SetTimer(self->window, submenuTimerId, 105, nullptr);
@@ -2137,6 +2686,9 @@ struct GameOverlay::View {
                 self->invalidate();
                 if (self->helpFor(id))
                     SetTimer(self->window, helpTimerId, 500, nullptr);
+            } else if (!self->lastMoveRepaintTick || nowMove - self->lastMoveRepaintTick >= 15) {
+                self->lastMoveRepaintTick = nowMove;
+                self->invalidate();
             }
             if (id == overlay::categoryId) {
                 const auto& cfg = theme::current();
@@ -2149,6 +2701,7 @@ struct GameOverlay::View {
                             now, cfg.headerTransitionMs, animationsAllowed(self->highContrast));
                         self->hudRotary.expanded = true;
                         self->hudRotary.expandAnimStart = now;
+                        self->syncEditorPillTarget();
                         self->invalidate();
                         self->syncAnimTimer();
                     } else {
@@ -2162,7 +2715,9 @@ struct GameOverlay::View {
                                                             self->scale());
                     if (self->hudRotary.hotZone != zone) {
                         self->hudRotary.hotZone = zone;
+                        self->syncEditorPillTarget();
                         self->invalidate();
+                        self->syncAnimTimer();
                     }
                     if (zone == 0) {
                         self->hudRotary.lockedZone = 0;
@@ -2218,6 +2773,7 @@ struct GameOverlay::View {
             if (self->hot == row) {
                 self->cancelHelp();
                 self->hot = nullptr;
+                self->syncEditorPillTarget();
                 KillTimer(self->window, submenuTimerId);
                 if (msg == WM_MOUSELEAVE && hudOptionsOpen(self->window))
                     SetTimer(self->window, leaveTimerId, 340, nullptr);
@@ -2283,6 +2839,7 @@ struct GameOverlay::View {
             }
             return 0;
         case repaint:
+            if (!self->dirty) return 0;
             self->dirty = false;
             self->paint();
             return 0;
@@ -2359,6 +2916,7 @@ struct GameOverlay::View {
                         now, cfg.headerTransitionMs, animationsAllowed(self->highContrast));
                     self->hudRotary.expanded = true;
                     self->hudRotary.expandAnimStart = now;
+                    self->syncEditorPillTarget();
                     self->invalidate();
                     self->syncAnimTimer();
                 }
@@ -2374,6 +2932,7 @@ struct GameOverlay::View {
                     self->hudRotary.expanded = false;
                     self->hudRotary.lockedZone = 0;
                     self->hudRotary.expandAnimStart = now;
+                    self->syncEditorPillTarget();
                     self->invalidate();
                     self->syncAnimTimer();
                 }
@@ -2426,8 +2985,9 @@ struct GameOverlay::View {
         case WM_PRINTCLIENT: {
             RECT r{};
             GetClientRect(w, &r);
-            if (self->dirty) { self->dirty = false; self->paint(); }
+            self->paint(true);
             self->frame.present(reinterpret_cast<HDC>(wp), r.right, r.bottom);
+            if (self->editing) self->dirty = true;
             return 0;
         }
         case WM_ERASEBKGND: return TRUE;
@@ -2443,8 +3003,10 @@ struct GameOverlay::View {
                        self->targetShape.right - wr.left, self->targetShape.bottom - wr.top}
                 : RECT{0, 0, wr.right - wr.left, wr.bottom - wr.top};
             if (!PtInRect(&localShape, p)) return HTTRANSPARENT;
-            if (p.y >= localShape.top && p.y < localShape.top + self->px(topBarHeight) &&
-                p.x < localShape.right - self->px(headerActionsWidth))
+            if ((p.y >= localShape.top && p.y < localShape.top + self->px(5) &&
+                 p.x < localShape.right - self->px(headerActionsWidth)) ||
+                (p.y >= localShape.top && p.y < localShape.top + self->px(headHeight) &&
+                 p.x < localShape.left + self->px(18)))
                 return HTCAPTION;
             break;
         }
@@ -2505,6 +3067,7 @@ struct GameOverlay::View {
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
         case WM_DWMCOMPOSITIONCHANGED:
+            invalidateDwmCache();
             self->highContrast = menu::palette().highContrast;
             self->syncBlurMode();
             self->invalidate();
@@ -2616,9 +3179,13 @@ bool GameOverlay::show(HWND owner, HWND game, bool editing, const TaskSwitches& 
         view_->positionSaveFailed = &positionSaveFailed_;
         view_->settingsSaveFailed = &settingsSaveFailed_;
         view_->status = &status_;
+        view_->lastMixedReasonPopAt = &lastMixedReasonPopAt_;
     }
     update(tasks, options, paused, lockKeyAvailable, pauseKeyAvailable, commands);
     if (fresh && !view_->create(area, hasMorph ? &morphRect : nullptr)) { hide(); return false; }
+    if (fresh && !editing && view_->prevMixedOrState) {
+        view_->triggerOrUpdateMixedReason(0, GetTickCount64());
+    }
     if (!fresh) {
         view_->position(area);
         if (!editing && !view_->dragging && view_->window)
@@ -2653,7 +3220,9 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
         changed = true;
     }
     v.options.themePack = theme::activePackIndex();
-    changed |= v.commands.runningOneTime != commands.runningOneTime || v.commands.launchingGame != commands.launchingGame;
+    changed |= v.commands.runningOneTime != commands.runningOneTime ||
+               v.commands.launchingGame != commands.launchingGame ||
+               v.commands.non169Window != commands.non169Window;
     const bool hostPageChanged = commands.page != v.commands.page;
     const bool debugChanged = commands.debug != v.commands.debug;
     v.commands = commands;
@@ -2662,6 +3231,7 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
         v.hudRotary.page = static_cast<int>(v.page);
     }
     bool tasksChanged = false;
+    int firstNewlyEnabledId = 0;
     const auto now = GetTickCount64();
     for (int i = 0; i < taskCount; ++i) {
         const bool nowOn = tasks.*trayTasks[i].enabled;
@@ -2669,9 +3239,11 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
         if (nowOn != wasOn) {
             changed = true;
             tasksChanged = true;
+            if (!wasOn && nowOn && !firstNewlyEnabledId) firstNewlyEnabledId = trayTasks[i].id;
             if (v.window && !wasOn && nowOn && animationsAllowed(v.highContrast)) {
                 v.nameAnimStart[i] = now;
                 v.nameAnimActive[i] = true;
+                v.taskCheckAnimStart[i] = now;
             }
         }
     }
@@ -2680,7 +3252,8 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
         if (v.options.collection.miningBlacklist != options.collection.miningBlacklist ||
             v.options.collection.loggingBlacklist != options.collection.loggingBlacklist ||
             v.options.collection.pickupBlacklist != options.collection.pickupBlacklist ||
-            v.options.collection.filterNames != options.collection.filterNames)
+            v.options.collection.filterNames != options.collection.filterNames ||
+            v.options.minigames.rhythm != options.minigames.rhythm)
             changed = true;
         v.options = options;
         if (v.window &&
@@ -2696,6 +3269,7 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
             v.options.collection.mining != options.collection.mining ||
             v.options.collection.logging != options.collection.logging ||
             v.options.collection.pickup != options.collection.pickup ||
+            v.options.minigames.rhythm != options.minigames.rhythm ||
             v.options.language != options.language) {
             v.options = options;
             changed = true;
@@ -2707,7 +3281,15 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
     v.lockKey = lockKeyAvailable;
     v.pauseKey = pauseKeyAvailable;
     if (v.window && uiLangChanged) v.setFonts(v.dpi);
-    if (!changed || !v.window) return;
+    int orRun = 0, orBlk = 0;
+    v.evaluateOrCounts(orRun, orBlk);
+    const bool nowMixedOr = !v.paused && !v.runningName() && !v.capsuleHasError() && orRun > 0 && orBlk > 0;
+    const bool enteredMixedOr = !v.prevMixedOrState && nowMixedOr;
+    v.prevMixedOrState = nowMixedOr;
+    if (!changed || !v.window) {
+        if (v.window && !v.editing && enteredMixedOr) v.triggerOrUpdateMixedReason(firstNewlyEnabledId, now);
+        return;
+    }
 
     v.setNames();
     if (v.editing && !IsRectEmpty(&v.work)) v.position(v.work, true);
@@ -2715,6 +3297,9 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
     if (becamePaused) v.triggerPulse(1);
 
     if (!v.editing && !IsRectEmpty(&v.work)) {
+        if (enteredMixedOr || (!nowMixedOr && v.badgeActive && v.badgeIsMixedReason)) {
+            v.triggerOrUpdateMixedReason(firstNewlyEnabledId, now);
+        }
         const int nextW = v.measureCapsuleWidth();
         if (animationsAllowed(v.highContrast) && (tasksChanged || nextW != v.toCapW)) {
             v.fromCapW = v.curCapW;
@@ -2734,6 +3319,53 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
     }
     v.syncAnimTimer();
     v.invalidate();
+}
+
+void GameOverlay::pulseTask(int taskId, COLORREF tint) {
+    if (!view_ || !view_->window || view_->editing) return;
+    auto& v = *view_;
+    if (!animationsAllowed(v.highContrast)) return;
+    const ULONGLONG now = GetTickCount64();
+    std::size_t slot = 0;
+    ULONGLONG oldest = v.shockwaves[0].start;
+    for (std::size_t i = 0; i < v.shockwaves.size(); ++i) {
+        if (!v.shockwaves[i].start || now - v.shockwaves[i].start >= 380) { slot = i; break; }
+        if (v.shockwaves[i].start < oldest) { oldest = v.shockwaves[i].start; slot = i; }
+    }
+    v.shockwaves[slot] = {now, tint};
+    for (int i = 0; i < taskCount; ++i) {
+        if (trayTasks[i].id == taskId) {
+            v.taskFlashStart[i] = now;
+            break;
+        }
+    }
+    v.syncAnimTimer();
+    v.invalidate();
+}
+
+void GameOverlay::showTransientBadge(const wchar_t* text, COLORREF dotColor, ULONGLONG holdMs) {
+    if (!view_ || !view_->window || view_->editing || !text || !*text) return;
+    auto& v = *view_;
+    const ULONGLONG now = GetTickCount64();
+    v.badgeBaseW = v.measureBaseCapsuleWidth();
+    v.badgeText = text;
+    v.badgeColor = dotColor;
+    v.badgeStart = now;
+    v.badgeHoldMs = std::clamp<ULONGLONG>(holdMs, 400, 5000);
+    v.badgeActive = true;
+    v.badgeIsMixedReason = false;
+    v.resetIdleTimer();
+    if (!IsRectEmpty(&v.work)) {
+        v.curCapW = v.toCapW = v.measureCapsuleWidth();
+        v.position(v.work, true);
+    }
+    v.syncAnimTimer();
+    v.invalidate();
+}
+
+void GameOverlay::onUserTaskInteraction(int focusedTaskId) {
+    if (!view_ || !view_->window || view_->editing) return;
+    view_->triggerOrUpdateMixedReason(focusedTaskId, GetTickCount64());
 }
 
 } // namespace lite

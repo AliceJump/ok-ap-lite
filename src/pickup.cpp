@@ -21,6 +21,7 @@ constexpr Rect keyColumn{1075, 545, 35, 335};
 enum class Category { pickup, mining, logging };
 struct Target {
     Category category;
+    Point keyPos{};
     Image name;
 };
 Image crop(Image image, Rect r) {
@@ -156,11 +157,11 @@ std::optional<Target> selected(Reader& reader, const CollectionOptions& options,
     const auto icon = crop(image, {key->x + 57, key->y - 22, 45, 44});
     const auto name = names ? crop(image, {key->x + 104, key->y - 20, 285, 40}) : Image{};
     if (options.pickup && matchesIcon(icon, interact_collect))
-        return Target{Category::pickup, name};
+        return Target{Category::pickup, *key, name};
     if (options.mining && matchesIcon(icon, interact_mining))
-        return Target{Category::mining, name};
+        return Target{Category::mining, *key, name};
     if (options.logging && matchesIcon(icon, interact_logging))
-        return Target{Category::logging, name};
+        return Target{Category::logging, *key, name};
     return {};
 }
 } // namespace
@@ -169,8 +170,9 @@ bool hasPickupPrompt(Reader& reader) {
     return selected(reader, CollectionOptions{}, false).has_value();
 }
 bool canPickUp(Reader& reader, const CollectionOptions& options, CollectionRecognizer& ocr,
-               CollectionLanguage lang,CollectionIssue* issue) {
-    if(issue)*issue=CollectionIssue::none;
+               CollectionLanguage lang, CollectionIssue* issue, Point* outFilteredPoint) {
+    if (issue) *issue = CollectionIssue::none;
+    if (outFilteredPoint) *outFilteredPoint = {};
     if (!options.pickup && !options.mining && !options.logging)
         return false;
     // Most world frames have no prompt. Keep the transfer to 35×335 there.
@@ -205,8 +207,11 @@ bool canPickUp(Reader& reader, const CollectionOptions& options, CollectionRecog
         return false;
     auto result = ocr.read(target->name, lang);
     if(result.status==OcrStatus::unavailable && issue)*issue=CollectionIssue::unavailableOcr;
-    return result.status == OcrStatus::ready && result.lines.size() == 1 && result.lines[0].confidence >= .80 &&
-           collection::acceptsName(result.lines[0].text, custom, lang, ordinary);
+    if (result.status == OcrStatus::ready && result.lines.size() == 1 && result.lines[0].confidence >= .80) {
+        if (collection::acceptsName(result.lines[0].text, custom, lang, ordinary)) return true;
+        if (outFilteredPoint) *outFilteredPoint = {target->keyPos.x + 80, target->keyPos.y};
+    }
+    return false;
 #endif
 }
 

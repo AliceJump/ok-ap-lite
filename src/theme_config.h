@@ -40,6 +40,7 @@ struct Config {
     int idleFadeMs{4000};
     int idleAlpha{140};
     bool capsuleBlur{true};
+    bool adaptiveTint{true};
     int capsuleTintAlpha{-1};
     BorderStyle borderRun{BorderStyle::marquee};
     BorderStyle borderJob{BorderStyle::dualMarquee};

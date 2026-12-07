@@ -50,6 +50,8 @@ struct Popup {
     bool openedLeft{};
     menu::Motion motion;
     menu::FrameBuffer frame;
+    menu::SpringPill pill;
+    ULONGLONG pillLastTick{};
     int ownerRow{};
     std::vector<int> rows;
     std::vector<TrayDetailRow> details;
@@ -67,6 +69,9 @@ Popup* fieldErrorPane{};
 menu::RotaryState headerRotary;
 int headerClickZone{};
 bool headerPressedExpanded{};
+ULONGLONG pageSlideStart{}, crownSparkStart{};
+int pageSlideDir{1};
+bool liveMouseActive{};
 POINT lastCursorPos{};
 bool hasLastCursor{};
 struct HudAnchor {
@@ -328,6 +333,9 @@ const wchar_t* rowHelp(HWND targetRow, int id) {
                 collectionRuleError(options.collection.pickupBlacklist))
                 err = i18n::tr(L"正则规则语法有误，请在黑名单中修正。");
         }
+        if (!err && commands.non169Window && switches.*task->enabled && taskRequires16By9(task->id, options)) {
+            err = i18n::tr(L"当前游戏窗口非 16:9，此任务暂不生效。");
+        }
         return decorate(task->description, err);
     }
     if (id == kPanelOverlayId) {
@@ -429,10 +437,12 @@ bool rowHasError(int id) {
     if (const auto* t = taskForRow(id)) {
         if (switches.*t->enabled && components::missingRow(t->id, options, commands) != 0) return true;
         if (t->id == kPickupId && switches.pickup && options.collection.filterNames) {
-            return collectionRuleError(options.collection.miningBlacklist) ||
-                   collectionRuleError(options.collection.loggingBlacklist) ||
-                   collectionRuleError(options.collection.pickupBlacklist);
+            if (collectionRuleError(options.collection.miningBlacklist) ||
+                collectionRuleError(options.collection.loggingBlacklist) ||
+                collectionRuleError(options.collection.pickupBlacklist))
+                return true;
         }
+        if (commands.non169Window && switches.*t->enabled && taskRequires16By9(t->id, options)) return true;
         return false;
     }
     if (isJob(id) && commands.runningOneTime == id - firstDailyId + 1 && components::missingRow(id, options, commands) != 0)
@@ -464,8 +474,18 @@ void computePageErrors(bool out[3]) {
 menu::LampState computeLampState(const bool pageErrors[3]) {
     if (commands.settingsSaveFailed || !commands.lockKeyAvailable || !commands.pauseKeyAvailable ||
         (statusTone == menu::StatusTone::warn && !commands.paused) ||
-        pageErrors[0] || pageErrors[1] || pageErrors[2])
+        pageErrors[1] || pageErrors[2])
         return menu::LampState::error;
+    if (pageErrors[0]) {
+        int runnable = 0, blocked = 0;
+        for (int i = 0; i < taskRows; ++i) {
+            const auto& t = trayTasks[i];
+            if (!(switches.*t.enabled)) continue;
+            if (rowHasError(dialogRow + i)) ++blocked;
+            else ++runnable;
+        }
+        if (blocked > 0 && runnable == 0) return menu::LampState::error;
+    }
     if (commands.paused) return menu::LampState::paused;
     if (commands.runningOneTime != 0) return menu::LampState::job;
     if (switches.any() || statusTone == menu::StatusTone::connected) return menu::LampState::active;
@@ -510,8 +530,11 @@ const wchar_t* bannerText() {
 
 int rowTop(const Popup& pane, int i) {
     const bool primary = &pane == &root;
-    int top = inset + (primary && pinned ? 10 : 0) +
-              (primary ? (menuDensity==MenuDensity::touch ? 32 : 24) + (showStatusBanner() ? 22 : 0) : 0);
+    const int hdrTop = inset + (pinned ? 4 : 1);
+    const int hdrHit = menuDensity == MenuDensity::touch ? 32 : 26;
+    int top = primary
+        ? hdrTop + hdrHit + (showStatusBanner() ? 22 : 0)
+        : inset;
     for (int k = 0; k < i; ++k) {
         top += rowHeightAt(pane, k);
         if (primary && k == bodyCount() - 1) top += 7;
@@ -520,9 +543,11 @@ int rowTop(const Popup& pane, int i) {
 }
 
 RECT categoryBounds(LONG width) {
-    const int top=inset+(pinned ? 10 : 0);
-    const int hit=menuDensity==MenuDensity::touch ? 32 : 24;
-    return {px(root.hwnd,inset),px(root.hwnd,top),std::max<LONG>(px(root.hwnd,inset)+1,width-px(root.hwnd,inset)),px(root.hwnd,top+hit)};
+    const int top = inset + (pinned ? 4 : 1);
+    const int hit = menuDensity == MenuDensity::touch ? 32 : 26;
+    return {px(root.hwnd, inset), px(root.hwnd, top),
+            std::max<LONG>(px(root.hwnd, inset) + 1, width - px(root.hwnd, inset)),
+            px(root.hwnd, top + hit)};
 }
 
 int height(const Popup& pane) {
@@ -556,7 +581,113 @@ void invalidate(HWND hwnd) {
     if (surface) RedrawWindow(surface, nullptr, nullptr, RDW_INVALIDATE | RDW_NOERASE | RDW_NOCHILDREN);
 }
 
-bool rowAnimationsRunning() {
+bool pillAnimating(const Popup& pane) {
+    if (!pane.hwnd || !IsWindowVisible(pane.hwnd)) return false;
+    const auto& p = pane.pill;
+    if (!p.initialized) return p.targetAlpha > 0.008f;
+    return std::abs(p.x - p.tx) > 0.15f || std::abs(p.y - p.ty) > 0.15f ||
+           std::abs(p.w - p.tw) > 0.15f || std::abs(p.h - p.th) > 0.15f ||
+           std::abs(p.vx) > 0.6f || std::abs(p.vy) > 0.6f ||
+           std::abs(p.alpha - p.targetAlpha) > 0.008f;
+}
+
+void syncPanePillTarget(Popup& pane) {
+    if (!pane.hwnd) return;
+    RECT client{};
+    if (!GetClientRect(pane.hwnd, &client) || client.right <= 0) return;
+    const float sc = static_cast<float>(GetDpiForWindow(pane.hwnd)) / 96.0f;
+
+    if (&pane == &root && hot && hot == GetDlgItem(root.hwnd, firstPageId)) {
+        const RECT hdr = categoryBounds(client.right);
+        const float dialTop = static_cast<float>(hdr.top) + 5.0f * sc;
+        const float dialBot = static_cast<float>(hdr.bottom) - 1.0f * sc;
+        const float dialH = std::max(6.0f, dialBot - dialTop);
+        const float vpW = std::max(12.0f, static_cast<float>(hdr.right - hdr.left) - 8.0f * sc);
+        const float vcx = (hdr.left + hdr.right) * 0.5f;
+        if (headerRotary.expanded && headerRotary.hotZone != 0) {
+            const float shift = std::clamp(vpW * 0.34f, 28.0f * sc, 42.0f * sc);
+            const float wcx = vcx + headerRotary.hotZone * shift;
+            const float ww = std::clamp(vpW * 0.30f, 34.0f * sc, 56.0f * sc);
+            pane.pill.setTarget(wcx - ww * 0.5f, dialTop + 1.0f * sc, ww, std::max(4.0f, dialH - 2.0f * sc),
+                                5.5f * sc, 1.0f);
+        } else {
+            const float cw = std::clamp(vpW * 0.36f, 40.0f * sc, 64.0f * sc);
+            pane.pill.setTarget(vcx - cw * 0.5f, dialTop + 0.5f * sc, cw, std::max(4.0f, dialH - 1.0f * sc),
+                                6.0f * sc, 1.0f);
+        }
+        return;
+    }
+
+    if (hot && GetParent(hot) == pane.hwnd) {
+        const int hotId = GetDlgCtrlID(hot);
+        for (int i = 0; i < count(pane); ++i) {
+            if (idAt(pane, i) != hotId) continue;
+            const RECT b = rowBounds(pane, i, client.right);
+            const bool sp = expands(pane, hotId);
+            const int spW = sp ? px(pane.hwnd, splitWidth) : 0;
+            if (sp && hotSplit) {
+                pane.pill.setTarget(static_cast<float>(b.right - spW + 1), static_cast<float>(b.top + 1),
+                                    static_cast<float>(std::max(1, spW - 2)),
+                                    static_cast<float>(std::max<LONG>(1L, b.bottom - b.top - 2)), 6.0f * sc, 1.0f);
+            } else {
+                pane.pill.setTarget(static_cast<float>(b.left), static_cast<float>(b.top + 1),
+                                    static_cast<float>(std::max<LONG>(1L, b.right - b.left - spW)),
+                                    static_cast<float>(std::max<LONG>(1L, b.bottom - b.top - 2)), 6.5f * sc, 1.0f);
+            }
+            return;
+        }
+    }
+
+    if (auto* child = childOf(pane); child && child->hwnd && IsWindowVisible(child->hwnd)) {
+        for (int i = 0; i < count(pane); ++i) {
+            if (idAt(pane, i) != child->ownerRow) continue;
+            const RECT b = rowBounds(pane, i, client.right);
+            pane.pill.setTarget(static_cast<float>(b.left), static_cast<float>(b.top + 1),
+                                static_cast<float>(std::max<LONG>(1L, b.right - b.left)),
+                                static_cast<float>(std::max<LONG>(1L, b.bottom - b.top - 2)), 6.5f * sc, 0.50f);
+            return;
+        }
+    }
+
+    pane.pill.setTarget(pane.pill.tx, pane.pill.ty, pane.pill.tw, pane.pill.th, pane.pill.tr, 0.0f);
+}
+
+void syncAllPillTargets() {
+    for (auto* p : {&root, &side, &choices, &branch}) {
+        if (p->hwnd) syncPanePillTarget(*p);
+    }
+}
+
+ULONGLONG lastRevealTick{};
+POINT lastRevealPt{};
+
+void invalidateNearbyRevealPanes(POINT screenPt) {
+    const ULONGLONG now = GetTickCount64();
+    if (lastRevealTick && now >= lastRevealTick && now - lastRevealTick < 15 &&
+        std::abs(screenPt.x - lastRevealPt.x) + std::abs(screenPt.y - lastRevealPt.y) < 12) {
+        return;
+    }
+    if (lastRevealTick && screenPt.x == lastRevealPt.x && screenPt.y == lastRevealPt.y) return;
+    lastRevealTick = now;
+    lastRevealPt = screenPt;
+    for (auto* p : {&root, &side, &choices, &branch}) {
+        if (!p->hwnd || !IsWindowVisible(p->hwnd)) continue;
+        RECT r{};
+        if (!GetWindowRect(p->hwnd, &r)) continue;
+        InflateRect(&r, px(p->hwnd, 136), px(p->hwnd, 136));
+        if (PtInRect(&r, screenPt)) invalidate(p->hwnd);
+    }
+}
+
+void invalidateRootHeader() {
+    if (!root.hwnd || !IsWindowVisible(root.hwnd)) return;
+    RECT client{};
+    if (!GetClientRect(root.hwnd, &client) || client.right <= 0) return;
+    RECT hdr = categoryBounds(client.right);
+    RedrawWindow(root.hwnd, &hdr, nullptr, RDW_INVALIDATE | RDW_NOERASE | RDW_NOCHILDREN);
+}
+
+bool fastRowAnimationsRunning() {
     if (!animationsAllowed()) return false;
     const auto now = GetTickCount64();
     if (hot && now - hotSince < 80) return true;
@@ -564,15 +695,28 @@ bool rowAnimationsRunning() {
     if (root.hwnd && cfg.headerMode == theme::HeaderMode::ring && headerRotary.expandAnimStart &&
         now - headerRotary.expandAnimStart < static_cast<ULONGLONG>(cfg.headerTransitionMs))
         return true;
+    if (pageSlideStart && now - pageSlideStart < 230) return true;
+    if (crownSparkStart && now - crownSparkStart < 380) return true;
     for (const auto& pop : pops) {
         if (pop.active && now - pop.started < 160) return true;
+    }
+    for (const auto* p : {&root, &side, &choices, &branch}) {
+        if (pillAnimating(*p)) return true;
     }
     return false;
 }
 
+bool crownBreathingNeeded() {
+    if (!animationsAllowed() || !root.hwnd || !IsWindowVisible(root.hwnd)) return false;
+    bool pageErrors[3]{};
+    computePageErrors(pageErrors);
+    return computeLampState(pageErrors) != menu::LampState::idle;
+}
+
 void syncRowAnimTimer() {
     if (!timerWindow()) return;
-    if (rowAnimationsRunning()) SetTimer(timerWindow(), rowAnim, 16, nullptr);
+    if (fastRowAnimationsRunning()) SetTimer(timerWindow(), rowAnim, 16, nullptr);
+    else if (crownBreathingNeeded()) SetTimer(timerWindow(), rowAnim, 33, nullptr);
     else KillTimer(timerWindow(), rowAnim);
 }
 
@@ -1096,6 +1240,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ClientToScreen(w, &pt);
         helpCursor = pt;
+        liveMouseActive = true;
         const bool inSp = inSplit(w, GET_X_LPARAM(lp));
         const bool entered = keyboard || hot != w;
         keyboard = false;
@@ -1108,6 +1253,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 TrackMouseEvent(&track);
             }
             hotSplit = inSp;
+            syncAllPillTargets();
             invalidate(w);
             syncRowAnimTimer();
         }
@@ -1121,6 +1267,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                     headerRotary.expandStartVal = headerRotary.currentExpand(now, cfg.headerTransitionMs, animationsAllowed());
                     headerRotary.expanded = true;
                     headerRotary.expandAnimStart = now;
+                    syncAllPillTargets();
                     invalidate(root.hwnd);
                     syncRowAnimTimer();
                 } else if (timerWindow()) {
@@ -1130,11 +1277,13 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 RECT rc{};
                 GetClientRect(w, &rc);
                 const float sc = static_cast<float>(GetDpiForWindow(w)) / 96.0f;
-                const int zone = headerRotary.zoneAt(GET_X_LPARAM(lp), static_cast<int>(std::lround(20.0f * sc)),
-                                                     rc.right - static_cast<int>(std::lround(2.0f * sc)), sc);
+                const int zone = headerRotary.zoneAt(GET_X_LPARAM(lp), px(w, 4),
+                                                     std::max(px(w, 5), static_cast<int>(rc.right) - px(w, 4)), sc);
                 if (headerRotary.hotZone != zone) {
                     headerRotary.hotZone = zone;
+                    syncAllPillTargets();
                     invalidate(root.hwnd);
+                    syncRowAnimTimer();
                 }
                 if (zone == 0) {
                     headerRotary.lockedZone = 0;
@@ -1149,6 +1298,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
         }
+        invalidateNearbyRevealPanes(pt);
         if(GetParent(w)!=root.hwnd || expands(root,id))stopLeaveTimer();
         else armLeaveTimer();
         hoverNext(w);
@@ -1198,6 +1348,7 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (hot == w) {
             hot = nullptr;
             hotSplit = false;
+            syncAllPillTargets();
             syncRowAnimTimer();
         }
         if (msg == WM_MOUSELEAVE) {
@@ -1216,8 +1367,8 @@ LRESULT CALLBACK buttonProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             RECT rc{};
             GetClientRect(w, &rc);
             const float sc = static_cast<float>(GetDpiForWindow(w)) / 96.0f;
-            headerClickZone = headerRotary.zoneAt(GET_X_LPARAM(lp), static_cast<int>(std::lround(20.0f * sc)),
-                                                  rc.right - static_cast<int>(std::lround(2.0f * sc)), sc);
+            headerClickZone = headerRotary.zoneAt(GET_X_LPARAM(lp), px(w, 4),
+                                                  std::max(px(w, 5), static_cast<int>(rc.right) - px(w, 4)), sc);
         }
     } else if (msg == WM_LBUTTONUP) {
         splitClick = (pressedRow == w && pressedSplit && inSplit(w, GET_X_LPARAM(lp)));
@@ -1291,35 +1442,56 @@ void cyclePage(int delta) {
     for(int i=0; i<bodyCount(); ++i) DestroyWindow(GetDlgItem(root.hwnd,bodyId(i)));
     page=static_cast<PanelPage>((static_cast<int>(page)+delta+categoryCount)%categoryCount);
     headerRotary.page=static_cast<int>(page);
+    pageSlideStart = GetTickCount64();
+    crownSparkStart = pageSlideStart;
+    pageSlideDir = delta < 0 ? -1 : 1;
     root.scroll=0;
     for(int i=0; i<bodyCount(); ++i) if(!addRow(root.hwnd,bodyId(i))) { hideTrayPanel(); return; }
     SetDlgItemTextW(root.hwnd,firstPageId,rowText(firstPageId));
     place(root,true);
+    syncAllPillTargets();
+    syncRowAnimTimer();
     SendMessageW(host,kPanelPageChanged,static_cast<WPARAM>(page),0);
 }
 
-void paintExtras(Popup& pane, HDC dc, bool printing) {
+void paintRootHeader(HDC dc, const RECT& client, bool printing, bool liveFx) {
+    const auto& palette = paneColors(root);
+    const bool material = root.material && !printing;
+    const float opacity = printing ? 1.0f : root.motion.opacity();
+    const HWND category = GetDlgItem(root.hwnd, firstPageId);
+    const RECT hdrRect = categoryBounds(client.right);
+    const auto now = GetTickCount64();
+    const float sc = static_cast<float>(GetDpiForWindow(root.hwnd)) / 96.0f;
+    bool pageErrors[3]{};
+    computePageErrors(pageErrors);
+    const menu::LampState lamp = computeLampState(pageErrors);
+    headerRotary.page = static_cast<int>(page);
+    float pageSlidePx = 0.0f;
+    if (liveFx && pageSlideStart && now >= pageSlideStart && now - pageSlideStart < 210) {
+        const float u = 1.0f - static_cast<float>(now - pageSlideStart) / 210.0f;
+        pageSlidePx = static_cast<float>(pageSlideDir) * (u * u * u) * 20.0f * sc;
+    }
+    float crownSpark = 1.0f;
+    if (liveFx && crownSparkStart && now >= crownSparkStart && now - crownSparkStart < 360) {
+        crownSpark = static_cast<float>(now - crownSparkStart) / 360.0f;
+    }
+    const wchar_t* labels[3]{i18n::tr(categoryNames[0]), i18n::tr(categoryNames[1]), i18n::tr(categoryNames[2])};
+    menu::drawRotaryHeader(dc, hdrRect, root.hwnd, palette, material, labels, headerRotary, lamp, true, pageErrors,
+                           root.font, root.smallFont ? root.smallFont : root.font,
+                           keyboard && GetFocus() == category, now, liveFx, opacity,
+                           pageSlidePx, liveFx, crownSpark, pageSlideDir,
+                           liveFx ? &root.pill : nullptr);
+}
+
+void paintExtras(Popup& pane, HDC dc, bool printing, bool liveFx) {
     const auto& palette=paneColors(pane);
     RECT r{};
     GetClientRect(pane.hwnd, &r);
     const bool material = pane.material && !printing;
     const float opacity = printing ? 1.0f : pane.motion.opacity();
     if (&pane == &root) {
-        const HWND category=GetDlgItem(pane.hwnd,firstPageId);
         const RECT hdrRect=categoryBounds(r.right);
-        if (pinned) {
-            const int y = px(pane.hwnd, 5);
-            RECT grip{r.right / 2 - px(pane.hwnd, 10), y, r.right / 2 + px(pane.hwnd, 10), y + px(pane.hwnd, 2)};
-            menu::paintRule(dc, grip, palette, material, opacity);
-        }
-        bool pageErrors[3]{};
-        computePageErrors(pageErrors);
-        const menu::LampState lamp = computeLampState(pageErrors);
-        headerRotary.page = static_cast<int>(page);
-        const wchar_t* labels[3]{i18n::tr(categoryNames[0]), i18n::tr(categoryNames[1]), i18n::tr(categoryNames[2])};
-        menu::drawRotaryHeader(dc, hdrRect, pane.hwnd, palette, material, labels, headerRotary, lamp, true, pageErrors,
-                               pane.font, pane.smallFont ? pane.smallFont : pane.font,
-                               keyboard && GetFocus() == category, GetTickCount64(), animationsAllowed(), opacity);
+        paintRootHeader(dc, r, printing, liveFx);
         if (showStatusBanner()) {
             const float sc = static_cast<float>(GetDpiForWindow(pane.hwnd)) / 96.0f;
             const RECT ban{px(pane.hwnd, inset), hdrRect.bottom + px(pane.hwnd, 2),
@@ -1360,19 +1532,44 @@ void paintExtras(Popup& pane, HDC dc, bool printing) {
     }
 }
 
-void paintFrame(Popup& pane, HDC target, bool printing) {
+void paintFrame(Popup& pane, HDC target, bool printing, const RECT* dirtyRect = nullptr) {
     const auto& palette=paneColors(pane);
     RECT client{};
     if (!GetClientRect(pane.hwnd, &client) || client.right <= 0 || client.bottom <= 0) return;
+    const bool anim = animationsAllowed();
+    const bool liveFx = !printing && anim && !palette.highContrast;
+    // Fast-path: header-only crown breathing / rotary refresh reuses the warm frame buffer
+    // without re-measuring or repainting any body rows.
+    if (!printing && &pane == &root && dirtyRect && !IsRectEmpty(dirtyRect) &&
+        pane.frame.pixels() && pane.frame.width() == client.right && pane.frame.height() == client.bottom) {
+        const RECT hdr = categoryBounds(client.right);
+        if (dirtyRect->top >= hdr.top && dirtyRect->bottom <= hdr.bottom &&
+            dirtyRect->left >= hdr.left && dirtyRect->right <= hdr.right) {
+            const HDC dc = pane.frame.begin(target, client.right, client.bottom);
+            if (dc) {
+                paintRootHeader(dc, client, false, liveFx);
+                const int bw = std::max<int>(0, dirtyRect->right - dirtyRect->left);
+                const int bh = std::max<int>(0, dirtyRect->bottom - dirtyRect->top);
+                if (bw > 0 && bh > 0) {
+                    BitBlt(target, dirtyRect->left, dirtyRect->top, bw, bh, dc, dirtyRect->left, dirtyRect->top, SRCCOPY);
+                }
+                return;
+            }
+        }
+    }
     const HDC frame = pane.frame.begin(target, client.right, client.bottom);
     const HDC dc = frame ? frame : target;
     const float opacity = printing ? 1.0f : pane.motion.opacity();
+    const float paneScale = static_cast<float>(GetDpiForWindow(pane.hwnd)) / 96.0f;
     menu::paintSurface(pane.hwnd, dc, palette, pane.material, printing, opacity);
-    paintExtras(pane, dc, printing);
+    if (liveFx && pane.frame.pixels() && pane.pill.alpha > 0.01f) {
+        ui::Canvas pillCanvas(dc, pane.frame.pixels(), pane.frame.width(), pane.frame.height());
+        menu::paintSpringPill(pillCanvas, pane.pill, palette, pane.material, paneScale, opacity);
+    }
+    paintExtras(pane, dc, printing, liveFx);
     pane.squeezedRows.clear();
     HWND focused = GetFocus();
     const auto now = GetTickCount64();
-    const bool anim = animationsAllowed();
 
     for (int i = 0; i < count(pane); ++i) {
         const RECT bounds = rowBounds(pane, i, client.right);
@@ -1545,6 +1742,19 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
         }
         const int saved=body ? SaveDC(dc) : 0;
         if(saved) IntersectClipRect(dc,viewport.left,viewport.top,viewport.right,viewport.bottom);
+        if (liveFx) {
+            look.suppressHoverFill = true;
+            look.sharedPill = &pane.pill;
+            if (body && pageSlideStart && now >= pageSlideStart) {
+                const ULONGLONG delay = static_cast<ULONGLONG>(std::min(i, 6)) * 14u;
+                const ULONGLONG el = now - pageSlideStart;
+                if (el < delay + 175u) {
+                    const float localT = el <= delay ? 0.0f : std::clamp(static_cast<float>(el - delay) / 175.0f, 0.0f, 1.0f);
+                    const float u = 1.0f - localT;
+                    look.contentOffsetX = static_cast<int>(std::lround(pageSlideDir * (u * u * u) * 18.0f * paneScale));
+                }
+            }
+        }
         menu::drawMenuRow(item, palette, pane.material && !printing, look, pane.font, opacity);
         if (inlineField.row == row && inlineField.window && !inlineField.isMultilineRow(row) && pane.frame.pixels()) {
             RECT input{};
@@ -1578,6 +1788,28 @@ void paintFrame(Popup& pane, HDC target, bool printing) {
         const int tw = std::max(2, px(pane.hwnd, 3));
         c.fillRound({client.right - tw - 1, sy, client.right - 1, sy + thumb}, tw * 0.5f, palette.muted, 150);
         c.clearClip();
+    }
+
+    // Cross-Window Cursor-Proximity Specular Reveal Rim (live painting only, deterministic WM_PRINTCLIENT)
+    if (liveFx && liveMouseActive && pane.frame.pixels()) {
+        POINT cur{};
+        if (GetCursorPos(&cur)) {
+            ScreenToClient(pane.hwnd, &cur);
+            ui::Canvas rc(dc, pane.frame.pixels(), pane.frame.width(), pane.frame.height());
+            COLORREF glowCol = CLR_INVALID;
+            if (&pane == &root) {
+                bool pageErrors[3]{};
+                computePageErrors(pageErrors);
+                switch (computeLampState(pageErrors)) {
+                    case menu::LampState::error: glowCol = palette.error != CLR_INVALID ? palette.error : RGB(248, 113, 113); break;
+                    case menu::LampState::paused: glowCol = palette.warn != CLR_INVALID ? palette.warn : RGB(242, 180, 90); break;
+                    case menu::LampState::active: glowCol = palette.ok != CLR_INVALID ? palette.ok : RGB(91, 214, 154); break;
+                    default: break;
+                }
+            }
+            menu::drawRevealBorder(rc, {0, 0, client.right, client.bottom}, 8.0f * paneScale, cur, palette,
+                                   paneScale, glowCol, opacity);
+        }
     }
 
     if (frame) {
@@ -1806,7 +2038,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             HDC dc = BeginPaint(w, &ps);
-            paintFrame(*pane, dc, false);
+            paintFrame(*pane, dc, false, &ps.rcPaint);
             EndPaint(w, &ps);
             return 0;
         }
@@ -1820,14 +2052,45 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_MOUSEMOVE:
+            liveMouseActive = true;
+            {
+                POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                ClientToScreen(w, &pt);
+                invalidateNearbyRevealPanes(pt);
+            }
             if (primary) armLeaveTimer(); else stopLeaveTimer();
             break;
         case WM_TIMER:
             if (timers && (wp == hoverHelpDelay || wp == hoverHelpExpiry)) { tickHelp(wp); return 0; }
             if (wp == menu::kMotionTimer) { pane->motion.tick(w); return 0; }
             if (timers && wp == rowAnim) {
-                invalidate(root.hwnd);
-                if(hot && GetParent(hot)!=root.hwnd)invalidate(hot);
+                const ULONGLONG now = GetTickCount64();
+                const auto& cfg = theme::current();
+                bool anyPopRunning = false;
+                for (const auto& pop : pops) {
+                    if (pop.active && now >= pop.started && now - pop.started < 160) {
+                        anyPopRunning = true;
+                        break;
+                    }
+                }
+                const bool slideRunning = pageSlideStart && now >= pageSlideStart && now - pageSlideStart < 230;
+                const bool headerOnlyAnim =
+                    (cfg.headerMode == theme::HeaderMode::ring && headerRotary.expandAnimStart &&
+                     now - headerRotary.expandAnimStart < static_cast<ULONGLONG>(cfg.headerTransitionMs)) ||
+                    (crownSparkStart && now >= crownSparkStart && now - crownSparkStart < 380) ||
+                    crownBreathingNeeded();
+                for (auto* p : {&root, &side, &choices, &branch}) {
+                    if (!p->hwnd || !IsWindowVisible(p->hwnd)) continue;
+                    const float dt = p->pillLastTick ? static_cast<float>(now - p->pillLastTick) * 0.001f : 0.016f;
+                    p->pillLastTick = now;
+                    const bool moved = p->pill.step(dt);
+                    const bool hotFade = hot && GetParent(hot) == p->hwnd && now >= hotSince && now - hotSince < 80;
+                    if (moved || hotFade || (p == &root && (slideRunning || anyPopRunning))) {
+                        invalidate(p->hwnd);
+                    } else if (p == &root && headerOnlyAnim) {
+                        invalidateRootHeader();
+                    }
+                }
                 syncRowAnimTimer();
                 return 0;
             }
@@ -1843,6 +2106,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                     headerRotary.expandStartVal = headerRotary.currentExpand(now, theme::current().headerTransitionMs, animationsAllowed());
                     headerRotary.expanded = true;
                     headerRotary.expandAnimStart = now;
+                    syncAllPillTargets();
                     invalidate(root.hwnd);
                     syncRowAnimTimer();
                 }
@@ -1856,6 +2120,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                     headerRotary.expanded = false;
                     headerRotary.lockedZone = 0;
                     headerRotary.expandAnimStart = now;
+                    syncAllPillTargets();
                     invalidate(root.hwnd);
                     syncRowAnimTimer();
                 }
@@ -1939,7 +2204,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (pinned && primary) {
                 POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
                 ScreenToClient(w, &point);
-                if (point.y <= px(w, 12)) return HTCAPTION;
+                if (point.y <= px(w, 10)) return HTCAPTION;
             }
             break;
         case WM_ENTERSIZEMOVE:
@@ -1973,6 +2238,10 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 KillTimer(w, rotaryLeaveTimer);
                 KillTimer(w, rotaryDwellTimer);
                 headerRotary = {};
+                pageSlideStart = crownSparkStart = 0;
+                lastRevealTick = 0;
+                lastRevealPt = {};
+                liveMouseActive = false;
                 hasLastCursor = false;
                 hot = nullptr;
                 hotSplit = false;
@@ -2312,9 +2581,12 @@ bool showTrayPanel(HWND owner, POINT anchor, const TaskSwitches& tasks, const wc
         page=current.page;
         headerRotary={};
         headerRotary.page=static_cast<int>(page);
+        pageSlideStart = crownSparkStart = 0;
+        liveMouseActive = false;
         menuDensity = density;
         keyboard = false;
         if (!createPane(root, anchor)) return false;
+        syncRowAnimTimer();
     }
     SetForegroundWindow(root.hwnd);
     syncMenuWatch();

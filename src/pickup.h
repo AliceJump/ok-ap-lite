@@ -10,6 +10,6 @@ namespace lite {
 bool hasPickupPrompt(Reader& reader);
 enum class CollectionIssue { none, missingRegex, invalidRule, unavailableOcr };
 bool canPickUp(Reader& reader, const CollectionOptions& options, CollectionRecognizer& ocr,
-               CollectionLanguage language,CollectionIssue* issue=nullptr);
+               CollectionLanguage language, CollectionIssue* issue = nullptr, Point* outFilteredPoint = nullptr);
 
 } // namespace lite

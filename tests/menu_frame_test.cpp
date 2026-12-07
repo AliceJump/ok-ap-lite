@@ -133,18 +133,43 @@ void testFrames(HWND window, HDC output, Pixel* pixels) {
     require(inkIn(pixels, {4, 4, 20, 22}, lite::ui::premultiply(light.surface, 255)) > 2,
             "radioOn indicator was not rendered");
 
-    // Verify rotary header renders in both resting and expanded modes cleanly.
+    // Verify rotary header renders in both resting and expanded modes cleanly (Scheme B crown + coaxial dial).
     const wchar_t* const pageLabels[3]{L"常驻", L"日常", L"管理"};
     const bool pageErrors[3]{false, false, true};
     RotaryState rotary{};
     rotary.page = 0;
-    drawRotaryHeader(output, {0, 0, 140, 24}, window, light, false, pageLabels, rotary,
+    drawRotaryHeader(output, {0, 0, 140, 26}, window, light, false, pageLabels, rotary,
                      LampState::error, true, pageErrors, nullptr, nullptr, false, 100, false);
     rotary.expanded = true;
     rotary.hovered = true;
-    drawRotaryHeader(output, {0, 26, 140, 50}, window, light, false, pageLabels, rotary,
-                     LampState::active, false, pageErrors, nullptr, nullptr, true, 1000, false);
+    SpringPill pill{};
+    pill.setTarget(44.0f, 32.0f, 52.0f, 18.0f, 6.0f, 1.0f);
+    for (int step = 0; step < 30; ++step) pill.step(0.016f);
+    require(std::abs(pill.x - 44.0f) < 0.5f && std::abs(pill.alpha - 1.0f) < 0.05f,
+            "SpringPill did not converge smoothly to its target");
+    drawRotaryHeader(output, {0, 26, 140, 52}, window, light, false, pageLabels, rotary,
+                     LampState::active, false, pageErrors, nullptr, nullptr, true, 1000, true, 1.0f,
+                     6.0f, true, 0.4f, 1, &pill);
     GdiFlush();
+
+    // Verify sequential checkmark stroke partial fill and cursor Reveal border rendering.
+    {
+        DRAWITEMSTRUCT partial{};
+        partial.hDC = output;
+        partial.hwndItem = window;
+        partial.rcItem = {0, 54, 120, 80};
+        RowLook partialLook{L"Half", RowMark::boxOn};
+        partialLook.markFill = 0.45f;
+        drawMenuRow(partial, light, false, partialLook, nullptr);
+        HDC revDc = frame.begin(output, width, height);
+        lite::ui::Canvas revCanvas(revDc, frame.pixels(), frame.width(), frame.height());
+        revCanvas.setClip({0, 0, width, height});
+        revCanvas.clear(lite::ui::premultiply(light.surface, 255));
+        drawRevealBorder(revCanvas, {0, 0, 140, 80}, 8.0f, {70, 0}, light, 1.0f, RGB(37, 139, 230), 1.0f);
+        GdiFlush();
+        require(frame.pixels()[70] != lite::ui::premultiply(light.surface, 255),
+                "cursor-proximity reveal border did not illuminate near cursor");
+    }
 
     for (StatusTone tone : {StatusTone::warn, StatusTone::accent}) {
         drawStatusRow(output, {0, 0, width, 30}, window, light, false, L"Status message", tone, nullptr);

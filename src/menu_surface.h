@@ -45,6 +45,18 @@ enum class RowMark { none, check, boxOff, boxOn, radioOff, radioOn, pause, play,
 enum class RightBadge : std::uint8_t { none, errorDot, updateDot, runningDot, okDot, alarm };
 enum class LampState : std::uint8_t { idle, active, job, paused, error };
 
+struct SpringPill {
+    float x{}, y{}, w{}, h{}, r{6.5f};
+    float vx{}, vy{}, vw{}, vh{}, vr{};
+    float tx{}, ty{}, tw{}, th{}, tr{6.5f};
+    float alpha{}, targetAlpha{};
+    bool initialized{};
+
+    void setTarget(float nx, float ny, float nw, float nh, float nr, float na);
+    bool step(float dtSeconds);
+    void reset();
+};
+
 struct RowLook {
     const wchar_t* label{};
     RowMark mark{RowMark::none};
@@ -65,6 +77,9 @@ struct RowLook {
     bool fullLeft{}; // Notes/footers with no left gutter icon.
     const std::uint32_t* avatarPixels{};
     int avatarW{}, avatarH{};
+    bool suppressHoverFill{};
+    int contentOffsetX{};
+    const SpringPill* sharedPill{};
 };
 
 struct RotaryState {
@@ -116,7 +131,13 @@ void drawCategoryIcon(HDC dc, const RECT& bounds, HWND window, const Palette& co
 void drawRotaryHeader(HDC dc, const RECT& bounds, HWND window, const Palette& colors, bool material,
                       const wchar_t* const labels[3], const RotaryState& rotary, LampState lamp,
                       bool drawLamp, const bool pageErrors[3], HFONT normalFont, HFONT smallFont,
-                      bool focused, ULONGLONG now, bool animationsOk, float opacity = 1.0f);
+                      bool focused, ULONGLONG now, bool animationsOk, float opacity = 1.0f,
+                      float pageSlidePx = 0.0f, bool suppressSlotHover = false,
+                      float crownSpark = 1.0f, int crownDir = 1, const SpringPill* sharedPill = nullptr);
+void paintSpringPill(ui::Canvas& canvas, const SpringPill& pill, const Palette& colors, bool material,
+                     float scale, float opacity = 1.0f);
+void drawRevealBorder(ui::Canvas& canvas, RECT bounds, float radius, POINT clientCursor, const Palette& colors,
+                      float scale, COLORREF glowColor = CLR_INVALID, float opacity = 1.0f);
 int drawRightBadge(ui::Canvas& canvas, int cursorRight, float cy, float scale, const Palette& p,
                    RightBadge badge, unsigned alpha = 255);
 void drawSqueezedExclaim(ui::Canvas& canvas, float cx, float cy, float scale, const Palette& p,

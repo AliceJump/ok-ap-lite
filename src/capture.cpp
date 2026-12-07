@@ -1,4 +1,5 @@
 #include "capture.h"
+#include "ambient_colors.h"
 #include "collection/collection_options.h"
 #include "realtime/wake.h"
 
@@ -109,6 +110,7 @@ BindResult ScreenReader::bindImpl(HWND game,bool allowRhythmOnly,bool preview,bo
 void ScreenReader::setCaptureMode(device::CaptureMode mode) {
     if (requestedMode_ == mode) return;
     backends_.reset();
+    ambient::clear();
     captureTime_.reset();
     requestedMode_ = mode;
     frameReady_ = false;
@@ -182,6 +184,7 @@ Image ScreenReader::copy(Rect r, Rect physical) {
         std::int64_t(physical.x) + w > client_.cx || std::int64_t(physical.y) + h > client_.cy ||
         !stillCurrent() || !reserve(r.w, r.h)) return {};
     if (!transfer(r,physical,memory_,pixels_,capacityW_)) return {};
+    if (!previewOnly_ && !toolOwner_) ambient::sampleTile(pixels_, capacityW_, r.w, r.h);
     captureTime_ = backends_.timestampSeconds();
     return {pixels_, capacityW_, r};
 }
@@ -319,6 +322,7 @@ void ScreenReader::release() {
     finishCursorMove();
     releasePixels();
     backends_.reset();
+    ambient::clear();
     captureTime_.reset();
     if (memory_) DeleteDC(memory_);
     if (screen_) ReleaseDC(nullptr, screen_);

@@ -37,6 +37,7 @@
 #include "local_files.h"
 #include "realtime/wake.h"
 #include "game_overlay.h"
+#include "radial_wheel.h"
 #include "pickup.h"
 #include "settings_store.h"
 #include "theme_config.h"
@@ -75,7 +76,7 @@ constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
-constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13, kWatchForeground=14, kStartupGuideTimer=15;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13, kWatchForeground=14, kStartupGuideTimer=15, kRadialWheelTimer=16;
 constexpr unsigned kSettleForegroundSteps = 10;
 constexpr UINT kTrayId = 1;
 constexpr int kLockHotkey = 1, kPauseHotkey = 2, kScreenshotHotkey=3, kDumpHotkey=4;
@@ -133,6 +134,12 @@ struct Overlay {
     UidOverlay uid;
 #endif
     DebugBoxes starBoxes;
+    RadialWheel radialWheel;
+    UINT radialHoldVk{};
+    ULONGLONG radialPressAt{};
+    POINT radialAnchor{};
+    bool radialOpen{};
+    std::uint64_t lastFilteredPulseAt{};
     realtime::PreciseWake precise;
     HICON icon{};
     UINT taskbarCreated{}, trayRetries{};
@@ -187,7 +194,7 @@ struct Overlay {
     TaskSwitches tasks;
     TaskSwitches effective;
     components::Mask installedComponents{};
-    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{}, hasActiveSchedule{};
+    bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{}, hasActiveSchedule{}, gameNon169{};
     UINT interval{};
     std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{};
     int waitAfterRelease{};
@@ -210,7 +217,23 @@ struct Overlay {
                 lockKeyReady, pauseKeyReady, settingsDirty, menuPage, dailyRun.job(), debug,launcher.pending(),
                 runningGroups(),installedComponents,language,components::busyComponent(),
                 [](int id)->const std::wstring& {return components::componentMessage(static_cast<components::PackId>(id));},
-                hasActiveSchedule};
+                hasActiveSchedule, gameNon169};
+    }
+
+    void countTaskOrState(int& outRunnable, int& outBlocked) const {
+        outRunnable = 0;
+        outBlocked = 0;
+        const bool pickupRuleErr = effective.pickup && options.collection.filterNames &&
+            (collectionRuleError(options.collection.miningBlacklist) ||
+             collectionRuleError(options.collection.loggingBlacklist) ||
+             collectionRuleError(options.collection.pickupBlacklist));
+        for (const auto& t : trayTasks) {
+            if (!(effective.*t.enabled)) continue;
+            const bool blocked = (gameNon169 && taskRequires16By9(t.id, options)) ||
+                                 (t.id == kPickupId && pickupRuleErr);
+            if (blocked) ++outBlocked;
+            else ++outRunnable;
+        }
     }
 
     bool capturingCharacters() const { return menus.capturing(); }
@@ -364,6 +387,7 @@ struct Overlay {
         inputDenied = false;
         sprintReady = true;
         pickupWaitingForGap = false;
+        if (!layerGame) gameNon169 = false;
     }
 
     void connectedCaption() {
@@ -414,12 +438,20 @@ struct Overlay {
             if (dailyRun.job()) clearInitialWait();
             language=gameLanguage(game,options.language);
             syncEffective();
+            RECT cb{};
+            gameNon169 = GetClientRect(game, &cb) && cb.right >= 1 && cb.bottom >= 1 && !is16By9ClientSize(cb.right, cb.bottom);
             if (dailyRun.job() || effective.pickup || effective.sprint || effective.combat || effective.minigame) {
                 const bool ready = keys.bind(window,game,effective.sprint && !dailyRun.job());
                 keys.setSprintOptions(options.sprint);
                 sprintReady = !effective.sprint || ready;
             }
-            connectedCaption();
+            int runnable = 0, blocked = 0;
+            countTaskOrState(runnable, blocked);
+            if (gameNon169 && (dailyRun.job() || (runnable == 0 && blocked > 0))) {
+                caption(L"ok-ap · 请设为 16:9 窗口");
+            } else {
+                connectedCaption();
+            }
             if (scansNeeded()) schedule(50);
         } else {
             caption(L"ok-ap · 等待游戏");
@@ -472,6 +504,9 @@ struct Overlay {
         const bool permitRhythm=!dailyRun.job() && effective.minigame && options.minigames.rhythm;
         const auto binding = screen.bind(game,permitRhythm);
         const bool rhythmOnly=binding==BindResult::rhythmOnly;
+        const bool prevNon169 = gameNon169;
+        if (binding == BindResult::ready) gameNon169 = false;
+        else if (rhythmOnly || binding == BindResult::wrongAspectRatio) gameNon169 = true;
         const bool qtIndependent=binding==BindResult::capturePending && dailyRun.job()==jobs::interaction &&
                                  device::hasInteractionChild(game);
         if(binding==BindResult::capturePending && !qtIndependent) {
@@ -485,6 +520,20 @@ struct Overlay {
             schedule(delay);
             return;
         }
+        if (binding == BindResult::wrongAspectRatio && !dailyRun.job() && effective.sprint) {
+            // OR-model: Sprint does not require 16:9, so keep Sprint running with green overall status
+            // while non-16:9 tasks remain individually marked red via commands.non169Window.
+            ocr.cancel();
+            gameplay.reset(keys);
+            star = {};
+            dialog = {};
+            screen.release();
+            inputDenied = false;
+            connectedCaption();
+            if (prevNon169 != gameNon169) updateControls();
+            schedule(500);
+            return;
+        }
         if (binding != BindResult::ready && !rhythmOnly && !qtIndependent) {
             dailyRun.suspend(keys,screen,gameplay,ocr);
             ocr.cancel();
@@ -494,10 +543,12 @@ struct Overlay {
             screen.release();
             inputDenied = false;
             caption(binding == BindResult::wrongAspectRatio ? L"ok-ap · 请设为 16:9 窗口" : L"ok-ap · 等待画面");
+            if (prevNon169 != gameNon169) updateControls();
             schedule(1000);
             return;
         }
         if (!inputDenied) connectedCaption();
+        if (prevNon169 != gameNon169) updateControls();
         GameplayStep activity{};
 #if !defined(OKAP_STARTER)
         if (const auto job=dailyRun.job()) {
@@ -506,7 +557,15 @@ struct Overlay {
             const auto result=dailyRun.advance(window,game,screen,keys,gameplay,ocr,language,options,accountStore(),characterLibrary(),now);
             if(const auto& round=dailyRun.roundNotice())publishBusiness(business.round(jobSerial,*round));
             if(!dailyRun.reportIssue().empty())publishBusiness(business.report(jobSerial,dailyRun.reportIssue()));
-            if (prior!=dailyRun.status() && !result.finished) updateControls();
+            if (prior!=dailyRun.status() && !result.finished) {
+                updateControls();
+                const auto& st = dailyRun.status();
+                const auto sep = st.find(L" · ");
+                const std::wstring badge = sep != std::wstring::npos ? st.substr(sep + 3) : st;
+                if (!badge.empty() && !menu::isErrorStatusText(badge)) {
+                    layer.showTransientBadge(badge.c_str(), RGB(91, 214, 154), 1900);
+                }
+            }
             if (result.finished) {
                 const std::wstring finalStatus = dailyRun.status();
                 dailyRun.clearStatus();
@@ -554,8 +613,19 @@ struct Overlay {
         // Mouse tasks get first choice on this scan. Pickup always rechecks
         // the selected game row before issuing another F.
         if (!activity.exclusive && !action && effective.pickup && now >= nextPickup) {
-            pickupSelected = canPickUp(screen,options.collection,ocr,language);
+            Point filteredPt{};
+            pickupSelected = canPickUp(screen, options.collection, ocr, language, nullptr, &filteredPt);
             const bool sent = pickupSelected && screen.stillCurrent() && keys.pickup();
+            if (sent) {
+                layer.pulseTask(kPickupId);
+            } else if (!pickupSelected && (filteredPt.x || filteredPt.y) && now - lastFilteredPulseAt >= 900) {
+                lastFilteredPulseAt = now;
+                layer.pulseTask(kPickupId, RGB(242, 180, 90));
+                if (options.star.drawDebug) {
+                    const RECT r = screen.screenRect({filteredPt.x, filteredPt.y, 1, 1});
+                    starBoxes.pulseFiltered(window, {r.left, r.top});
+                }
+            }
             pickupWaitingForGap = pickupSelected && !sent && effective.sprint;
             nextPickup = realtime::nowMs() + (pickupSelected ? 100 : 250);
         }
@@ -565,7 +635,20 @@ struct Overlay {
                 inputDenied = true;
                 caption(L"ok-ap · 请以管理员运行");
             } else if (result == ClickResult::posted) {
-                if (activity.click) gameplay.clickPosted(realtime::nowMs());
+                if (activity.click) {
+                    gameplay.clickPosted(realtime::nowMs());
+                    layer.pulseTask(effective.combat ? kCombatId : kMinigameId);
+                } else if (fromStar) {
+                    layer.pulseTask(kStarId);
+                    if (options.star.drawDebug) {
+                        const RECT r = screen.screenRect({action->x, action->y, 1, 1});
+                        const COLORREF c = star.detectedColor == 4 ? RGB(78, 245, 202)
+                            : (star.detectedColor == 2 ? RGB(250, 204, 82) : RGB(252, 129, 129));
+                        starBoxes.pulseLockOn(window, {r.left, r.top}, c);
+                    }
+                } else {
+                    layer.pulseTask(kDialogId);
+                }
                 if (fromStar && options.star.clickLog) logStarClick(star,*action);
                 starClickActive=fromStar;
                 waitAfterRelease = fromStar ? options.star.afterMs : 0;
@@ -1155,11 +1238,16 @@ void refreshLayer(bool settled = false) {
     else if (fg && app.layer.owns(fg) && sameLayerGame(app.layerGame)) game = app.layerGame;
     if (!game) {
         app.layerFailed = false;
+        app.gameNon169 = false;
         app.layer.hide();
         trackLayerGame(nullptr);
         return;
     }
     trackLayerGame(game);
+    {
+        RECT cb{};
+        app.gameNon169 = GetClientRect(game, &cb) && cb.right >= 1 && cb.bottom >= 1 && !is16By9ClientSize(cb.right, cb.bottom);
+    }
     app.layerFailed = !app.layer.show(app.window,game,app.layerMode==LayerMode::editing,app.effective,app.options,
                                      app.paused,app.lockKeyReady,app.pauseKeyReady,app.commands());
     if (app.layerFailed) {
@@ -1314,6 +1402,7 @@ void toggleTask(UINT id) {
     syncForegroundHook();
     app.refresh();
     app.updateControls();
+    app.layer.onUserTaskInteraction(enabled ? static_cast<int>(id) : 0);
     refreshIconTip();
 }
 
@@ -1365,6 +1454,9 @@ bool changeOption(OptionId id, int value) {
         syncForegroundHook(); refreshLayer();
     }
     app.updateControls();
+    if (saved && (id == OptionId::Rhythm || id == OptionId::CollectNameFilter)) {
+        app.layer.onUserTaskInteraction(id == OptionId::Rhythm ? kMinigameId : kPickupId);
+    }
     return saved;
 }
 
@@ -1385,7 +1477,11 @@ bool changeOptionText(HWND sender, const COPYDATASTRUCT* data) {
     if(collectionRuleError(value) || !settings.setText(id,value)) return false;
     const bool saved=persistSettings(settings);
     if(saved) {app.ocr.cancel(); app.nextPickup=0;}
-    app.updateControls(); return saved;
+    app.updateControls();
+    if (saved && (id == OptionId::MiningRules || id == OptionId::LoggingRules || id == OptionId::PickupRules)) {
+        app.layer.onUserTaskInteraction(kPickupId);
+    }
+    return saved;
 }
 
 void clearLaunch() {
@@ -1947,11 +2043,27 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case WM_HOTKEY:
             app.touchPressButton = 0;
             if(w==device::kStartStopHotkey && app.general.hotkeyReady()) {
-                bool canLaunch=app.paused && !app.options.gameExecutable.empty() &&
-                    !device::findGameWindow(app.game,app.options.gameExecutable);
-                const auto action=device::startStopAction(app.launcher.pending(),app.paused,canLaunch);
-                if(action==device::StartStopAction::cancelLaunch)manageDevice(OptionId::LaunchGame);
-                else if(action!=device::StartStopAction::launchAndResume || beginLaunch({}))togglePause();
+                auto executeStartStop = [&] {
+                    bool canLaunch=app.paused && !app.options.gameExecutable.empty() &&
+                        !device::findGameWindow(app.game,app.options.gameExecutable);
+                    const auto action=device::startStopAction(app.launcher.pending(),app.paused,canLaunch);
+                    if(action==device::StartStopAction::cancelLaunch)manageDevice(OptionId::LaunchGame);
+                    else if(action!=device::StartStopAction::launchAndResume || beginLaunch({}))togglePause();
+                };
+                const UINT vk = (app.options.startStopKey >= 1 && app.options.startStopKey <= 4)
+                    ? static_cast<UINT>(VK_F9 + app.options.startStopKey - 1) : 0u;
+                const bool keyPhysicallyDown = vk && (GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) != 0;
+                const bool inGameContext = !app.headless && !app.launcher.pending() &&
+                    (app.target(GetForegroundWindow()) || app.layerMode != LayerMode::off);
+                if (!keyPhysicallyDown || !inGameContext) {
+                    executeStartStop();
+                } else {
+                    app.radialHoldVk = vk;
+                    app.radialPressAt = GetTickCount64();
+                    GetCursorPos(&app.radialAnchor);
+                    app.radialOpen = false;
+                    SetTimer(hwnd, kRadialWheelTimer, 16, nullptr);
+                }
             }
             else if (w == kLockHotkey && app.lockKeyReady)
                 changeLayer(app.layerMode==LayerMode::editing ? LayerMode::locked : LayerMode::editing);
@@ -2131,6 +2243,51 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     POINT live{};
                     if (!GetCursorPos(&live)) live = app.startupCursor;
                     triggerTrayGuide(live, TrayGuideMode::coldLaunch, false);
+                }
+            }
+            else if (w == kRadialWheelTimer) {
+                const ULONGLONG now = GetTickCount64();
+                if (app.radialWheel.animating()) {
+                    if (!app.radialWheel.stepClosing(app.effective, app.options, app.commands(), app.paused, now)) {
+                        KillTimer(hwnd, kRadialWheelTimer);
+                    }
+                    return 0;
+                }
+                const bool down = app.radialHoldVk && (GetAsyncKeyState(static_cast<int>(app.radialHoldVk)) & 0x8000) != 0;
+                if (down) {
+                    if (!app.radialOpen && now >= app.radialPressAt && now - app.radialPressAt >= 180) {
+                        app.radialOpen = app.radialWheel.open(hwnd, app.radialAnchor, app.effective, app.options,
+                                                              app.commands(), app.paused);
+                    } else if (app.radialOpen) {
+                        POINT cur{};
+                        if (GetCursorPos(&cur)) {
+                            app.radialWheel.updateCursor(cur, app.effective, app.options, app.commands(), app.paused, now);
+                        }
+                    }
+                } else {
+                    const bool wasOpen = app.radialOpen;
+                    app.radialOpen = false;
+                    app.radialHoldVk = 0;
+                    if (!wasOpen) {
+                        KillTimer(hwnd, kRadialWheelTimer);
+                        bool canLaunch = app.paused && !app.options.gameExecutable.empty() &&
+                            !device::findGameWindow(app.game, app.options.gameExecutable);
+                        const auto action = device::startStopAction(app.launcher.pending(), app.paused, canLaunch);
+                        if (action == device::StartStopAction::cancelLaunch) manageDevice(OptionId::LaunchGame);
+                        else if (action != device::StartStopAction::launchAndResume || beginLaunch({})) togglePause();
+                    } else {
+                        const int sel = app.radialWheel.finish(now);
+                        if (sel >= 0 && sel < static_cast<int>(std::size(trayTasks))) {
+                            const int tid = trayTasks[sel].id;
+                            const bool canToggle = (app.effective.*trayTasks[sel].enabled) ||
+                                components::missingRow(tid, app.options, app.commands()) == 0;
+                            if (canToggle) {
+                                toggleTask(tid);
+                                app.layer.pulseTask(tid);
+                            }
+                        }
+                        if (!app.radialWheel.animating()) KillTimer(hwnd, kRadialWheelTimer);
+                    }
                 }
             }
             else if (w == kSettleForeground) stepForegroundSettle();

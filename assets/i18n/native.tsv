@@ -111,3 +111,8 @@ Ctrl+Alt+F10 可锁定或解锁。	Ctrl+Alt+F10 locks or unlocks the HUD.	Ctrl+A
 极夜霓虹	Midnight Neon	極夜ネオン	극야 네온	Neón Nocturno	極夜霓虹
 珍珠浅色	Pearl Light	パールライト	진주 라이트	Luz Perla	珍珠淺色
 状态	Status	状態	상태	Estado	狀態
+正则有误	Regex error	正規表現エラー	정규식 오류	Error de regex	正則有誤
+缺少组件	Missing component	コンポーネント不足	구성 요소 없음	Falta componente	缺少元件
+当前游戏窗口非 16:9，此任务暂不生效。	Game window is not 16:9; this task is paused.	ゲームウィンドウが 16:9 ではないため、このタスクは一時無効です。	게임 창이 16:9가 아니므로 이 작업이 일시 중지됩니다.	La ventana del juego no es 16:9; esta tarea está en pausa.	目前遊戲視窗非 16:9，此任務暫不生效。
+松开	Release	離す	놓기	Soltar	放開
+星盘	Wheel	ホイール	휠	Rueda	星盤

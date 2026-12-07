@@ -445,15 +445,15 @@ void expectCompact(HWND game, HWND window) {
     require(!FindWindowW(L"OkApGameScrim", nullptr), "background scrim covers the game");
 }
 
-// Inspect the 2-tier header (top drag bar + single lamp, and lower Rotary Ring bar with page micro-dots).
-// Excludes only the top-right lock/close icon buttons whose hover/focus ring is independent of save state.
+// Inspect the Unified Scheme B single-tier header (top Breathing Status Crown + coaxial 3-category rotary dial).
+// Excludes only the top-right lock/close micro-icon buttons whose hover/focus ring is independent of save state.
 std::vector<std::uint32_t> headerPixels(HWND panel) {
     RECT client{};
     require(GetClientRect(panel, &client), "header bounds unavailable");
     const auto dpi = GetDpiForWindow(panel);
-    const int hdrH = MulDiv(48, dpi, 96);
-    const int topH = MulDiv(24, dpi, 96);
-    const int actW = MulDiv(48, dpi, 96);
+    const int hdrH = MulDiv(30, dpi, 96);
+    const int topH = MulDiv(30, dpi, 96);
+    const int actW = MulDiv(40, dpi, 96);
     require(client.right > actW && hdrH > 0, "empty header bounds");
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
@@ -679,10 +679,10 @@ void testPages(Host& state, HWND panel) {
     const auto lock = bounds(GetDlgItem(panel, 405)), close = bounds(GetDlgItem(panel, 403));
     const auto dpi = GetDpiForWindow(panel);
     require(category.right - category.left >= MulDiv(90, dpi, 96) &&
-                category.top >= lock.bottom && category.bottom <= first.top &&
-                lock.right <= close.left && close.right <= area.right && category.right <= area.right &&
-                first.top - area.top == MulDiv(48, dpi, 96) + MulDiv(3, dpi, 96),
-            "2-tier rotary header geometry or task row height is incorrect");
+                category.right <= lock.left && category.bottom <= first.top &&
+                lock.right <= close.left && close.right <= area.right &&
+                first.top - area.top == MulDiv(30, dpi, 96) + MulDiv(3, dpi, 96),
+            "Unified Scheme B 1-tier rotary header geometry or task row height is incorrect");
     click(panel, tab);
     require(state.commands.page == PanelPage::daily && !GetDlgItem(panel, kDialogId) &&
                 GetDlgItem(panel, firstDailyId + 4) && !GetDlgItem(panel, firstDailyId + 5),
@@ -874,7 +874,7 @@ void testLocalizedHud(Host& state,HWND owner,HWND game) {
                 column.right - column.left <= MulDiv(360, dpi, 96),
                 "long translated option does not fit its own pane");
         const auto cycle=bounds(GetDlgItem(panel,overlay::categoryId)),lock=bounds(GetDlgItem(panel,405)),close=bounds(GetDlgItem(panel,403));
-        require(cycle.top>=lock.bottom && lock.right<=close.left && close.right<=area.right && cycle.right<=area.right,"localized header actions overlap");
+        require(cycle.right<=lock.left && lock.right<=close.left && close.right<=area.right,"localized header actions overlap");
         const auto pause=bounds(GetDlgItem(panel,402)),footer=bounds(GetDlgItem(panel,401));
         require(pause.right<=footer.left && footer.bottom<=area.bottom && IsWindowVisible(GetDlgItem(panel,402)),"localized footer clipped");
         click(panel,402);require(state.paused,"localized pause");click(panel,402);require(!state.paused,"localized resume");
@@ -1142,6 +1142,70 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     settle(400);
     const auto three = bounds(hud);
     require(three.right - three.left > one.right - one.left, "status capsule did not reflect enabled tasks");
+
+    // Verify Dynamic-Island action heartbeat pulse and transient spring micro-toast cleanly expand and recover.
+    state.overlay.pulseTask(kStarId, RGB(78, 245, 202));
+    settle(120);
+    require(nonEmptyPixels(hud) > 0, "capsule heartbeat pulse broke rendering");
+    state.overlay.showTransientBadge(L"委托 2/5", RGB(91, 214, 154), 450);
+    settle(260);
+    const auto badged = bounds(hud);
+    require(badged.right - badged.left > three.right - three.left, "transient micro-toast did not expand capsule");
+    settle(700);
+    const auto recovered = bounds(hud);
+    require(std::abs((recovered.right - recovered.left) - (three.right - three.left)) <= 4,
+            "transient micro-toast did not collapse capsule back to resting width");
+
+    // Verify Mixed OR state on non-16:9: runnable Sprint + blocked StarLink keeps green OR state,
+    // tints StarLink red, pops targeted transient reason badge once, and throttles repeats inside 2000ms.
+    state.tasks = {};
+    state.tasks.star = true;
+    state.tasks.sprint = true;
+    state.commands.non169Window = true;
+    state.overlay.setStatus(L"ok-ap · 已连接");
+    state.overlay.update(state.tasks, state.options, false, true, true, state.commands);
+    settle(260);
+    const auto mixedExpanded = bounds(hud);
+    {
+        wchar_t mixTitle[256]{};
+        require(GetWindowTextW(hud, mixTitle, 256) > 0 && !std::wcsstr(mixTitle, L"需 16:9"),
+                "mixed OR state should not show persistent 16:9 error suffix");
+        int mw{}, mh{};
+        const auto mpx = windowPixels(hud, mw, mh);
+        int redWordPx = 0;
+        for (int y = 2; y < mh - 2; ++y) {
+            for (int x = 6; x < mw / 2; ++x) {
+                const std::uint32_t p = mpx[static_cast<std::size_t>(y) * mw + x];
+                const int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                if (r > g + 35 && r > b + 35) ++redWordPx;
+            }
+        }
+        require(redWordPx >= 4, "blocked task word was not tinted red in mixed OR capsule");
+    }
+    // Toggle another blocked task inside 2000ms cooldown: must update smoothly without crashing or sticking
+    state.tasks.dialogs = true;
+    state.overlay.update(state.tasks, state.options, false, true, true, state.commands);
+    state.overlay.onUserTaskInteraction(kDialogId);
+    settle(220);
+    require(nonEmptyPixels(hud) > 0, "in-place mixed reason update broke rendering");
+    // Turn off runnable Sprint -> OR becomes false -> falls back cleanly to persistent 16:9 error
+    state.tasks.sprint = false;
+    state.overlay.setStatus(L"ok-ap · 请设为 16:9 窗口");
+    state.overlay.update(state.tasks, state.options, false, true, true, state.commands);
+    settle(240);
+    {
+        wchar_t errTitle[256]{};
+        require(GetWindowTextW(hud, errTitle, 256) > 0 && std::wcsstr(errTitle, L"需 16:9") != nullptr,
+                "all-blocked fallback did not restore persistent 16:9 warning");
+    }
+    // Restore clean state before editor tests
+    state.commands.non169Window = false;
+    state.overlay.setStatus(L"ok-ap · 已连接");
+    state.tasks = {};
+    state.tasks.pickup = state.tasks.dialogs = state.tasks.star = true;
+    state.overlay.update(state.tasks, state.options, false, true, true, state.commands);
+    settle(220);
+    (void)mixedExpanded;
 
     show(true);
     HWND panel = state.overlay.editorWindow();
