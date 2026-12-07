@@ -1147,11 +1147,11 @@ void exercise(Host& state, HWND owner, HWND game, const PrivateProfile& profile)
     state.overlay.pulseTask(kStarId, RGB(78, 245, 202));
     settle(120);
     require(nonEmptyPixels(hud) > 0, "capsule heartbeat pulse broke rendering");
-    state.overlay.showTransientBadge(L"委托 2/5", RGB(91, 214, 154), 450);
-    settle(260);
+    state.overlay.showTransientBadge(L"委托 2/5", RGB(91, 214, 154), 550);
+    settle(240);
     const auto badged = bounds(hud);
     require(badged.right - badged.left > three.right - three.left, "transient micro-toast did not expand capsule");
-    settle(700);
+    settle(860);
     const auto recovered = bounds(hud);
     require(std::abs((recovered.right - recovered.left) - (three.right - three.left)) <= 4,
             "transient micro-toast did not collapse capsule back to resting width");

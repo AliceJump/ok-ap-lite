@@ -853,8 +853,9 @@ struct GameOverlay::View {
         if (text.empty()) return;
         const ULONGLONG lastPop = lastMixedReasonPopAt ? *lastMixedReasonPopAt : 0;
         const bool cooldownReady = !lastPop || now < lastPop || (now - lastPop) >= 2000u;
+        const ULONGLONG openMs = animationsAllowed(highContrast) ? 200u : 0u;
         const bool openReason = badgeActive && badgeIsMixedReason && now >= badgeStart &&
-                                (now - badgeStart) < (200u + badgeHoldMs);
+                                (now - badgeStart) < (openMs + badgeHoldMs);
         if (cooldownReady) {
             if (lastMixedReasonPopAt) *lastMixedReasonPopAt = now;
             badgeBaseW = measureBaseCapsuleWidth();
@@ -977,6 +978,9 @@ struct GameOverlay::View {
     float badgeProgress(ULONGLONG now) const {
         if (!badgeActive || !badgeStart || now < badgeStart) return 0.0f;
         const ULONGLONG el = now - badgeStart;
+        if (!animationsAllowed(highContrast)) {
+            return el < badgeHoldMs ? 1.0f : 0.0f;
+        }
         constexpr ULONGLONG openMs = 200, closeMs = 220;
         if (el < openMs) return easeOutBack(static_cast<float>(el) / static_cast<float>(openMs));
         if (el < openMs + badgeHoldMs) return 1.0f;
@@ -1248,7 +1252,7 @@ struct GameOverlay::View {
 
     void syncAnimTimer() {
         if (!window) return;
-        if (!IsWindowVisible(window) || !animationsAllowed(highContrast)) {
+        if (!IsWindowVisible(window)) {
             if (activeAnimInterval) {
                 KillTimer(window, animTimerId);
                 activeAnimInterval = 0;
@@ -1258,8 +1262,13 @@ struct GameOverlay::View {
         const ULONGLONG now = GetTickCount64();
         const auto& cfg = theme::current();
         UINT wanted = 0;
-        if (fastAnimRunning(now, cfg)) wanted = 16;
-        else if (badgeActive || capsuleIdleAnimating(cfg) || editorCrownBreathing()) wanted = 33;
+        if (!animationsAllowed(highContrast)) {
+            if (badgeActive) wanted = 50;
+        } else if (fastAnimRunning(now, cfg)) {
+            wanted = 16;
+        } else if (badgeActive || capsuleIdleAnimating(cfg) || editorCrownBreathing()) {
+            wanted = 33;
+        }
         if (wanted == 0) {
             lastAnimTick = 0;
             if (activeAnimInterval) {
@@ -2414,8 +2423,8 @@ struct GameOverlay::View {
             editorPill.step(dt > 0.0 ? static_cast<float>(dt) : 0.016f);
         }
         if (badgeActive) {
-            constexpr ULONGLONG openMs = 200, closeMs = 220;
-            if (now >= badgeStart + openMs + badgeHoldMs + closeMs) {
+            const ULONGLONG totalMs = animationsAllowed(highContrast) ? (200u + badgeHoldMs + 220u) : badgeHoldMs;
+            if (now >= badgeStart + totalMs) {
                 badgeActive = false;
                 badgeIsMixedReason = false;
                 badgeText.clear();
