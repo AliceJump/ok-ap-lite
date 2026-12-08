@@ -1,0 +1,165 @@
+name: Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  repository_dispatch:
+    types:
+      - auto-release
+  workflow_dispatch:
+    inputs:
+      compact:
+        description: Build the compact release variant with Zig
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+      tag: ${{ steps.tag.outputs.tag }}
+      safe_tag: ${{ steps.tag.outputs.safe_tag }}
+      is_release: ${{ steps.tag.outputs.is_release }}
+
+    env:
+      PYTHONIOENCODING: 'UTF-8'
+      PYTHONLEGACYWINDOWSSTDIO: 'UTF-8'
+
+    steps:
+      - name: Configure git
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Resolve release tag
+        id: tag
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          CLIENT_PAYLOAD_TAG: ${{ github.event.client_payload.tag }}
+        run: |
+          if ($env:EVENT_NAME -eq "repository_dispatch") {
+            $raw = $env:CLIENT_PAYLOAD_TAG
+          } else {
+            $raw = $env:REF_NAME
+          }
+          $raw = $raw -replace "[\r\n]", ""
+          if ([string]::IsNullOrWhiteSpace($raw)) {
+            throw "Resolved tag or ref name is empty."
+          }
+          $safe = $raw -replace '[/\\:<>*?"|]', '-'
+          $isRelease = ($env:EVENT_NAME -eq "repository_dispatch") -or ($env:REF_TYPE -eq "tag")
+          $isReleaseText = if ($isRelease) { "true" } else { "false" }
+          $distTag = if ($isRelease) { $raw } else { "dev" }
+
+          "tag=$raw" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "safe_tag=$safe" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "is_release=$isReleaseText" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "dist_tag=$distTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Output immutable commit SHA
+        id: sha
+        shell: pwsh
+        run: |
+          "sha=$(git rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+
+      - name: Install native build dependencies
+        run: python -m pip install -r requirements-build.txt
+
+      - name: Build and run native tests
+        shell: pwsh
+        env:
+          IS_RELEASE: ${{ steps.tag.outputs.is_release }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+          COMPACT_INPUT: ${{ inputs.compact == true }}
+        run: |
+          $buildArgs = @('-Test')
+          if ($env:IS_RELEASE -eq 'true') {
+            $buildArgs += @('-ReleaseTag', $env:RELEASE_TAG)
+          }
+          if ($env:IS_RELEASE -eq 'true' -or $env:COMPACT_INPUT -eq 'true') {
+            python -m pip install --only-binary=:all: ziglang==0.14.1
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $compiler = python -c "from pathlib import Path; import ziglang; print(Path(ziglang.__file__).with_name('zig.exe'))"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $buildArgs += @('-Zig', $compiler)
+          }
+          ./build.ps1 @buildArgs
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ok-ap-tray-windows-x64-${{ steps.tag.outputs.safe_tag }}
+          path: build/ok-ap-tray.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ok-ap-full-windows-x64-${{ steps.tag.outputs.safe_tag }}
+          path: build/distributions/ok-ap-lite-${{ steps.tag.outputs.dist_tag }}-full-windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ok-ap-optional-components-${{ steps.tag.outputs.safe_tag }}
+          path: |
+            build/components/*.okpkg
+            build/components/components.json
+            build/THIRD_PARTY_NOTICES.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'repository_dispatch'
+    runs-on: windows-latest
+    concurrency:
+      group: publish-${{ github.repository }}-${{ needs.build.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Publish verified editions and individual components
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          SAFE_TAG: ${{ needs.build.outputs.safe_tag }}
+        run: ./scripts/publish_components.ps1 -Tag $env:RELEASE_TAG -SafeTag $env:SAFE_TAG

@@ -1,16 +1,26 @@
-﻿[CmdletBinding()]
-param([string]$Python = 'python')
+[CmdletBinding()]
+param(
+    [string]$Python = 'python',
+    [string]$Tag = $env:GITHUB_REF_NAME,
+    [string]$SafeTag = ''
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$tag = $env:GITHUB_REF_NAME
 $repo = $env:GITHUB_REPOSITORY
-if ($env:GITHUB_REF_TYPE -ne 'tag' -or $tag -cnotmatch '^v[0-9A-Za-z._-]+$') { throw 'A version tag is required.' }
-if ($repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'A GitHub owner/repository is required.' }
+if ([string]::IsNullOrWhiteSpace($Tag) -or $Tag -cnotmatch '^v[0-9A-Za-z._-]+$') {
+    throw 'A version tag (v*) is required.'
+}
+if ([string]::IsNullOrWhiteSpace($SafeTag)) {
+    $SafeTag = $Tag -replace '[/\\:<>*?"|]', '-'
+}
+if ($repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+    throw 'A GitHub owner/repository is required.'
+}
 
 function Read-Release {
-    $json = & gh release view $tag --repo $repo --json isDraft,assets
-    if ($LASTEXITCODE) { throw "Cannot inspect release $tag." }
+    $json = & gh release view $Tag --repo $repo --json isDraft,assets
+    if ($LASTEXITCODE) { throw "Cannot inspect release $Tag." }
     return ($json | ConvertFrom-Json)
 }
 
@@ -37,39 +47,49 @@ function Size-Label([int64]$Bytes) {
     return $n.ToString('0.##', [Globalization.CultureInfo]::InvariantCulture) + ' ' + $unit
 }
 
+function Build-CommitChangelog([string]$CurrentTag) {
+    $allTags = @(& git tag -l 'v*' --sort=version:refname 2>$null | Where-Object { $_ -match '^v[0-9]' })
+    $idx = [Array]::IndexOf($allTags, $CurrentTag)
+    $prevTag = if ($idx -gt 0) { $allTags[$idx - 1] } elseif ($idx -lt 0 -and $allTags.Count -gt 0) { $allTags[-1] } else { '' }
+    $range = if ($prevTag) { "$prevTag..$CurrentTag" } else { $CurrentTag }
+    $lines = @(& git log --no-merges --format="* %s (%h)" $range 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($lines.Count -eq 0) { return '' }
+    $header = if ($prevTag) { "### 更新日志 / Changelog ($prevTag -> $CurrentTag)" } else { "### 更新日志 / Changelog ($CurrentTag)" }
+    return "$header`n" + ($lines -join "`n") + "`n`n"
+}
+
 $directory = Join-Path $env:RUNNER_TEMP ('okap-publish-' + [Guid]::NewGuid())
 $null = New-Item -ItemType Directory -Path $directory
 $artifacts = Join-Path $directory 'artifacts'
 $starterDir = Join-Path $directory 'starter'
 $fullDir = Join-Path $directory 'full'
-# Download only the independently verified artifacts from this workflow run.
+
 foreach ($item in @(
-    @{ Name='ok-ap-tray-windows-x64'; Destination=$starterDir }
-    @{ Name='ok-ap-optional-components'; Destination=$artifacts }
-    @{ Name='ok-ap-full-windows-x64'; Destination=$fullDir }
+    @{ Base='ok-ap-tray-windows-x64'; Destination=$starterDir }
+    @{ Base='ok-ap-optional-components'; Destination=$artifacts }
+    @{ Base='ok-ap-full-windows-x64'; Destination=$fullDir }
 )) {
-    & gh run download $env:GITHUB_RUN_ID --repo $repo --name $item.Name --dir $item.Destination
-    if ($LASTEXITCODE) { throw "Cannot download the verified artifact $($item.Name)." }
+    $suffixed = "$($item.Base)-$SafeTag"
+    & gh run download $env:GITHUB_RUN_ID --repo $repo --name $suffixed --dir $item.Destination 2>$null
+    if ($LASTEXITCODE) {
+        & gh run download $env:GITHUB_RUN_ID --repo $repo --name $item.Base --dir $item.Destination
+        if ($LASTEXITCODE) { throw "Cannot download the verified artifact $suffixed." }
+    }
 }
+
 $starter = Get-Item -LiteralPath (Join-Path $starterDir 'ok-ap-tray.exe')
 Copy-Item -LiteralPath $starter.FullName -Destination (Join-Path $artifacts $starter.Name) -ErrorAction Stop
-$full = Get-Item -LiteralPath (Join-Path $fullDir "ok-ap-lite-$tag-full-windows-x64.zip")
+$full = Get-Item -LiteralPath (Join-Path $fullDir "ok-ap-lite-$Tag-full-windows-x64.zip")
 $index = Get-Item -LiteralPath (Join-Path $artifacts 'components/components.json')
 $notices = Get-Item -LiteralPath (Join-Path $artifacts 'THIRD_PARTY_NOTICES.zip')
 $license = Get-Item -LiteralPath (Join-Path $PSScriptRoot '../LICENSE')
-$showcaseSource = Join-Path $PSScriptRoot '../docs/showcase.mp4'
-$showcase = $null
-if (Test-Path -LiteralPath $showcaseSource) {
-    $showcaseCopy = Join-Path $directory "ok-ap-lite-$tag-showcase.mp4"
-    Copy-Item -LiteralPath $showcaseSource -Destination $showcaseCopy -ErrorAction Stop
-    $showcase = Get-Item -LiteralPath $showcaseCopy
-}
-# Verification here reads the starter's resource as data. Nothing downloaded from the build is executed.
-& $Python (Join-Path $PSScriptRoot 'build_distributions.py') --build-dir $artifacts --license $license.FullName --tag $tag --verify-only $full.FullName
+
+# Verification reads the starter's resource as data without executing downloaded binaries.
+& $Python (Join-Path $PSScriptRoot 'build_distributions.py') --build-dir $artifacts --license $license.FullName --tag $Tag --verify-only $full.FullName
 if ($LASTEXITCODE) { throw 'The full ZIP, raw starter or component assets failed release verification.' }
+
 $manifest = Get-Content -LiteralPath $index.FullName -Raw -Encoding utf8 | ConvertFrom-Json
 $assets = @($starter, $full, $index, $notices, $license)
-if ($showcase) { $assets += $showcase }
 $expandedBytes = [int64]$starter.Length + $notices.Length + $license.Length
 foreach ($pack in $manifest.packages) {
     $assets += Get-Item -LiteralPath (Join-Path $index.DirectoryName $pack.file)
@@ -82,52 +102,52 @@ foreach ($file in $assets) {
 }
 
 $notes = Join-Path $directory 'notes.md'
-$base = "https://github.com/$repo/releases/download/$tag"
-$showcaseNote = if ($showcase) {
-    "`n`n**[实机界面演示视频（1080p60）]({0}/{1})**（{2}）。原生渲染展示圆环转盘分类顶栏、180px 紧凑左省略与 `!` 悬停提示、96dp 多行正则校验卡片、五态零圆点联动胶囊及暗夜 / 珍珠浅色纯配置热切换。" -f $base,$showcase.Name,(Size-Label $showcase.Length)
-} else { '' }
+$base = "https://github.com/$repo/releases/download/$Tag"
+$changelogBlock = Build-CommitChangelog $Tag
+
 @'
-**[下载最简版 EXE]({0}/ok-ap-tray.exe)**（{1}）。双击后静默进入托盘，点图标开启跳剧情、辅助星结、按图标拾取或连续冲刺。其他功能可按需安装，组件默认存入 `%LOCALAPPDATA%\ok-ap-lite\components`。
+{7}### 下载说明 / Downloads
 
-**[下载完整版 ZIP]({0}/{2})**（{3}，解压后约 {4}）。八个组件已预装，完整解压后双击 `ok-ap-tray.exe`，即可离线使用自动战斗、家园订单、地图定位和多语种 OCR。功能按需加载，请保留同级 `components` 目录。{7}
+* **[最简版 · Minimal EXE (`ok-ap-tray.exe`)]({0}/ok-ap-tray.exe)**（{1}）
+  * **中文**：单文件即点即用，内置跳剧情、辅助星结、图标拾取与连续冲刺；其余高级模块可在「管理 → 功能组件」按需安装至 `%LOCALAPPDATA%\ok-ap-lite\components`。
+  * **EN**: Standalone single-file executable with Skip Dialog, Star Link, Icon Pickup, and Auto Sprint built in. Additional modules can be installed on demand via `Manage -> Components`.
+* **[完整版 · Offline Full ZIP (`{2}`)]({0}/{2})**（{3}，解压约 / unpacked ~{4}）
+  * **中文**：预置全部 8 个离线组件（高级任务、路线与刷闪、视觉与地图定位、原生 SIMD 多语种 OCR、正则匹配与多语言包），完整解压到可写目录后双击 `ok-ap-tray.exe` 即可运行。
+  * **EN**: All 8 verified `.okpkg` components pre-bundled for offline use (Advanced Runtime, Route & Shiny Kibo Hunt, Vision & Map Navigation, Native SIMD Multilingual OCR, Regex, and UI Locales). Extract to a writable folder and run `ok-ap-tray.exe`.
 
-[独立源码](https://github.com/{5}/tree/{6}) · [组件清单及 SHA-256]({0}/components.json) · [第三方声明]({0}/THIRD_PARTY_NOTICES.zip) · [原版 ok-ap](https://github.com/longer-sausage/ok-ap)
-'@ -f $base,(Size-Label $starter.Length),$full.Name,(Size-Label $full.Length),(Size-Label $expandedBytes),$repo,$tag,$showcaseNote |
+[版本变更总览 / Full Visual Changelog](https://github.com/{5}/blob/main/CHANGELOG.md) · [源码快照 / Source Tree](https://github.com/{5}/tree/{6}) · [组件清单 / Manifest (`components.json`)]({0}/components.json) · [第三方声明 / Notices]({0}/THIRD_PARTY_NOTICES.zip)
+'@ -f $base,(Size-Label $starter.Length),$full.Name,(Size-Label $full.Length),(Size-Label $expandedBytes),$repo,$Tag,$changelogBlock |
     Set-Content -Encoding utf8 -LiteralPath $notes
 
-$json = & gh release view $tag --repo $repo --json isDraft,assets 2>$null
+$json = & gh release view $Tag --repo $repo --json isDraft,assets 2>$null
 if ($LASTEXITCODE -eq 0) { $release = $json | ConvertFrom-Json }
 else {
-    # A failed lookup may be an API or authentication error. Confirm absence with
-    # a successful independent read before creating anything.
     $tags = @(& gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name')
-    if ($LASTEXITCODE -or $tags -ccontains $tag) { throw "Cannot establish the state of release $tag." }
-    & gh release create $tag --verify-tag --draft --repo $repo --title "ok-ap-lite $tag" --notes-file $notes
+    if ($LASTEXITCODE -or $tags -ccontains $Tag) { throw "Cannot establish the state of release $Tag." }
+    & gh release create $Tag --verify-tag --draft --repo $repo --title "ok-ap-lite $Tag" --notes-file $notes
     if ($LASTEXITCODE) { throw 'Cannot create the draft release.' }
     $release = Read-Release
 }
 if (-not $release.isDraft) {
     Assert-ReleaseAssets $release -Complete
-    Write-Output "Verified existing published release $tag."
+    Write-Output "Verified existing published release $Tag."
     return
 }
 
-# Validate every existing file before uploading a missing one. A failed upload
-# leaves a draft that can be resumed without replacing an already uploaded asset.
 Assert-ReleaseAssets $release
 foreach ($file in $assets) {
     if ($release.assets.name -ccontains $file.Name) { continue }
-    & gh release upload $tag $file.FullName --repo $repo
+    & gh release upload $Tag $file.FullName --repo $repo
     if ($LASTEXITCODE) { throw "Cannot upload $($file.Name)." }
 }
 $release = Read-Release
 Assert-ReleaseAssets $release -Complete
 if ($release.isDraft) {
-    [string[]]$flags = if ($tag.Contains('-')) { '--prerelease', '--latest=false' } else { '--latest' }
-    & gh release edit $tag --repo $repo --title "ok-ap-lite $tag" --notes-file $notes --draft=false @flags
+    [string[]]$flags = if ($Tag.Contains('-')) { '--prerelease', '--latest=false' } else { '--latest' }
+    & gh release edit $Tag --repo $repo --title "ok-ap-lite $Tag" --notes-file $notes --draft=false @flags
     if ($LASTEXITCODE) { throw 'Cannot publish the verified draft.' }
     $release = Read-Release
     if ($release.isDraft) { throw 'The verified release is still a draft.' }
     Assert-ReleaseAssets $release -Complete
 }
-Write-Output "Published and verified $tag with $($assets.Count) assets."
+Write-Output "Published and verified $Tag with $($assets.Count) assets."

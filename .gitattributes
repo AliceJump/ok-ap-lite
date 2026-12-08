@@ -1,6 +1,7 @@
 * text=auto eol=lf
 *.png binary
 *.ico binary
+*.gif binary
 *.mp4 binary
 src/collection/vendor/** -whitespace
 third_party/notices/** -text -whitespace

@@ -1,0 +1,85 @@
+name: Bug 反馈 / Bug Report
+description: 创建一个报告以帮助我们修复问题 / Create a report to help us fix issues
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### 提交前必读 / Read Before Submitting
+        请先搜索现有 Issue 并查阅 README 使用说明，避免重复反馈。
+        Please search existing issues and check the README before submitting to avoid duplicates.
+
+        - **搜索现有 Issue / Search Issues:** [点击搜索 / Click Here](https://github.com/AliceJump/ok-ap-lite/issues)
+        - **版本发布页 / Releases:** [查看最新版本 / Latest Release](https://github.com/AliceJump/ok-ap-lite/releases)
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述 / Description
+      description: 清晰简洁地描述发生的情况。 / A clear and concise description of what happened.
+      placeholder: 请在此处描述问题现象... / Describe the bug here...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      description: 请列出具体复现步骤与所选任务/组件。 / List the exact steps and enabled tasks/components.
+      placeholder: |
+        1. 启动 ok-ap-tray.exe（最简版 / 完整版）...
+        2. 开启任务 / 打开菜单...
+        3. 出现异常现象...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: probability
+    attributes:
+      label: 复现频率 / Reproducibility
+      options:
+        - 必现 (Always)
+        - 大概率 (Often)
+        - 偶发 (Rarely)
+        - 仅一次 (Once)
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: 游戏截图与诊断日志 / Screenshots & Exported Logs
+      description: |
+        可在托盘「管理 → 导出日志」（`Manage → Export Logs`）一键打包去重日志与截图（开启遮挡 UID 后会自动遮盖左下 UID），直接拖拽到此框中或按 `Ctrl+V` 粘贴。
+        Use `Manage → Export Logs` in the tray menu to export logs & screenshots as a ZIP (with UID masked if enabled), then drag & drop or paste (`Ctrl+V`) below.
+      placeholder: 请将截图或导出的日志 ZIP 拖放到此处... / Drag and drop screenshots or exported log ZIP here...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 使用版本形态 / Edition
+      options:
+        - 最简版单 EXE (Minimal ok-ap-tray.exe + on-demand .okpkg)
+        - 完整版离线 ZIP (Full offline Windows x64 ZIP)
+        - 源码本地构建 (Built from source)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本号 / Version
+      placeholder: e.g. v0.5.0
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: Windows 系统版本与缩放 / Windows Version & DPI Scale
+      placeholder: e.g. Windows 11 23H2, 1920x1080 @ 125% DPI
+    validations:
+      required: false
