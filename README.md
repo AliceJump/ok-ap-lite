@@ -1,161 +1,131 @@
-# ok-ap-lite
+<h1 align="center">ok-ap-lite</h1>
 
-《蓝色星原：旅谣》的 Windows x64 原生托盘助手。首次运行时任务默认关闭。
+<p align="center">
+  《蓝色星原：旅谣》Windows x64 纯原生托盘助手（零 Python 依赖 · C++/Zig + AVX2 SIMD OCR）<br />
+  <i>仅通过常规窗口截图与系统输入接口交互，无内存读写、无游戏文件修改；开源免费仅供学习交流，请遵守游戏公平运营规则并自担风险。</i>
+</p>
 
-| v0.4.4 下载 | 使用方式 |
+<div align="center">
+
+![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)
+[![GitHub release](https://img.shields.io/github/v/release/AliceJump/ok-ap-lite)](https://github.com/AliceJump/ok-ap-lite/releases)
+[![Downloads](https://img.shields.io/github/downloads/AliceJump/ok-ap-lite/total)](https://github.com/AliceJump/ok-ap-lite/releases)
+[![Build](https://github.com/AliceJump/ok-ap-lite/actions/workflows/build.yml/badge.svg)](https://github.com/AliceJump/ok-ap-lite/actions/workflows/build.yml)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
+
+</div>
+
+### [English Readme](README_en.md) | 中文说明
+
+## 下载与统计
+
+| 发行版本 | 说明 |
 | --- | --- |
-| [最简版 · 单个 EXE](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.4/ok-ap-tray.exe) | 双击即可使用跳剧情、辅助星结、按图标拾取和冲刺。需要更多功能时，在「管理 → 功能组件」中安装。 |
-| [完整版 · 离线 ZIP](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.4/ok-ap-lite-v0.4.4-full-windows-x64.zip) | 完整解压到可写目录，双击里面的 `ok-ap-tray.exe`。八个组件均已就绪，包括高级任务、视觉和地图定位、各语种 OCR、名称匹配和界面语言。 |
+| [最简版 · 单文件 `ok-ap-tray.exe`](https://github.com/AliceJump/ok-ap-lite/releases/latest/download/ok-ap-tray.exe) (`826 KiB`) | 双击即用（跳剧情 / 辅助星结 / 图标拾取 / 自动冲刺），其余模块在 `管理 → 功能组件` 按需 SHA-256 校验热装 |
+| [完整版 · 离线 ZIP（Releases）](https://github.com/AliceJump/ok-ap-lite/releases/latest) (`17.0 MiB`) | 解压至可写目录后双击 `ok-ap-tray.exe`，内置全部 8 个 `.okpkg` 组件（路线、战斗、日常、地图、6 语种 OCR） |
 
-两个版本使用同一个托盘程序，按任务实际需要加载组件。每个桌面运行一个助手，切换版本时先从托盘退出当前实例。缺少组件的任务和选项显示为灰色。[实机演示视频（1080p60）](https://github.com/AliceJump/ok-ap-lite/releases/download/v0.4.4/ok-ap-lite-v0.4.4-showcase.mp4) · [界面预览图](docs/menu.png) · [发布记录](https://github.com/AliceJump/ok-ap-lite/releases) · [Windows 构建](https://github.com/AliceJump/ok-ap-lite/actions/workflows/windows.yml)
+![downloads](./.github/stats/downloads.svg)
 
-## 开始使用
+## 功能与快捷键速览
 
-1. 双击 `ok-ap-tray.exe` 后，助手会以光标飞向托盘的引导动效进入 Windows 通知区域（图标位于「^」折叠区时还会短暂浮出提示）。需要菜单时，左键或右键点托盘里的助手图标，或再次双击 `ok-ap-tray.exe` 直接唤醒并弹出菜单。
-2. 顶部为一体化呼吸皇冠灯与同轴转盘分类顶栏（绿灯常驻运行、蓝灯执行日常、橙灯暂停、红灯异常、灰灯待机）：悬停展开「常驻」「日常」「管理」三态圆环并配合流体磁吸悬停胶囊与跨窗高亮轮廓线，点击左右翼、滚轮或快捷键即可顺滑切换；出现异常或后台通知时顶栏下方自动展开单行状态提示条，悬停顶栏也可查看完整状态。菜单宽上限默认紧凑为 220 px，右列数值优先完整显示；左右标题或数值被省略时，悬停即浮出完整标题与配置值。在「常驻」点任务名启停，悬停任务行或在箭头列点击将在旁侧平滑级联展开二级菜单。
-3. 在「日常」点任务名会立即开始一次任务，运行中的条目右侧以绿点标识，再点同一项可停止；定时日常激活时在管理行右侧以闹钟小图标提示，出错项与对应分类圆点则直接亮红灯定位。三个类别底部都有暂停/继续、「游戏浮层」（左侧直接开关胶囊显示，右侧展开可解锁编辑或重置位置）、固定和退出四项操作。固定后可拖动托盘面板，未固定时点到外部即可收起。
+- **支持客户端**：`AzurPromilia.exe` / `AzurPromiliaJP.exe`（常规识别要求 16:9 前台窗口；游戏若以管理员运行，助手需相同权限）。
 
-「管理 → 通用设置」可选择游戏程序并启动（默认开启「自动记录游戏路径」，检测到运行中的游戏时自动补全程序路径，也可手动关闭），可选用 DX11。支持的游戏程序名为 `AzurPromilia.exe` 和 `AzurPromiliaJP.exe`。常规识别使用 16:9 游戏客户区，音游另有游戏区域定位。自动输入要求游戏在前台。游戏使用管理员权限时，助手也需使用相应权限。
+| 常驻触发 | 作用 | 一次性任务 / 管理 | 作用 |
+| --- | --- | --- | --- |
+| 跳剧情 | 自动跳过对话、确认弹窗与教程 | 一键日常 (`-t 1`) | 按序执行家园每日、委托每日、每日收菜（支持多账号与报告） |
+| 辅助星结 | 绿/黄/红圆环识别自动点击准心 | 家园每日 (`-t 2`) | 家园建筑与牧场一键收取 |
+| 自动收集 | 拾取/挖矿/砍树 + F 选中行正则黑名单 | 委托每日 (`-t 3`) | 3 类 20 关连刷，体力容错识别与自动 `1x–3x` 倍数开箱 |
+| 自动冲刺 | 按住 `Shift` 0.5s 连冲与 `1–3` 人轮换 | 每日收菜 (`-t 4`) | 邮件、免费礼盒、日/周活跃与大月卡奖励 |
+| 自动小游戏 | 音游 (`A`/`D`)、宝箱开锁、祖赞卡之梯 | 一键家园订单 (`-t 5`) | 库存盘点 + 递归配方并行排产与提交 |
+| 自动战斗 | 队伍头像识别、冷却轮换与破盾优先 | 运行路线 / 路线管理 (`-t 6`) | 双栏录制编辑、V3 路线队列循环、闪光奇波自动暂停 |
 
-常驻任务的二级菜单里，改过设置后会出现「恢复默认」，二次确认后只恢复当前任务的参数（保留外层任务开关）。收集任务启用期间可以查看和复制名单，暂停或解锁浮层后可以修改。「管理 → 通用设置 → 界面主题」可直接切换内置主题包。
+| 交互操作 | 触发方式 | 按需 `.okpkg` 组件 | 启用范围 |
+| --- | --- | --- | --- |
+| 解锁 / 拖动 / 编辑浮层 | `Ctrl + Alt + F10`（或托盘 `游戏浮层 →`） | 主程序内置 | 跳剧情、星结、按图标收集、冲刺 |
+| 全局暂停 / 继续 | `Ctrl + Alt + F11`（或启停键 `F9–F12`） | `runtime` + `vision` | 自动战斗、小游戏、日常页面识别 |
+| 呼出六扇区星环轮盘 | 长按已选启停键 `F9–F12`（≥180 ms） | `ocr-core` + `ocr-main`/`ko` + `ocr-regex` | 订单、委托体力、多账号、正则名称过滤 |
+| 唤醒已运行托盘菜单 | 再次双击 `ok-ap-tray.exe` 或点托盘图标 | `maps` + `ui-locales` | 路线管理/导航、4 图 44 点位传送、多语言界面 |
 
-### 安装可选组件
+## 各版本更新与实机展示（[双语完整日志 CHANGELOG.md](CHANGELOG.md)）
 
-在「管理 → 功能组件」里悬停到所需组件，右侧会列出可用操作。选择「安装」可使用主程序旁 `components` 目录里的匹配文件。正式发布版也可从该版本的 GitHub Release 获取文件。选择「从本地安装」可指定与主程序同一次构建的 `.okpkg`。安装器在启用文件前校验 SHA-256。安装完成后，对应任务和选项即可使用。需要释放空间时可在同一菜单选择「卸载」。正在使用的组件会由助手自动释放。托盘重载后回到该组件的菜单，并保留原先的暂停状态、固定状态和任务勾选。依赖已卸载组件的任务变灰，其他常驻任务按原设置继续。
+### [v0.5.0](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.5.0) — 原生双栏路线管理与闪光奇波保护
 
-| 使用场景 | 需要安装的组件 |
-| --- | --- |
-| 跳剧情、星结、按图标收集、冲刺 | 主程序即可运行。 |
-| 自动战斗和角色管理、音游、宝箱开锁 | 高级任务组件。在同一个托盘进程中启用。 |
-| 一键家园订单 | 高级任务、复杂图像识别、文字检测及所选语种的识别模型。 |
-| 路线管理与运行路线 | 另按需安装「地图定位与传送」及名称匹配组件。完全兼容原版 V3 路线目录（忽略外部 Python `meta.py`）。 |
-| 地图传送测试 | 另按需安装「地图定位与传送」及名称匹配组件。可从四张地图共 44 个点位中选择。 |
-| 祖赞卡之梯、日常页面识别 | 高级任务及复杂图像识别组件。 |
-| 物品名称过滤、委托文字、多账号识别 | 文字检测与推理引擎、所选语言的识别模型。需要正则匹配的任务还会列出名称匹配组件。 |
+![v0.5.0 路线管理与闪光奇波自动暂停](docs/gifs/v050-route-kibo.gif)
 
-中文、日文和拉丁文字共用主识别模型，韩语使用独立的识别模型。程序根据当前功能和语言列出缺少的包。源码构建产生的 `build/components/` 目录可直接用于离线安装。完整版需要离线恢复组件时，退出托盘并重新解压同版本的 ZIP 即可。
+- 原生 Win32 双栏 `路线管理`（路段录制/追加/重录/预览、`单次导航` 与 `刷闪` 模式、多路线队列循环与 `route_plans.json` 方案存取）。
+- 纯原生兼容上游 V3 路线目录（不执行外部 Python `meta.py`），集成多线程小地图定位、SIFT 视角对齐、高空起降及闪光奇波金环自动暂停提醒。
 
-## 常驻任务
+### [v0.4.5](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.4.5) — 委托自动 `1x–3x` 开箱与全链路识别加固
 
-| 任务 | 使用方式 |
-| --- | --- |
-| 跳剧情 | 自动点击剧情跳过、确认和教程提示。 |
-| 辅助星结 | 瞄准目标，助手识别射击提示后点击准心。可选绿、黄、红三色，默认要求环形或弧形。三色全关会检测全部颜色。可在右侧选项切换点击日志和调试框。 |
-| 自动收集 | 在拾取、挖矿、砍树中选择所需类别，默认启用拾取。基础模式复核 F 当前选中行的图标。开启高级名称过滤或填写黑名单后，还会核对选中行的名称。每个类别有独立的正则黑名单，规则可用换行、逗号或顿号分隔。 |
-| 自动冲刺 | 游戏前台按住左或右 Shift 半秒后开始，松手即停。可选 1–3 名角色，调整连续冲刺和切人间隔。单人模式保持当前角色。 |
-| 自动小游戏 | 打开总开关，再在选项中启用所需玩法。祖赞卡之梯按图腾位置和运动时机投放。音游处理 A、D 的单键、双键和长按，可调输入延迟。宝箱开锁校准钥匙与条带，可显示调试框。 |
-| 自动战斗 | 检测倒计时或敌方血条并确认队伍后进入战斗。根据角色头像、技能冷却和队伍状态轮换，首领破盾提示优先。可在「角色管理」绑定角色，末音、米砂、米蒂和涂山小玉有专属动作。 |
+![v0.4.5 委托体力恢复与自动多倍领取](docs/gifs/v045-commission-multiplier.gif)
 
-## 日常与管理
+- 委托体力斜杠漏识恢复（`69240 → 69/240`）并自动选择最高可领开箱倍数（`1x–3x`）；家园订单连字库存精确前后缀恢复。
+- 6 语种跳剧情弹窗校验与采集黑名单扩充、地图 OpenCC `t2s` 归一化 + 3 起点 DCT 哈希拖动重试、加载暂停倒计时及战斗血条渐变过滤/全默认队伍防误触保护。
 
-| 一次性任务 | 执行内容 |
-| --- | --- |
-| 一键日常 | 按家园每日、委托每日、每日收菜的顺序执行已勾选的项目。首次配置默认勾选家园每日。可按账号执行，并生成包含成功、失败、跳过和未处理项目的汇总报告。 |
-| 家园每日 | 进入家园，建筑、牧场各领取一次。等待收获画面或升级提示，完成后回到主界面。 |
-| 委托每日 | 从基础材料、首领挑战、武备获取三类共 20 关中选择目标。体力足够时重复挑战。默认由助手战斗，也可选择游戏内自动战斗。请先通关目标副本解锁托管，出现开箱结算弹窗时按当前体力自动选择最高可领倍数（最多 3 倍）。 |
-| 每日收菜 | 依次领取邮件、免费惊喜盒子、日常与周常活跃、大月卡任务与奖励。商店要求识别已选的限时珍藏和免费领取按钮。「删除已读邮件」可单独关闭。 |
-| 一键家园订单 | 独立运行，默认处理中、高级订单。按库存、递归配方和生产队列预留整单所需材料，在可用建筑并行制作。勾选「提交普通订单」后会提交材料齐全的普通订单。 |
-| 运行路线 | 按队列顺序依次执行已录制的「单次导航」或「刷闪」路线，支持多线程视觉/SIFT 视角复核、高空起降以及闪光奇波自动暂停与提醒；可在右栏配置「循环运行」或进入「路线管理」。 |
+### [v0.4.4](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.4.4) — 六扇区星环轮盘与混合「或」变色龙胶囊
 
-- **路线管理**打开原生 Win32 双栏编辑器（可从「管理 → 路线管理」或「运行路线 → 路线管理」打开）：左栏支持新建路线、查看起点与路段、追加/重录/预览路段、实时录制控制与切换类型（单次导航 / 刷闪）；右栏支持多路线排队、上移/下移、循环运行以及 `route_plans.json` 队列方案保存/加载。路线格式完全兼容原版 V3 目录，出于安全与纯原生运行考虑不执行外部 Python 脚本。
-- **从上游导入**会打开目录选择器。选择原版 ok-ap 的目录后可预览能合并的任务开关、参数、账号名单及角色头像数量，确认后只补入本地缺少的项目。账号只导入用户名和任务覆盖。
-- **通用设置**可以启用随助手启动游戏、游戏退出时关闭助手或游戏在后台时静音。后台静音只调整游戏的音频会话。可另外选择 F9 至 F12 作为启停键，或选「无」。增大触发任务之间的等待间隔可以减少扫描频率。
-- 在**角色管理**里点「截取队伍头像」前，先让队伍头像显示在游戏里。核对三个槽位并保存绑定。历史头像按模板单独管理，同一角色可以保留多种外观。助手按角色在当前队伍的实际槽位使用对应策略。
-- 在**账号配置**的「新增账号」行输入游戏里已保存的用户名，按 Enter 保存。悬停选择账号和任务，各设置可选「继承」「开启」「关闭」。开启一键日常的「多账户模式」后，助手会按名单顺序核对登录项并执行对应配置。「更多操作」中可改名、调整顺序或逐行编辑整份名单。
-- 通过**定时日常**可新增、修改、启停或删除 Windows 计划。可选每天、每周一、每月 1 日、单次，或自定义每隔几天或几小时执行。自定义间隔同时填写天数和小时数时按天数执行。还可设置开始时间、执行时限和完成后退出。Windows 在用户登录期间按计划启动助手。移动 EXE 后，更新所选计划可写入新路径。
-- 在**通用设置**里选择游戏语言。自动模式为日服程序选择日语，其余选择简体中文。也可手动指定简繁中文、英语、日语、韩语或西班牙语，用于游戏文字和资源名识别。
-- **截图方式**默认选用前台局部采集。选择「自动」后按 Windows Graphics Capture、前台局部采集、窗口 BitBlt、窗口完整渲染的顺序尝试。也可以指定首选方式。前台局部采集使用 GDI。首次使用 Windows Graphics Capture 后，帧和纹理随捕获会话释放，系统图形组件在本次程序运行中保留。Windows Graphics Capture 的窗口接口适用于 Windows 10 1903 及以上版本。[微软窗口采集说明](https://learn.microsoft.com/zh-cn/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow)
-- 开启**遮挡 UID**后，助手会在游戏左下覆盖 UID，可选 Blur 或 Inpaint，默认每秒刷新一次。手动和异常截图单独在落盘前覆盖 UID。
+![v0.4.4 星环轮盘与混合或状态胶囊](docs/gifs/v044-radial-mixed-hud.gif)
 
-## 游戏内状态条
+- 长按 `F9–F12` 呼出逐像素 SDF 六扇区星环轮盘 + AR 准心锁定脉冲；单层 30dp 呼吸皇冠与 4 秒无变化解耦渐隐（保留变色龙取色流光外框）。
+- 非 16:9 或局部受阻采用混合「或」运行态：可运行任务继续工作，仅受阻项标红并附 2 秒冷却原因微弹窗。
 
-游戏在前台时，默认在左侧显示极简毛玻璃状态胶囊，底基直接对背后的实时游戏画面进行系统级实时模糊并覆以柔和暗色薄雾（`BlurBehind` / `TintAlpha` 可在 `theme.ini` 调整），展示已开启任务或当前执行任务（内部不冗余放置圆点与状态文字），无变化 4 秒后底板与文字解耦渐隐、变色龙外框流光保持 100% 鲜明且 29% 祥云粒子温和可见。支持混合「或」运行状态：非 16:9 窗口或部分前置异常下仍允许可运行任务继续工作，仅将受阻任务红字高亮并以 2 秒冷却微弹窗精准提示原因。按住已选启停热键可呼出六扇区星环轮盘快速切任务；星结辅助锁定与过滤命中支持 AR 准心动画提示。切出游戏或最小化时自动收起。远程桌面或游戏串流要看到状态条，请采集游戏所在的整个显示器。
+### [v0.4.3](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.4.3) — 彗星入托引导与三环波纹唤醒
 
-- **姿态联动边框**：常驻巡航呈现实时采样游戏画面色调的变色龙绿蓝流光，日常执行中呈现双流星对称环绕；全部任务受阻或全局异常时整圈红边闪烁，混合「或」状态仅红字标出受阻项；暂停呈现静态暖橙边，待机呈现静态灰边。
-- **状态联动内景**：默认根据状态自动切换流云星光（巡航）、星轨流萤（日常）、极简微光丝带（待机）；暂停时轻柔定格当前内景与暖橙蒙层，也可通过配置文件替换任意主题与背景图。
-- **单层统合编辑浮层**：按系统深/浅主题自动切换暗夜质感或珍珠柔光半透明面板，与托盘面板共享单层 30dp 呼吸皇冠 + 同轴三分类转盘顶栏、流体悬停胶囊、两段式弹簧勾选动效及底部内嵌控制条。
+![v0.4.3 启动彗星入托引导与重复启动波纹唤醒](docs/gifs/v043-tray-guide.gif)
 
-| 操作 | 方法 |
-| --- | --- |
-| 锁定或解锁 | `Ctrl + Alt + F10`。解锁后可在浮层选择任务、经顶栏转盘切换类别和级联调整选项。按 Esc 或点锁定按钮可收起。 |
-| 移动或关闭 | 解锁后拖动面板顶栏，松开时保存相对游戏窗口的位置。点顶栏关闭按钮可隐藏，之后可从托盘重新打开。 |
-| 暂停或继续 | `Ctrl + Alt + F11`。保留任务勾选。继续后，锁定或关闭编辑面板并切回游戏即可恢复自动操作。 |
+- 冷启动划出贝塞尔彗星轨迹飞入系统托盘（折叠在 `^` 区时浮出毛玻璃提示卡）；重复双击三环波纹直接唤醒菜单；默认自动记录运行中游戏路径。
 
-## 命令行与诊断
+### [v0.4.2](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.4.2) — 免重启四套主题实时换肤
 
-用 `--debug` 启动后，在「管理」里点「模板截图」可以保存原尺寸画面。打开「模板标注」选择截图，拖动鼠标绘制框或用数值调整位置，命名并保存到 `ok_templates/coco_annotations.json`。导出会生成拆分的 PNG 模板，也可同时生成 `FeatureList.py`。
+![v0.4.2 四套内置主题实时切换与浮层分体控制](docs/gifs/v042-live-themes.gif)
 
-Windows PowerShell 示例。
+- `默认暗夜 / 樱落暮色 / 极夜霓虹 / 珍珠浅色` 免重启同步换肤；底栏「游戏浮层」分体开关/展开解锁重置；220 px 紧凑排版与两段式弹簧勾选笔触。
+
+### [v0.4.1](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.4.1) — 前台挂载看门狗与无边框全屏置顶加固
+
+- *底层窗口事件与自愈修复*：接入 `EVENT_SYSTEM_MINIMIZEEND` / `DESKTOPSWITCH` 钩子、`10 × 75 ms` 稳定重试、`1000 ms` 未挂载自愈看门狗，以及 Unity 无边框全屏 `HWND_TOPMOST` 自动抬升。
+
+### [v0.4.0](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.4.0) — 自研 AVX2 SIMD OCR 引擎（完整包体积 `-67%`）
+
+- *推理引擎重构与体积瘦身*：自研原生 C++/Zig `okap-ocr.dll`（AVX2 SIMD 算子），离线完整版 ZIP 由 `45.86 MiB` 直降至 **`15.18 MiB`**（解压后 `71.09 MiB → 22.85 MiB`），新增胶囊实时背景模糊（`BlurBehind`）。
+
+### [v0.3.0](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.3.0) — 同轴三分类转盘、内嵌正则校验与五态胶囊
+
+![v0.3.0 同轴转盘顶栏、内嵌正则实时校验与五态胶囊](docs/gifs/v030-rotary-capsule-regex.gif)
+
+- `常驻 / 日常 / 管理` 同轴圆环顶栏、`96dp` 内嵌多行正则实时红框语法校验、五态无圆点意境胶囊（流云/流萤/定格/红脉冲/丝带）与 `theme.ini` 主题配置。
+
+### [v0.2.0](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.2.0) — 按需 `.okpkg` 组件架构与全套日常/战斗移植
+
+![v0.2.0 按需组件包管理与全套日常任务](docs/gifs/v020-components-daily.gif)
+
+- 双版本分发（单 EXE + 8 个 SHA-256 `.okpkg` 组件 / 离线完整 ZIP）；原生移植自动战斗、角色头像管理、三合一小游戏、一键日常（含 20 关委托与多账号）、递归家园订单、44 点位传送、Windows 计划任务、UID 遮挡、COCO 标注器与无头 CLI。
+
+### [v0.1.0](https://github.com/AliceJump/ok-ap-lite/releases/tag/v0.1.0) — 322.5 KiB 单文件原生初版
+
+![v0.1.0 单文件原生核心触发器](docs/gifs/v010-core-triggers.gif)
+
+- `322.5 KiB` 零依赖单 EXE 初版：内置跳剧情、绿/黄/红辅助星结、F 行图标自动收集、按住 Shift 自动冲刺及左侧半透明状态胶囊。
+
+## 命令行与本地数据
 
 ```powershell
-.\ok-ap-tray.exe --help
-.\ok-ap-tray.exe --list-components
+.\ok-ap-tray.exe -t 1 -e -h                                       # 无头执行 1 号任务（一键日常）并在结束后退出
+.\ok-ap-tray.exe -t 6 --timeout-hours 2 -e                        # 运行路线队列，限时 2 小时
 .\ok-ap-tray.exe --install-component vision --package-dir .\components
-.\ok-ap-tray.exe -t 1 -e -h
-.\ok-ap-tray.exe --headless --task AutoSprintTask
-.\ok-ap-tray.exe -t 3 --timeout-hours 2 -e
-.\ok-ap-tray.exe --debug
+.\ok-ap-tray.exe --debug                                          # 启用调试工具（7-11 号测试任务、模板截图与 COCO 标注）
 ```
 
-`-t` 或 `--task` 支持一次性任务序号、显示名、类名和完整模块名。`-h` 或 `--headless` 会等待一次性任务结束并返回其执行结果，也可选单个常驻任务。该次命令单独运行所选任务，托盘已保存的勾选仍可恢复。`-e` 或 `--exit` 等待一次性任务结束并退出此次命令，游戏会继续运行。`--timeout-hours N` 设置本次任务的执行时限，0 表示不限，最大 12 小时。已有托盘实例时会把请求交给它，同一时间运行一个一次性任务。
+- **任务编号 `-t`**：`1` 一键日常 · `2` 家园每日 · `3` 委托每日 · `4` 每日收菜 · `5` 一键家园订单 · `6` 运行路线 · `7–11` 调试测试（截图 / 交互 / 宝箱条带 / 页面导航 / 传送）；退出码：`0` 成功、`1` 失败/超时、`2` 参数错误、`3` 忙/取消、`5` 缺少组件。
+- **数据目录 `%LOCALAPPDATA%\ok-ap-lite`**：`settings.ini` / `menu.ini` / `overlay.ini`（任务与浮层配置）、`theme.ini` 与 `themes\*`（主题外观）、`char\`（角色头像绑定）、`configs\account_scoped_overrides.json`（多账号覆盖）、`reports\`（日常报告）、`logs\` 与 `screenshots\`（可用 [`scripts/restore_log_screenshots.py`](scripts/restore_log_screenshots.py) 还原检测框）、`components\`（便携版使用主程序旁带 `.ok-ap-portable` 的目录）。
 
-启动新托盘时加 `--paused` 可保留当前任务勾选，等你点「继续」后再开始工作。
-
-在 PowerShell 脚本中，可用 `(Start-Process .\ok-ap-tray.exe -ArgumentList '-t 1 -e -h' -Wait -PassThru).ExitCode` 获取结果。0 表示成功，1 表示执行失败或超时，2 表示参数无效，3 表示已有实例未能接收任务或任务已取消，5 表示需要安装匹配的组件。
-
-| 编号 | 任务 |
-| --- | --- |
-| 1–4 | 依次为一键日常、家园每日、委托每日、每日收菜。 |
-| 5 | 一键家园订单。 |
-| 6 | 运行路线（`RunRouteTask`）。按 `settings.ini` 中保存的队列顺序执行路线。 |
-| 7 | 截图测试。等待设置的延迟后，保存游戏客户区的截图。 |
-| 8 | 交互测试。通过 `post`、`foreground_post`、`pynput`、`pydirect` 或 `alt_click` 对应的原生输入方式，点击已识别的账号切换控件。 |
-| 9 | 宝箱条带测试。绿色是检测区，红色是命中的条带，蓝色是被过滤的候选。可调阈值和保存首张命中截图。 |
-| 10 | 界面导航测试。选择目标页面、超时和每次切换后的等待时间。 |
-| 11 | 传送测试。选择地图和传送点，核对实际到达的区域、世界坐标 X/Z 和朝向。 |
-
-`--debug` 会在「日常」里显示 7–11 号工具。调试模式下，`Ctrl + Alt + S` 手动截图，`Ctrl + Alt + D` 保存助手自身的线程诊断。「管理 → 导出日志」可将日志和截图打成 ZIP，相同图片只保留一份。带检测框的截图将坐标保存在同名的 `_boxes.json` 中。需要恢复重复图片并重新画框时，可在装有 Python 和 Pillow 的环境运行 `python scripts/restore_log_screenshots.py <ZIP路径>`。[恢复脚本](scripts/restore_log_screenshots.py)
-
-## 本地数据
-
-下列路径相对于 `%LOCALAPPDATA%\ok-ap-lite`。
-
-| 位置 | 内容 |
-| --- | --- |
-| `settings.ini`、`menu.ini`、`overlay.ini` | 任务、识别与启动设置，托盘类别，以及浮层的开关与位置。 |
-| `theme.ini`、`themes\<主题名>\theme.ini` | 纯配置驱动的外观、动效与主题包入口（首次启动自动生成默认模板及 `sakura` 樱落暮色 / `neon` 极夜霓虹 / `pearl` 珍珠浅色三套主题包）：支持热加载面板上下限宽、转盘延迟、`HudTheme`/`CapsuleTheme`、`IdleFadeMs`/`IdleAlpha`、边框跑马灯样式及自定义头尾色（`MarqueeHead`/`MarqueeTail`/`JobHead`/`JobTail`）、内景粒子与 `BackdropImage` PNG 滚动底图及自定义深浅色板。 |
-| `char` | 角色头像 PNG 和按 UUID 管理的 `bindings.json`。 |
-| `configs\account_scoped_overrides.json` | 账号顺序、稳定标识和独立设置。 |
-| `reports\ok-ap-lite\一键日常` | 本地日常汇总，可配置执行后自动打开。 |
-| `screenshots`、`logs` | 手动或异常截图、检测框信息、点击日志和调试记录。 |
-| `components` | 最简版按需安装的组件、模型及许可。完整版从解压目录内带有 `.ok-ap-portable` 标记的 `components` 子目录加载和管理组件。 |
-
-为保持极简菜单结构，16 项低频微调参数保留在 `settings.ini` 中以注释导引形式提供手动微调（各任务二级菜单「恢复默认」仍会一并还原）：
-
-- `[Sprint]`：`SprintIntervalMs`、`AfterSwitchDelayMs`、`SwitchIntervalMs`
-- `[Minigame]`：`InputDelayMs`、`TreasureDebug`
-- `[General]`：`SystemNotifications`、`ExitWhenGameExits`、`StartStopKey`、`TriggerIntervalMs`、`LaunchDX11`、`UidAlgorithm`、`UidIntervalMs`
-- `[Daily]`：`OpenReport`
-- `[Diagnostics]`：`ScreenshotDelayMs`、`NavigateTimeoutMs`、`NavigateSettleMs`
-
-## 从源码构建
-
-在 Windows x64 上准备 Python 3.12，以及 Visual Studio 的 x64 C++ 桌面工具和 Windows SDK，也可使用 Zig。构建脚本使用 CMake、Ninja、Pillow、`curl.exe` 和 `tar.exe`。在源码目录运行以下命令。
+## 从源码构建与许可
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\build.ps1 -Test
+.\build.ps1 -Test   # 或 .\build.ps1 -Zig zig -Test；地图素材生成见 docs/map-assets.md
 ```
 
-地图点位和参考图可以从导出的表格及纹理重新生成。[地图素材制作](docs/map-assets.md)
-
-输出包括基础程序 `build\ok-ap-tray.exe`、离线完整版 ZIP、独立组件包 `build\components\*.okpkg` 及第三方许可附件。指定 Zig 可使用 `.\build.ps1 -Zig zig -Test`。首次制作发行包会下载固定版本的 OpenCV 源码及 OCR 资源并核验 SHA-256。已有缓存可通过 `OKAP_OPENCV_SOURCE` 指向对应的 OpenCV 源码目录，或用 `-OcrCache <目录>` 复用 OCR 下载包。发行构建用 `-ReleaseTag vX.Y.Z` 指定在线组件所在的版本。版本标签使用 Zig 0.14.1 构建小主程序和对应组件。普通分支的 Windows CI 用 MSVC 验证。
-
-`-Test` 包含图像样本回放、角色和按键时序、日常流程、多账号覆盖、私有桌面菜单与浮层等原生回归。定时计划和交互测试使用隔离的测试后端。[构建脚本](build.ps1) · [测试目录](tests)
-
-## 来源与许可
-
-AliceJump 将 `longer-sausage/ok-ap` 的任务和识别逻辑移植为独立 Win32 程序。当前迁移基线是上游提交 `10da24a`（核心修复与增强已同步至 `350cfa7`）。图像模板、参考画面和对应测试来自上游，框架行为参考 ok-script，托盘交互参考 codex-muti。游戏画面与标识归各自权利人所有。[上游源码快照](https://github.com/longer-sausage/ok-ap/tree/350cfa7) · [上游使用说明](https://github.com/longer-sausage/ok-ap/blob/350cfa7/README.md) · [ok-script](https://github.com/ok-oldking/ok-script) · [codex-muti](https://github.com/AliceJump/codex-muti)
-
-本项目代码采用 GNU Affero General Public License v3。OpenCV、PaddleOCR 模型、PCRE2、OpenCC 及其依赖按各自许可分发。构建脚本记录下载来源、校验值和随包许可。[项目许可证](LICENSE) · [视觉组件许可](src/jenga/vision/licenses) · [OCR 资源与许可](scripts/prepare_ocr.py)
+- **致谢与来源**：移植自 [`longer-sausage/ok-ap`](https://github.com/longer-sausage/ok-ap/tree/350cfa7)（基线 `10da24a..350cfa7`），框架行为参考 [`ok-script`](https://github.com/ok-oldking/ok-script)，托盘交互参考 [`codex-muti`](https://github.com/AliceJump/codex-muti)。
+- **开源许可**：[GNU Affero General Public License v3 (AGPL-3.0)](LICENSE)；第三方组件许可详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)、[`src/jenga/vision/licenses`](src/jenga/vision/licenses) 与 [`scripts/prepare_ocr.py`](scripts/prepare_ocr.py)。

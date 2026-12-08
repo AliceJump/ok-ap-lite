@@ -1,0 +1,66 @@
+name: Download Stats
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 0 * * *"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  build:
+    if: ${{ github.repository_owner == 'AliceJump' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Generate SVG
+        run: python scripts/stats/download_stats.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Commit to branch
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add .github/stats/downloads.svg
+
+          if ! git diff --cached --quiet; then
+            BRANCH="chore/update-download-stats-$(date -u +%Y%m%d%H%M%S)"
+            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+            git checkout -b "$BRANCH"
+            git commit -m "chore: update download stats"
+          fi
+
+      - name: Push branch and open PR
+        if: steps.commit.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ steps.commit.outputs.branch }}
+        run: |
+          set -euo pipefail
+          git push -u origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "chore: update download stats" \
+            --body "由 download_stats 工作流自动生成的下载统计更新。 / Automated download stats update."
+          echo "Created new PR for $BRANCH"
+          if ! gh pr merge "$BRANCH" --auto --squash --delete-branch \
+                --subject "chore: update download stats" \
+                --body "由 download_stats 工作流自动生成的下载统计更新。"; then
+            echo "Auto-merge unavailable (clean status), merging directly"
+            gh pr merge "$BRANCH" --squash --delete-branch \
+              --subject "chore: update download stats" \
+              --body "由 download_stats 工作流自动生成的下载统计更新。"
+          fi
+          echo "Merged or auto-merge enabled for $BRANCH"

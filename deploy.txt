@@ -1,0 +1,8 @@
+src
+assets
+scripts
+third_party
+build.ps1
+requirements-build.txt
+LICENSE
+THIRD_PARTY_NOTICES.md

@@ -1,0 +1,6 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: 发布页与下载 / Releases & Downloads
+    url: https://github.com/AliceJump/ok-ap-lite/releases
+    about: 下载最新版本的最简版 EXE 或离线完整版 ZIP / Download the latest Minimal EXE or Offline Full ZIP.
