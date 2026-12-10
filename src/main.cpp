@@ -16,8 +16,10 @@
 #if !defined(OKAP_STARTER)
 #include "import/upstream.h"
 #include "notifications/delivery.h"
+#include "patrol/patrol_window.h"
 #include "route/routes_window.h"
 #include "route/runtime_bridge.h"
+#include "workshop/workshop_window.h"
 #endif
 #include "components/features.h"
 #include "components/cli.h"
@@ -564,14 +566,17 @@ struct Overlay {
                 if(exitAfterJob) exitCode=lastJobExit;
                 detach();
                 route::RouteOutcome routeOutcome = route::RouteOutcome::completed;
-                if (job == jobs::runRoute) {
+                if (job == jobs::runRoute || job == jobs::runPatrol) {
                     std::optional<route::Route> doneRoute;
                     {
                         std::lock_guard<std::mutex> lock(asyncRouteMutex);
                         doneRoute = std::exchange(completedRouteResult, std::nullopt);
                         routeOutcome = std::exchange(asyncRouteOutcome, route::RouteOutcome::completed);
                     }
-                    route::notifyRoutesWindowJobState(false, false, L"", finalStatus, doneRoute);
+                    if (job == jobs::runRoute)
+                        route::notifyRoutesWindowJobState(false, false, L"", finalStatus, doneRoute);
+                    else
+                        patrol::notifyPatrolWindowJobState(false, finalStatus);
                 }
                 if (exitAfterJob) PostMessageW(window,WM_CLOSE,0,0);
                 else {
@@ -1518,6 +1523,8 @@ void stopJob(const wchar_t* reason,int code) {
             doneRoute = std::exchange(app.completedRouteResult, std::nullopt);
         }
         route::notifyRoutesWindowJobState(false, false, L"", reason ? reason : L"已停止。", doneRoute);
+    } else if (prevJob == jobs::runPatrol) {
+        patrol::notifyPatrolWindowJobState(false, reason ? reason : L"已停止。");
     }
 #endif
     if(reason && *reason) app.notify(reason); else app.updateControls();
@@ -1654,6 +1661,45 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
         };
         app.dailyRun.startRoute(std::move(req));
         route::notifyRoutesWindowJobState(true, app.dailyRun.isRecordingRoute(), L"", app.dailyRun.status());
+    } else if (job == jobs::runPatrol) {
+        route::RouteRequest req{};
+        if (app.stagedRouteRequest) {
+            req = *std::exchange(app.stagedRouteRequest, std::nullopt);
+        } else {
+            req.mode = route::RouteRequest::Mode::patrolQueue;
+            req.queue = splitRouteQueue(app.options.patrol.queue);
+        }
+        if (req.mode == route::RouteRequest::Mode::patrolQueue && req.queue.empty()) {
+            app.notify(L"请先在巡游管理中添加巡游路线到队列。");
+            if (app.headless || app.exitAfterJob) {
+                app.exitCode = 1;
+                PostMessageW(app.window, WM_CLOSE, 0, 0);
+            }
+            return 0;
+        }
+        {
+            std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+            app.completedRouteResult.reset();
+            app.asyncRouteText.clear();
+            app.asyncRouteOutcome = route::RouteOutcome::completed;
+        }
+        HWND ownerWin = app.window;
+        req.onState = [ownerWin](std::wstring_view, std::wstring_view text) {
+            std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+            app.asyncRouteText.assign(text);
+            PostMessageW(ownerWin, kRouteAsyncUpdate, 0, 0);
+        };
+        req.onFinished = [ownerWin](const route::RouteResult& res, const std::optional<route::Route>&) {
+            std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+            app.asyncRouteText = res.message;
+            app.asyncRouteOutcome = res.outcome;
+            PostMessageW(ownerWin, kRouteAsyncUpdate, 1, 0);
+        };
+        req.onPatrolProgress = [](const patrol::PatrolProgress& progress) {
+            patrol::notifyPatrolWindowProgress(progress);
+        };
+        app.dailyRun.startPatrol(std::move(req));
+        patrol::notifyPatrolWindowJobState(true, app.dailyRun.status());
     } else {
         app.dailyRun.start(job);
     }
@@ -1736,6 +1782,67 @@ route::RoutesWindowCallbacks buildRouteCallbacks() {
     };
     return cb;
 }
+
+patrol::PatrolWindowCallbacks buildPatrolCallbacks() {
+    patrol::PatrolWindowCallbacks cb;
+    cb.loadQueue = [] { return splitRouteQueue(app.options.patrol.queue); };
+    cb.saveQueue = [](const std::vector<std::wstring>& q) {
+        auto next = loadTaskOptions();
+        next.patrol.queue = joinRouteQueue(q);
+        persistSettings(next);
+        app.updateControls();
+    };
+    cb.isRunning = [] { return app.dailyRun.job() == jobs::runPatrol; };
+    cb.startPatrol = [](const std::vector<std::wstring>& queue, const std::wstring& singleKey) {
+        route::RouteRequest req{};
+        if (!singleKey.empty()) {
+            req.mode = route::RouteRequest::Mode::patrolSingle;
+            req.routeKey = singleKey;
+        } else {
+            req.mode = route::RouteRequest::Mode::patrolQueue;
+            req.queue = queue;
+        }
+        app.stagedRouteRequest = std::move(req);
+        if (!startJob(jobs::runPatrol, true) || app.dailyRun.job() != jobs::runPatrol) {
+            app.stagedRouteRequest.reset();
+            return false;
+        }
+        focusGameForRoute();
+        return true;
+    };
+    cb.capturePoint = [](int areaId, std::function<void(std::optional<patrol::PatrolPoint>, std::wstring)> onCaptured) {
+        route::RouteRequest req{};
+        req.mode = route::RouteRequest::Mode::patrolCapturePoint;
+        req.patrolAreaId = areaId;
+        req.onPatrolCaptured = std::move(onCaptured);
+        app.stagedRouteRequest = std::move(req);
+        if (!startJob(jobs::runPatrol, true) || app.dailyRun.job() != jobs::runPatrol) {
+            app.stagedRouteRequest.reset();
+            return false;
+        }
+        focusGameForRoute();
+        return true;
+    };
+    cb.stopPatrol = [] {
+        if (app.dailyRun.job() == jobs::runPatrol)
+            stopJob(L"巡游已停止", 3);
+    };
+    return cb;
+}
+
+workshop::WorkshopWindowCallbacks buildWorkshopCallbacks() {
+    workshop::WorkshopWindowCallbacks cb;
+    cb.applyCombatPreset = [](int presetIndex, const std::wstring& workName) {
+        if (presetIndex >= 0 && presetIndex <= 3) {
+            changeOption(OptionId::CombatPreset, presetIndex);
+            app.notify(L"已应用工坊战斗预设：" + workName);
+        }
+    };
+    cb.onInstalledChanged = [](const std::wstring&) {
+        app.updateControls();
+    };
+    return cb;
+}
 #endif
 
 void releaseTriggerLease() {
@@ -1792,7 +1899,7 @@ UINT runForwardedTrigger(int id,DWORD caller) {
     return app.jobSerial;
 }
 int prepareCli(int jobOrNegativeTrigger) {
-    if(app.handingOver || app.maintenancePack>=0 || !jobOrNegativeTrigger || jobOrNegativeTrigger>jobs::homeMill ||
+    if(app.handingOver || app.maintenancePack>=0 || !jobOrNegativeTrigger || jobOrNegativeTrigger>jobs::runPatrol ||
        app.dailyRun.job() || app.onlyTrigger || app.launcher.pending())return 3;
     components::Mask need{};
     if(jobOrNegativeTrigger>0)need=components::forJob(jobOrNegativeTrigger,app.options,app.language);
@@ -2049,6 +2156,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     SendMessageW(rm,WM_CLOSE,0,0);
                     if(IsWindow(rm))return FALSE;
                 }
+                patrol::closePatrolWindow();
+                workshop::closeWorkshopWindow();
 #endif
                 if(!maintenance::handOver(hwnd,{id,action,app.paused,app.layerMode==LayerMode::editing})){
                     app.notify(L"无法重载助手，组件操作未开始。");return FALSE;
@@ -2083,6 +2192,14 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if(w==kRoutesRow || w==static_cast<WPARAM>(OptionId::RouteManager)) {
 #if !defined(OKAP_STARTER)
                 if(!route::showRoutesWindow(hwnd,buildRouteCallbacks()))app.notify(L"无法打开路线管理窗口");
+#endif
+            } else if(w==kPatrolRow || w==static_cast<WPARAM>(OptionId::PatrolManager)) {
+#if !defined(OKAP_STARTER)
+                if(!patrol::showPatrolWindow(hwnd,buildPatrolCallbacks()))app.notify(L"无法打开巡游管理窗口");
+#endif
+            } else if(w==kWorkshopRow) {
+#if !defined(OKAP_STARTER)
+                if(!workshop::showWorkshopWindow(hwnd,buildWorkshopCallbacks()))app.notify(L"无法打开创意工坊窗口");
 #endif
             } else if(w==kImportRow) {
 #if !defined(OKAP_STARTER)
@@ -2148,18 +2265,23 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 outcome = app.asyncRouteOutcome;
                 if (w) doneRoute = app.completedRouteResult;
             }
-            if (w && app.dailyRun.job() == jobs::runRoute) {
+            if (w && (app.dailyRun.job() == jobs::runRoute || app.dailyRun.job() == jobs::runPatrol)) {
                 if (app.game && app.game == GetForegroundWindow() && !IsIconic(app.game) && IsWindowVisible(app.game)) {
                     app.schedule(1);
                 } else {
                     const std::wstring msg = text;
-                    stopJob(msg.empty() ? L"路线任务已结束" : msg.c_str(), routeOutcomeExitCode(outcome));
+                    const wchar_t* defMsg = app.dailyRun.job() == jobs::runPatrol ? L"巡游任务已结束" : L"路线任务已结束";
+                    stopJob(msg.empty() ? defMsg : msg.c_str(), routeOutcomeExitCode(outcome));
                 }
                 return 0;
             }
-            route::notifyRoutesWindowJobState(app.dailyRun.job() == jobs::runRoute,
-                                               app.dailyRun.job() == jobs::runRoute && app.dailyRun.isRecordingRoute(),
-                                               L"", text, doneRoute);
+            if (app.dailyRun.job() == jobs::runPatrol) {
+                patrol::notifyPatrolWindowJobState(true, text);
+            } else {
+                route::notifyRoutesWindowJobState(app.dailyRun.job() == jobs::runRoute,
+                                                   app.dailyRun.job() == jobs::runRoute && app.dailyRun.isRecordingRoute(),
+                                                   L"", text, doneRoute);
+            }
 #endif
             return 0;
         }
@@ -2353,7 +2475,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             else if(w==kJobLimit) { KillTimer(hwnd,kJobLimit); stopJob(L"任务已到达计划时限",1); }
             else if(w==kRoutePollTimer) {
 #if !defined(OKAP_STARTER)
-                if (app.dailyRun.job() != jobs::runRoute) {
+                if (app.dailyRun.job() != jobs::runRoute && app.dailyRun.job() != jobs::runPatrol) {
                     KillTimer(hwnd, kRoutePollTimer);
                 } else if (app.dailyRun.pollBackgroundRouteFinish()) {
                     KillTimer(hwnd, kRoutePollTimer);
@@ -2367,7 +2489,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                             msg = app.asyncRouteText;
                             outcome = app.asyncRouteOutcome;
                         }
-                        stopJob(msg.empty() ? L"路线任务已结束" : msg.c_str(), routeOutcomeExitCode(outcome));
+                        const wchar_t* defMsg = app.dailyRun.job() == jobs::runPatrol ? L"巡游任务已结束" : L"路线任务已结束";
+                        stopJob(msg.empty() ? defMsg : msg.c_str(), routeOutcomeExitCode(outcome));
                     }
                 }
 #endif
@@ -2463,6 +2586,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
 #if !defined(OKAP_STARTER)
             app.balloons.close();
             if(HWND rm=route::routesWindow())DestroyWindow(rm);
+            patrol::closePatrolWindow();
+            workshop::closeWorkshopWindow();
 #endif
             releaseTriggerLease();RemovePropW(hwnd,L"OkAp.JobProtocol");
             components::closeManager();

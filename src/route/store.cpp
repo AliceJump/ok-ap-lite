@@ -18,6 +18,7 @@
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <set>
 #include <sstream>
 
 namespace lite::route {
@@ -369,6 +370,195 @@ bool ciLess(const std::wstring& a, const std::wstring& b) {
         return false;
     return a < b;
 }
+
+bool validSubrouteId(std::wstring_view id) {
+    if (id.empty() || id.size() > 64)
+        return false;
+    auto isAlnum = [](wchar_t c) {
+        return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9');
+    };
+    if (!isAlnum(id.front()))
+        return false;
+    for (wchar_t c : id) {
+        if (!isAlnum(c) && c != L'_' && c != L'-')
+            return false;
+    }
+    return true;
+}
+
+std::wstring lowerAsciiWide(std::wstring_view s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t c : s)
+        out.push_back((c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c - L'A' + L'a') : c);
+    return out;
+}
+
+std::wstring nextSubrouteId(const fs::path& routeFolder, const std::set<std::wstring>& usedLower) {
+    std::set<std::wstring> existing = usedLower;
+    std::error_code ec;
+    const fs::path root = routeFolder / L"subroutes";
+    if (fs::is_directory(root, ec)) {
+        for (const auto& entry : fs::directory_iterator(root, ec)) {
+            if (!ec)
+                existing.insert(lowerAsciiWide(entry.path().filename().wstring()));
+        }
+    }
+    int candidate = 1;
+    for (const auto& item : existing) {
+        if (!item.empty() && std::all_of(item.begin(), item.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; })) {
+            try {
+                candidate = std::max(candidate, std::stoi(item) + 1);
+            } catch (...) {}
+        }
+    }
+    for (;;) {
+        wchar_t buf[32]{};
+        std::swprintf(buf, std::size(buf), L"%04d", candidate);
+        if (existing.find(lowerAsciiWide(buf)) == existing.end())
+            return buf;
+        ++candidate;
+    }
+}
+
+bool readDirectorySegmentHeaders(const fs::path& folder, const map::Area& area, const map::Waypoint& waypoint,
+                                 map::XY& origin, std::vector<Point>& points, std::wstring& error) {
+    points.clear();
+    std::error_code ec;
+    if (!fs::exists(folder, ec))
+        return true;
+    if (!safeDirectory(folder)) {
+        error = L"无效的路段目录：" + folder.wstring();
+        return false;
+    }
+    struct SegFile {
+        std::size_t num{};
+        fs::path path;
+    };
+    std::vector<SegFile> segments;
+    for (const auto& entry : fs::directory_iterator(folder, ec)) {
+        if (ec) {
+            error = L"无法枚举路段目录：" + folder.wstring();
+            return false;
+        }
+        std::error_code fileEc;
+        if (!fs::is_regular_file(entry.path(), fileEc) || entry.path().extension() != L".jsonl")
+            continue;
+        const std::wstring stem = entry.path().stem().wstring();
+        if (stem.empty() || !std::all_of(stem.begin(), stem.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; })) {
+            error = L"无效的路段文件名：" + entry.path().filename().wstring();
+            return false;
+        }
+        std::size_t idx = 0;
+        for (wchar_t c : stem) {
+            if (idx > (std::numeric_limits<std::size_t>::max)() / 10 - 1) {
+                error = L"无效的路段序号：" + entry.path().filename().wstring();
+                return false;
+            }
+            idx = idx * 10 + static_cast<std::size_t>(c - L'0');
+        }
+        if (idx == 0) {
+            error = L"无效的路段序号：" + entry.path().filename().wstring();
+            return false;
+        }
+        segments.push_back({idx, entry.path()});
+    }
+    std::sort(segments.begin(), segments.end(), [](const SegFile& a, const SegFile& b) { return a.num < b.num; });
+    points.reserve(segments.size());
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        const std::size_t expected = i + 1;
+        const std::wstring expectedName = segmentFileName(expected);
+        if (segments[i].num != expected || segments[i].path.filename().wstring() != expectedName) {
+            error = L"缺少路段 " + std::to_wstring(expected);
+            return false;
+        }
+        map::XY segStart{};
+        Point segEnd;
+        if (!readSegmentHeaderFile(segments[i].path, segStart, segEnd, error))
+            return false;
+        if (expected == 1) {
+            if (!validOriginFor(area, waypoint, segStart)) {
+                error = L"第一段起点不在初始传送点范围内。";
+                return false;
+            }
+            origin = segStart;
+        }
+        points.push_back(std::move(segEnd));
+    }
+    return true;
+}
+
+Value subrouteManifestEntry(const SubRoute& sub) {
+    Value entry = Value::object();
+    entry.members[L"id"] = Value::text(sub.id);
+    entry.members[L"name"] = Value::text(sub.name);
+    entry.members[L"area"] = Value::number(std::to_wstring(sub.areaId));
+    entry.members[L"waypoint"] = Value::number(std::to_wstring(sub.waypointId));
+    entry.members[L"origin"] = jsonXz(sub.origin);
+    entry.members[L"options"] = sub.options.type == Type::object ? sub.options : Value::object();
+    return entry;
+}
+
+Value multiManifest(const Route& route, const std::vector<Value>& entries, std::optional<std::wstring> nameOverride = {}) {
+    Value m = Value::object();
+    m.members[L"version"] = Value::number(std::to_wstring(kRouteVersion));
+    m.members[L"type"] = Value::text(route.typeId);
+    m.members[L"name"] = Value::text(nameOverride ? *nameOverride : route.name);
+    m.members[L"options"] = route.options.type == Type::object ? route.options : Value::object();
+    Value arr = Value::array();
+    arr.values = entries;
+    m.members[L"subroutes"] = std::move(arr);
+    return m;
+}
+
+bool copySegments(const fs::path& srcDir, const fs::path& dstDir, std::size_t count, std::wstring& error) {
+    std::error_code ec;
+    fs::create_directories(dstDir, ec);
+    if (ec) {
+        error = L"无法创建子路线目录：" + dstDir.wstring();
+        return false;
+    }
+    for (std::size_t i = 1; i <= count; ++i) {
+        const std::wstring name = segmentFileName(i);
+        std::ifstream in(srcDir / name, std::ios::binary | std::ios::ate);
+        const auto sz = in.tellg();
+        if (!in || sz < 0) {
+            error = L"无法读取路段文件：" + (srcDir / name).wstring();
+            return false;
+        }
+        in.seekg(0);
+        std::string data(static_cast<std::size_t>(sz), '\0');
+        if (sz > 0 && !in.read(data.data(), sz)) {
+            error = L"无法读取路段文件：" + (srcDir / name).wstring();
+            return false;
+        }
+        if (!files::write(dstDir / name, data)) {
+            error = L"无法写入路段文件：" + (dstDir / name).wstring();
+            return false;
+        }
+    }
+    return true;
+}
+
+Value mergeOptionObjects(const Value& base, const Value& overlay) {
+    Value merged = base.type == Type::object ? base : Value::object();
+    if (overlay.type == Type::object) {
+        for (const auto& [k, v] : overlay.members)
+            merged.members[k] = v;
+    }
+    return merged;
+}
+
+void syncRouteFlatFields(Route& route) {
+    if (!route.subroutes.empty()) {
+        route.areaId = route.subroutes[0].areaId;
+        route.waypointId = route.subroutes[0].waypointId;
+        route.origin = route.subroutes[0].origin;
+        route.points.clear();
+        for (const auto& sub : route.subroutes)
+            route.points.insert(route.points.end(), sub.points.begin(), sub.points.end());
+    }
+}
 } // namespace
 
 bool isSupportedRouteType(std::wstring_view typeId) {
@@ -484,11 +674,9 @@ bool Point::operator==(const Point& other) const {
     return xz.x == other.xz.x && xz.y == other.xz.y && options == other.options;
 }
 
-map::XY Route::start(std::size_t index) const {
-    return index > 0 ? points[index - 1].xz : origin;
-}
+map::XY SubRoute::start(std::size_t index) const { return index > 0 ? points[index - 1].xz : origin; }
 
-bool Route::canStart(std::size_t index, map::XY position, const map::Catalog& catalog) const {
+bool SubRoute::canStart(std::size_t index, map::XY position, const map::Catalog& catalog) const {
     if (index > points.size() || !std::isfinite(position.x) || !std::isfinite(position.y))
         return false;
     if (map::distance(position, start(index)) > kPointRadius)
@@ -502,8 +690,8 @@ bool Route::canStart(std::size_t index, map::XY position, const map::Catalog& ca
     return true;
 }
 
-bool Route::loadSegment(std::size_t index, const map::Catalog& catalog, std::vector<Pose>& out,
-                        std::wstring& error) const {
+bool SubRoute::loadSegment(std::size_t index, const map::Catalog& catalog, std::vector<Pose>& out,
+                           std::wstring& error) const {
     out.clear();
     if (index >= points.size()) {
         error = L"路段索引超出范围。";
@@ -549,10 +737,111 @@ bool Route::loadSegment(std::size_t index, const map::Catalog& catalog, std::vec
     return true;
 }
 
+bool SubRoute::operator==(const SubRoute& other) const {
+    return directory == other.directory && id == other.id && name == other.name && areaId == other.areaId &&
+           waypointId == other.waypointId && origin.x == other.origin.x && origin.y == other.origin.y &&
+           points == other.points && options == other.options;
+}
+
+const std::vector<SubRoute>& Route::effectiveSubroutes(std::vector<SubRoute>& fallback) const {
+    if (!subroutes.empty())
+        return subroutes;
+    fallback.clear();
+    fallback.push_back({directory, L"", L"", areaId, waypointId, origin, points, Value::object()});
+    return fallback;
+}
+
+bool Route::runnable() const {
+    std::vector<SubRoute> fb;
+    const auto& subs = effectiveSubroutes(fb);
+    if (subs.empty())
+        return false;
+    for (const auto& s : subs)
+        if (s.points.empty())
+            return false;
+    return true;
+}
+
+std::vector<int> Route::areas() const {
+    std::vector<SubRoute> fb;
+    const auto& subs = effectiveSubroutes(fb);
+    std::vector<int> out;
+    for (const auto& s : subs)
+        if (std::find(out.begin(), out.end(), s.areaId) == out.end())
+            out.push_back(s.areaId);
+    return out;
+}
+
+std::pair<std::size_t, std::size_t> Route::subrouteOf(std::size_t globalIndex) const {
+    std::vector<SubRoute> fb;
+    const auto& subs = effectiveSubroutes(fb);
+    std::size_t offset = 0;
+    for (std::size_t i = 0; i < subs.size(); ++i) {
+        if (globalIndex < offset + subs[i].points.size())
+            return {i, globalIndex - offset};
+        offset += subs[i].points.size();
+    }
+    return {subs.empty() ? 0 : subs.size() - 1, 0};
+}
+
+std::size_t Route::subrouteOffset(std::size_t subroute) const {
+    std::vector<SubRoute> fb;
+    const auto& subs = effectiveSubroutes(fb);
+    std::size_t offset = 0;
+    for (std::size_t i = 0; i < subroute && i < subs.size(); ++i)
+        offset += subs[i].points.size();
+    return offset;
+}
+
+map::XY Route::start(std::size_t index, std::optional<std::size_t> subroute) const {
+    std::vector<SubRoute> fb;
+    const auto& subs = effectiveSubroutes(fb);
+    if (subroute && *subroute < subs.size())
+        return subs[*subroute].start(index);
+    if (subs.size() == 1)
+        return subs[0].start(index);
+    const auto [si, li] = subrouteOf(index);
+    return subs[si].start(li);
+}
+
+bool Route::canStart(std::size_t index, map::XY position, const map::Catalog& catalog,
+                     std::optional<std::size_t> subroute) const {
+    std::vector<SubRoute> fb;
+    const auto& subs = effectiveSubroutes(fb);
+    if (subroute && *subroute < subs.size())
+        return subs[*subroute].canStart(index, position, catalog);
+    if (subs.size() == 1)
+        return subs[0].canStart(index, position, catalog);
+    const auto [si, li] = subrouteOf(index);
+    return subs[si].canStart(li, position, catalog);
+}
+
+bool Route::loadSegment(std::size_t index, const map::Catalog& catalog, std::vector<Pose>& out,
+                        std::wstring& error, std::optional<std::size_t> subroute) const {
+    std::vector<SubRoute> fb;
+    const auto& subs = effectiveSubroutes(fb);
+    if (subroute) {
+        if (*subroute >= subs.size()) {
+            error = L"子路线索引超出范围。";
+            return false;
+        }
+        return subs[*subroute].loadSegment(index, catalog, out, error);
+    }
+    if (subs.size() == 1)
+        return subs[0].loadSegment(index, catalog, out, error);
+    if (index >= points.size()) {
+        error = L"路段索引超出范围。";
+        return false;
+    }
+    const auto [si, li] = subrouteOf(index);
+    return subs[si].loadSegment(li, catalog, out, error);
+}
+
 bool Route::operator==(const Route& other) const {
     return directory == other.directory && key == other.key && name == other.name && areaId == other.areaId &&
            waypointId == other.waypointId && origin.x == other.origin.x && origin.y == other.origin.y &&
-           typeId == other.typeId && points == other.points && options == other.options;
+           typeId == other.typeId && points == other.points && options == other.options &&
+           multi == other.multi && subroutes == other.subroutes;
 }
 
 bool RoutePlan::operator==(const RoutePlan& other) const {
@@ -662,6 +951,8 @@ bool RouteStore::create(std::wstring_view name, const map::Area& area, const map
     out.typeId = std::wstring(trimmedType);
     out.points.clear();
     out.options = options ? *options : Value::object();
+    out.multi = false;
+    out.subroutes = {{folder, L"", L"", area.id, waypoint.id, origin, {}, Value::object()}};
     return true;
 }
 
@@ -691,22 +982,105 @@ bool RouteStore::load(std::wstring_view key, const map::Catalog& catalog, Route&
         error = L"不支持的路线版本，仅支持 V3 路线：" + std::wstring(key);
         return false;
     }
+    const auto* typeVal = data.at(L"type");
+    const auto* nameVal = data.at(L"name");
+    const auto* optionsVal = data.at(L"options");
+    if (!typeVal || typeVal->type != Type::string || trimView(typeVal->scalar).empty() || !nameVal ||
+        nameVal->type != Type::string || trimView(nameVal->scalar).empty() || !optionsVal ||
+        optionsVal->type != Type::object) {
+        error = L"路线清单字段无效：" + std::wstring(key);
+        return false;
+    }
+
+    if (const auto* subsVal = data.at(L"subroutes")) {
+        if (data.members.size() != 5 || subsVal->type != Type::array || subsVal->values.empty()) {
+            error = L"多子路线清单格式无效：" + std::wstring(key);
+            return false;
+        }
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(folder, ec)) {
+            if (!ec && fs::is_regular_file(entry.path(), ec) && entry.path().extension() == L".jsonl") {
+                error = L"多子路线目录不应包含根目录路段文件：" + std::wstring(key);
+                return false;
+            }
+        }
+        const fs::path subsRoot = folder / L"subroutes";
+        if (fs::exists(subsRoot, ec) && !safeDirectory(subsRoot)) {
+            error = L"子路线目录类型无效：" + std::wstring(key);
+            return false;
+        }
+        std::set<std::wstring> seenIds;
+        std::vector<SubRoute> subroutes;
+        subroutes.reserve(subsVal->values.size());
+        for (const auto& raw : subsVal->values) {
+            if (raw.type != Type::object) {
+                error = L"子路线条目格式无效：" + std::wstring(key);
+                return false;
+            }
+            const auto* idVal = raw.at(L"id");
+            const auto* areaVal = raw.at(L"area");
+            const auto* wpVal = raw.at(L"waypoint");
+            const auto* originVal = raw.at(L"origin");
+            const auto* subNameVal = raw.at(L"name");
+            const auto* subOptVal = raw.at(L"options");
+            int areaId = 0, waypointId = 0;
+            map::XY origin{};
+            if (!idVal || idVal->type != Type::string || !validSubrouteId(idVal->scalar) || !areaVal ||
+                !parseIntValue(*areaVal, areaId) || !wpVal || !parseIntValue(*wpVal, waypointId) || !originVal ||
+                !parseXz(*originVal, origin)) {
+                error = L"子路线清单字段无效：" + std::wstring(key);
+                return false;
+            }
+            if (subNameVal && subNameVal->type != Type::string) {
+                error = L"子路线名称格式无效：" + std::wstring(key);
+                return false;
+            }
+            if (subOptVal && subOptVal->type != Type::object) {
+                error = L"子路线选项格式无效：" + std::wstring(key);
+                return false;
+            }
+            const std::wstring idLower = lowerAsciiWide(idVal->scalar);
+            if (!seenIds.insert(idLower).second) {
+                error = L"子路线标识重复：" + idVal->scalar;
+                return false;
+            }
+            const auto* area = catalog.area(areaId);
+            const auto* waypoint = area ? area->waypoint(waypointId) : nullptr;
+            if (!area || !waypoint || !validOriginFor(*area, *waypoint, origin)) {
+                error = L"子路线地图、传送点或起点无效：" + std::wstring(key);
+                return false;
+            }
+            const fs::path subDir = subsRoot / idVal->scalar;
+            std::vector<Point> subPts;
+            if (!readDirectorySegmentHeaders(subDir, *area, *waypoint, origin, subPts, error))
+                return false;
+            subroutes.push_back({subDir, idVal->scalar, subNameVal ? std::wstring(trimView(subNameVal->scalar)) : L"",
+                                 areaId, waypointId, origin, std::move(subPts),
+                                 subOptVal ? *subOptVal : Value::object()});
+        }
+        out = {};
+        out.directory = folder;
+        out.key = std::wstring(key);
+        out.name = nameVal->scalar;
+        out.typeId = typeVal->scalar;
+        out.options = *optionsVal;
+        out.multi = true;
+        out.subroutes = std::move(subroutes);
+        syncRouteFlatFields(out);
+        return true;
+    }
+
     if (data.members.size() != 7) {
         error = L"路线清单字段数量无效：" + std::wstring(key);
         return false;
     }
-    const auto* typeVal = data.at(L"type");
-    const auto* nameVal = data.at(L"name");
     const auto* areaVal = data.at(L"area");
     const auto* wpVal = data.at(L"waypoint");
     const auto* originVal = data.at(L"origin");
-    const auto* optionsVal = data.at(L"options");
     int areaId = 0, waypointId = 0;
     map::XY origin{};
-    if (!typeVal || typeVal->type != Type::string || trimView(typeVal->scalar).empty() || !nameVal ||
-        nameVal->type != Type::string || trimView(nameVal->scalar).empty() || !areaVal ||
-        !parseIntValue(*areaVal, areaId) || !wpVal || !parseIntValue(*wpVal, waypointId) || !originVal ||
-        !parseXz(*originVal, origin) || !optionsVal || optionsVal->type != Type::object) {
+    if (!areaVal || !parseIntValue(*areaVal, areaId) || !wpVal || !parseIntValue(*wpVal, waypointId) || !originVal ||
+        !parseXz(*originVal, origin)) {
         error = L"路线清单字段无效：" + std::wstring(key);
         return false;
     }
@@ -718,66 +1092,11 @@ bool RouteStore::load(std::wstring_view key, const map::Catalog& catalog, Route&
         return false;
     }
 
-    struct SegFile {
-        std::size_t num{};
-        fs::path path;
-    };
-    std::vector<SegFile> segments;
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(folder, ec)) {
-        if (ec) {
-            error = L"无法枚举路线目录：" + std::wstring(key);
-            return false;
-        }
-        std::error_code fileEc;
-        if (!fs::is_regular_file(entry.path(), fileEc))
-            continue;
-        if (entry.path().extension() != L".jsonl")
-            continue;
-        const std::wstring stem = entry.path().stem().wstring();
-        if (stem.empty() || !std::all_of(stem.begin(), stem.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; })) {
-            error = L"无效的路段文件名：" + entry.path().filename().wstring();
-            return false;
-        }
-        std::size_t idx = 0;
-        for (wchar_t c : stem) {
-            if (idx > (std::numeric_limits<std::size_t>::max)() / 10 - 1) {
-                error = L"无效的路段序号：" + entry.path().filename().wstring();
-                return false;
-            }
-            idx = idx * 10 + static_cast<std::size_t>(c - L'0');
-        }
-        if (idx == 0) {
-            error = L"无效的路段序号：" + entry.path().filename().wstring();
-            return false;
-        }
-        segments.push_back({idx, entry.path()});
-    }
-    std::sort(segments.begin(), segments.end(), [](const SegFile& a, const SegFile& b) { return a.num < b.num; });
-
     std::vector<Point> points;
-    points.reserve(segments.size());
-    for (std::size_t i = 0; i < segments.size(); ++i) {
-        const std::size_t expected = i + 1;
-        const std::wstring expectedName = segmentFileName(expected);
-        if (segments[i].num != expected || segments[i].path.filename().wstring() != expectedName) {
-            error = L"缺少路段 " + std::to_wstring(expected);
-            return false;
-        }
-        map::XY segStart{};
-        Point segEnd;
-        if (!readSegmentHeaderFile(segments[i].path, segStart, segEnd, error))
-            return false;
-        if (expected == 1) {
-            if (!validOriginFor(*area, *waypoint, segStart)) {
-                error = L"第一段起点不在初始传送点范围内。";
-                return false;
-            }
-            origin = segStart;
-        }
-        points.push_back(std::move(segEnd));
-    }
+    if (!readDirectorySegmentHeaders(folder, *area, *waypoint, origin, points, error))
+        return false;
 
+    out = {};
     out.directory = folder;
     out.key = std::wstring(key);
     out.name = nameVal->scalar;
@@ -785,8 +1104,10 @@ bool RouteStore::load(std::wstring_view key, const map::Catalog& catalog, Route&
     out.waypointId = waypointId;
     out.origin = origin;
     out.typeId = typeVal->scalar;
-    out.points = std::move(points);
+    out.points = points;
     out.options = *optionsVal;
+    out.multi = false;
+    out.subroutes = {{folder, L"", L"", areaId, waypointId, origin, std::move(points), Value::object()}};
     return true;
 }
 
@@ -829,10 +1150,397 @@ bool RouteStore::setType(const Route& route, std::wstring_view typeId, const map
     return true;
 }
 
+bool RouteStore::rename(const Route& route, std::wstring_view newName, const map::Catalog& catalog, Route& out,
+                        std::wstring& error) const {
+    const auto trimmed = trimView(newName);
+    if (trimmed.empty()) {
+        error = L"路线名称不能为空。";
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(storeMutex());
+    Route current;
+    if (!load(route.key, catalog, current, error))
+        return false;
+    if (current != route) {
+        error = L"路线在编辑期间已发生变化。";
+        return false;
+    }
+    if (current.name == trimmed) {
+        out = std::move(current);
+        return true;
+    }
+    const fs::path manifestPath = current.directory / L"route.json";
+    std::wstring manifestText;
+    if (!readTextFile(manifestPath, manifestText, error))
+        return false;
+    Value data;
+    if (!daily::json::parse(manifestText, data) || data.type != Type::object) {
+        error = L"路线清单无效。";
+        return false;
+    }
+    data.members[L"name"] = Value::text(std::wstring(trimmed));
+    if (!writeCompactJsonFile(manifestPath, data, error))
+        return false;
+    current.name = std::wstring(trimmed);
+    out = std::move(current);
+    return true;
+}
+
+bool RouteStore::addSubroute(const Route& route, const map::Area& area, const map::Waypoint& waypoint, map::XY origin,
+                             std::wstring_view subName, const map::Catalog& catalog, Route& out, std::wstring& error,
+                             const daily::json::Value* options) const {
+    if (options && options->type != Type::object) {
+        error = L"子路线选项必须是 JSON 对象。";
+        return false;
+    }
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !validOriginFor(area, waypoint, origin)) {
+        error = L"无效的子路线起点坐标。";
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(storeMutex());
+    Route current;
+    if (!load(route.key, catalog, current, error))
+        return false;
+    if (current != route) {
+        error = L"路线在编辑期间已发生变化。";
+        return false;
+    }
+    std::vector<Value> entries;
+    std::vector<fs::path> createdDirs;
+    std::vector<fs::path> oldFiles;
+    std::set<std::wstring> usedLower;
+    if (current.isMulti()) {
+        for (const auto& s : current.subroutes) {
+            entries.push_back(subrouteManifestEntry(s));
+            usedLower.insert(lowerAsciiWide(s.id));
+        }
+    } else {
+        const auto& first = current.subroutes[0];
+        const std::wstring firstId = nextSubrouteId(current.directory, usedLower);
+        usedLower.insert(lowerAsciiWide(firstId));
+        const fs::path firstDir = current.directory / L"subroutes" / firstId;
+        if (!copySegments(current.directory, firstDir, first.points.size(), error))
+            return false;
+        createdDirs.push_back(firstDir);
+        SubRoute migrated = first;
+        migrated.id = firstId;
+        migrated.directory = firstDir;
+        entries.push_back(subrouteManifestEntry(migrated));
+        for (std::size_t i = 1; i <= first.points.size(); ++i)
+            oldFiles.push_back(current.directory / segmentFileName(i));
+    }
+    const std::wstring newId = nextSubrouteId(current.directory, usedLower);
+    const fs::path newDir = current.directory / L"subroutes" / newId;
+    std::error_code ec;
+    fs::create_directories(newDir, ec);
+    if (ec) {
+        for (const auto& d : createdDirs)
+            fs::remove_all(d, ec);
+        error = L"无法创建子路线目录。";
+        return false;
+    }
+    createdDirs.push_back(newDir);
+    SubRoute added{newDir, newId, std::wstring(trimView(subName)), area.id, waypoint.id, origin, {},
+                   options ? *options : Value::object()};
+    entries.push_back(subrouteManifestEntry(added));
+    if (!writeCompactJsonFile(current.directory / L"route.json", multiManifest(current, entries), error)) {
+        for (const auto& d : createdDirs)
+            fs::remove_all(d, ec);
+        return false;
+    }
+    for (const auto& old : oldFiles)
+        fs::remove(old, ec);
+    return load(current.key, catalog, out, error);
+}
+
+bool RouteStore::importSubroutes(const Route& route, const std::vector<std::wstring>& sourceKeys,
+                                 const map::Catalog& catalog, Route& out, std::wstring& error) const {
+    if (sourceKeys.empty()) {
+        error = L"请至少选择一条路线。";
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(storeMutex());
+    Route current;
+    if (!load(route.key, catalog, current, error))
+        return false;
+    if (current != route) {
+        error = L"路线在编辑期间已发生变化。";
+        return false;
+    }
+    struct Collected {
+        SubRoute sub;
+        std::wstring name;
+        Value options;
+    };
+    std::vector<Collected> collected;
+    for (const auto& sk : sourceKeys) {
+        Route src;
+        if (!load(sk, catalog, src, error))
+            return false;
+        if (!src.runnable()) {
+            error = L"路线「" + src.name + L"」存在空子路线，无法导入。";
+            return false;
+        }
+        for (const auto& sub : src.subroutes) {
+            for (std::size_t i = 0; i < sub.points.size(); ++i) {
+                std::vector<Pose> dummy;
+                if (!sub.loadSegment(i, catalog, dummy, error))
+                    return false;
+            }
+            collected.push_back({sub, sub.name.empty() ? src.name : sub.name, mergeOptionObjects(src.options, sub.options)});
+        }
+    }
+
+    std::vector<Value> entries;
+    std::vector<fs::path> createdDirs;
+    std::vector<fs::path> oldFiles;
+    std::set<std::wstring> usedLower;
+    if (current.isMulti()) {
+        for (const auto& s : current.subroutes) {
+            entries.push_back(subrouteManifestEntry(s));
+            usedLower.insert(lowerAsciiWide(s.id));
+        }
+    } else {
+        const auto& first = current.subroutes[0];
+        const std::wstring firstId = nextSubrouteId(current.directory, usedLower);
+        usedLower.insert(lowerAsciiWide(firstId));
+        const fs::path firstDir = current.directory / L"subroutes" / firstId;
+        if (!copySegments(current.directory, firstDir, first.points.size(), error))
+            return false;
+        createdDirs.push_back(firstDir);
+        SubRoute migrated = first;
+        migrated.id = firstId;
+        migrated.directory = firstDir;
+        entries.push_back(subrouteManifestEntry(migrated));
+        for (std::size_t i = 1; i <= first.points.size(); ++i)
+            oldFiles.push_back(current.directory / segmentFileName(i));
+    }
+    std::error_code ec;
+    for (const auto& item : collected) {
+        const std::wstring newId = nextSubrouteId(current.directory, usedLower);
+        usedLower.insert(lowerAsciiWide(newId));
+        const fs::path newDir = current.directory / L"subroutes" / newId;
+        if (!copySegments(item.sub.directory, newDir, item.sub.points.size(), error)) {
+            for (const auto& d : createdDirs)
+                fs::remove_all(d, ec);
+            return false;
+        }
+        createdDirs.push_back(newDir);
+        SubRoute copy = item.sub;
+        copy.id = newId;
+        copy.name = item.name;
+        copy.options = item.options;
+        copy.directory = newDir;
+        entries.push_back(subrouteManifestEntry(copy));
+    }
+    if (!writeCompactJsonFile(current.directory / L"route.json", multiManifest(current, entries), error)) {
+        for (const auto& d : createdDirs)
+            fs::remove_all(d, ec);
+        return false;
+    }
+    for (const auto& old : oldFiles)
+        fs::remove(old, ec);
+    return load(current.key, catalog, out, error);
+}
+
+bool RouteStore::merge(std::wstring_view name, const std::vector<std::wstring>& sourceKeys, std::wstring_view typeId,
+                       const map::Catalog& catalog, Route& out, std::wstring& error,
+                       const daily::json::Value* options) const {
+    const auto trimmedName = trimView(name);
+    const auto trimmedType = trimView(typeId);
+    if (trimmedName.empty()) {
+        error = L"路线名称不能为空。";
+        return false;
+    }
+    if (trimmedType.empty()) {
+        error = L"缺少路线类型。";
+        return false;
+    }
+    if (sourceKeys.empty()) {
+        error = L"请至少选择一条路线。";
+        return false;
+    }
+    if (options && options->type != Type::object) {
+        error = L"路线选项必须是 JSON 对象。";
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(storeMutex());
+    struct Collected {
+        SubRoute sub;
+        std::wstring name;
+        Value options;
+    };
+    std::vector<Collected> collected;
+    for (const auto& sk : sourceKeys) {
+        Route src;
+        if (!load(sk, catalog, src, error))
+            return false;
+        if (!src.runnable()) {
+            error = L"路线「" + src.name + L"」存在空子路线，无法合并。";
+            return false;
+        }
+        for (const auto& sub : src.subroutes) {
+            for (std::size_t i = 0; i < sub.points.size(); ++i) {
+                std::vector<Pose> dummy;
+                if (!sub.loadSegment(i, catalog, dummy, error))
+                    return false;
+            }
+            collected.push_back({sub, sub.name.empty() ? src.name : sub.name, mergeOptionObjects(src.options, sub.options)});
+        }
+    }
+    const std::wstring key = files::fromUtf8(files::uniqueId());
+    if (!validRouteKey(key)) {
+        error = L"无法生成路线目录标识。";
+        return false;
+    }
+    const fs::path folder = routeDir_ / key;
+    std::error_code ec;
+    fs::create_directories(routeDir_, ec);
+    if (ec || !fs::create_directory(folder, ec)) {
+        error = L"无法创建路线目录。";
+        return false;
+    }
+    std::vector<Value> entries;
+    entries.reserve(collected.size());
+    for (std::size_t i = 0; i < collected.size(); ++i) {
+        wchar_t idBuf[32]{};
+        std::swprintf(idBuf, std::size(idBuf), L"%04zu", i + 1);
+        const fs::path subDir = folder / L"subroutes" / idBuf;
+        if (!copySegments(collected[i].sub.directory, subDir, collected[i].sub.points.size(), error)) {
+            fs::remove_all(folder, ec);
+            return false;
+        }
+        SubRoute copy = collected[i].sub;
+        copy.id = idBuf;
+        copy.name = collected[i].name;
+        copy.options = collected[i].options;
+        copy.directory = subDir;
+        entries.push_back(subrouteManifestEntry(copy));
+    }
+    Route stub{};
+    stub.typeId = std::wstring(trimmedType);
+    stub.name = std::wstring(trimmedName);
+    stub.options = options ? *options : Value::object();
+    if (!writeCompactJsonFile(folder / L"route.json", multiManifest(stub, entries), error)) {
+        fs::remove_all(folder, ec);
+        return false;
+    }
+    return load(key, catalog, out, error);
+}
+
+bool RouteStore::renameSubroute(const Route& route, std::size_t subroute, std::wstring_view newName,
+                                const map::Catalog& catalog, Route& out, std::wstring& error) const {
+    const std::wstring trimmed(trimView(newName));
+    std::lock_guard<std::recursive_mutex> lock(storeMutex());
+    Route current;
+    if (!load(route.key, catalog, current, error))
+        return false;
+    if (current != route || subroute >= current.subroutes.size()) {
+        error = L"路线在编辑期间已发生变化。";
+        return false;
+    }
+    if (current.subroutes[subroute].name == trimmed) {
+        out = std::move(current);
+        return true;
+    }
+    std::vector<Value> entries;
+    std::vector<fs::path> createdDirs;
+    std::vector<fs::path> oldFiles;
+    if (current.isMulti()) {
+        for (const auto& s : current.subroutes)
+            entries.push_back(subrouteManifestEntry(s));
+    } else {
+        const auto& first = current.subroutes[0];
+        const std::wstring firstId = nextSubrouteId(current.directory, {});
+        const fs::path firstDir = current.directory / L"subroutes" / firstId;
+        if (!copySegments(current.directory, firstDir, first.points.size(), error))
+            return false;
+        createdDirs.push_back(firstDir);
+        SubRoute migrated = first;
+        migrated.id = firstId;
+        migrated.directory = firstDir;
+        entries.push_back(subrouteManifestEntry(migrated));
+        for (std::size_t i = 1; i <= first.points.size(); ++i)
+            oldFiles.push_back(current.directory / segmentFileName(i));
+    }
+    entries[subroute].members[L"name"] = Value::text(trimmed);
+    std::error_code ec;
+    if (!writeCompactJsonFile(current.directory / L"route.json", multiManifest(current, entries), error)) {
+        for (const auto& d : createdDirs)
+            fs::remove_all(d, ec);
+        return false;
+    }
+    for (const auto& old : oldFiles)
+        fs::remove(old, ec);
+    return load(current.key, catalog, out, error);
+}
+
+bool RouteStore::reorderSubroutes(const Route& route, const std::vector<std::size_t>& order,
+                                  const map::Catalog& catalog, Route& out, std::wstring& error) const {
+    std::lock_guard<std::recursive_mutex> lock(storeMutex());
+    Route current;
+    if (!load(route.key, catalog, current, error))
+        return false;
+    if (current != route) {
+        error = L"路线在编辑期间已发生变化。";
+        return false;
+    }
+    if (order.size() != current.subroutes.size()) {
+        error = L"子路线排序参数无效。";
+        return false;
+    }
+    std::vector<std::size_t> sorted = order;
+    std::sort(sorted.begin(), sorted.end());
+    for (std::size_t i = 0; i < sorted.size(); ++i) {
+        if (sorted[i] != i) {
+            error = L"子路线排序参数无效。";
+            return false;
+        }
+    }
+    if (order == sorted) {
+        out = std::move(current);
+        return true;
+    }
+    std::vector<Value> entries;
+    entries.reserve(order.size());
+    for (std::size_t idx : order)
+        entries.push_back(subrouteManifestEntry(current.subroutes[idx]));
+    if (!writeCompactJsonFile(current.directory / L"route.json", multiManifest(current, entries), error))
+        return false;
+    return load(current.key, catalog, out, error);
+}
+
+bool RouteStore::removeSubroute(const Route& route, std::size_t subroute, const map::Catalog& catalog, Route& out,
+                                std::wstring& error) const {
+    std::lock_guard<std::recursive_mutex> lock(storeMutex());
+    Route current;
+    if (!load(route.key, catalog, current, error))
+        return false;
+    if (current != route || subroute >= current.subroutes.size()) {
+        error = L"路线在编辑期间已发生变化。";
+        return false;
+    }
+    if (current.subroutes.size() <= 1) {
+        error = L"无法删除唯一的子路线。";
+        return false;
+    }
+    const SubRoute removed = current.subroutes[subroute];
+    std::vector<Value> entries;
+    for (std::size_t i = 0; i < current.subroutes.size(); ++i)
+        if (i != subroute)
+            entries.push_back(subrouteManifestEntry(current.subroutes[i]));
+    if (!writeCompactJsonFile(current.directory / L"route.json", multiManifest(current, entries), error))
+        return false;
+    std::error_code ec;
+    if (!removed.id.empty())
+        fs::remove_all(removed.directory, ec);
+    return load(current.key, catalog, out, error);
+}
+
 RouteStore::SaveSegmentResult RouteStore::saveSegment(const Route& route, std::size_t index,
                                                       const std::vector<Pose>& path, const map::Catalog& catalog,
                                                       Route& out, std::wstring& error,
-                                                      const daily::json::Value* options) const {
+                                                      const daily::json::Value* options, std::size_t subroute) const {
     if (options && options->type != Type::object) {
         error = L"路段选项必须是 JSON 对象。";
         return SaveSegmentResult::error;
@@ -852,21 +1560,22 @@ RouteStore::SaveSegmentResult RouteStore::saveSegment(const Route& route, std::s
     Route current;
     if (!load(route.key, catalog, current, error))
         return SaveSegmentResult::error;
-    if (current != route || index > current.points.size()) {
+    if (current != route || subroute >= current.subroutes.size() || index > current.subroutes[subroute].points.size()) {
         error = L"路线在录制期间已发生变化。";
         return SaveSegmentResult::error;
     }
+    auto& sub = current.subroutes[subroute];
 
     const map::XY segStart = path.front().xz;
     const map::XY segEnd = path.back().xz;
-    if (!current.canStart(index, segStart, catalog)) {
+    if (!sub.canStart(index, segStart, catalog)) {
         error = L"录制起点未连接到上一路点或初始传送点。";
         return SaveSegmentResult::error;
     }
-    if (index + 1 < current.points.size()) {
+    if (index + 1 < sub.points.size()) {
         map::XY following{};
         Point unused;
-        if (!readSegmentHeaderFile(current.directory / segmentFileName(index + 2), following, unused, error))
+        if (!readSegmentHeaderFile(sub.directory / segmentFileName(index + 2), following, unused, error))
             return SaveSegmentResult::error;
         if (map::distance(segEnd, following) > kPointRadius) {
             error = L"新终点离下一段起点太远，已保留原路段。";
@@ -877,8 +1586,8 @@ RouteStore::SaveSegmentResult RouteStore::saveSegment(const Route& route, std::s
     Value effectiveOptions = Value::object();
     if (options)
         effectiveOptions = *options;
-    else if (index < current.points.size())
-        effectiveOptions = current.points[index].options;
+    else if (index < sub.points.size())
+        effectiveOptions = sub.points[index].options;
 
     Value header = Value::object();
     header.members[L"start"] = jsonXz(segStart);
@@ -890,19 +1599,22 @@ RouteStore::SaveSegmentResult RouteStore::saveSegment(const Route& route, std::s
         content += daily::json::stringifyCompact(poseToJson(pose));
         content += L"\n";
     }
+    std::error_code ec;
+    fs::create_directories(sub.directory, ec);
     const std::string utf8 = files::utf8(content);
-    if (utf8.empty() || !files::write(current.directory / segmentFileName(index + 1), utf8)) {
+    if (utf8.empty() || !files::write(sub.directory / segmentFileName(index + 1), utf8)) {
         error = L"保存路段文件失败。";
         return SaveSegmentResult::error;
     }
 
     if (index == 0)
-        current.origin = segStart;
+        sub.origin = segStart;
     Point point{segEnd, std::move(effectiveOptions)};
-    if (index < current.points.size())
-        current.points[index] = std::move(point);
+    if (index < sub.points.size())
+        sub.points[index] = std::move(point);
     else
-        current.points.push_back(std::move(point));
+        sub.points.push_back(std::move(point));
+    syncRouteFlatFields(current);
     out = std::move(current);
     return SaveSegmentResult::ok;
 }

@@ -294,6 +294,8 @@ template <class O> auto textSlot(O& o, OptionId id) -> decltype(&o.collection.pi
         return &o.combat.flashParryKey;
     case OptionId::RouteQueue:
         return &o.route.queue;
+    case OptionId::PatrolQueue:
+        return &o.patrol.queue;
     default:
         return nullptr;
     }
@@ -374,6 +376,7 @@ template<class Visit> void groupFields(TaskGroup group,Visit visit) {
     case TaskGroup::homeOrders: scan(orderOptionSpecs);break;
     case TaskGroup::runRoute: scan(routeOptionSpecs);break;
     case TaskGroup::homeMill: scan(homeMillOptionSpecs);break;
+    case TaskGroup::runPatrol: scan(patrolOptionSpecs);break;
     default:break;
     }
 }
@@ -382,10 +385,11 @@ TaskGroup optionGroup(OptionId id) {
     if(id==OptionId::CharacterLibrary)return TaskGroup::combat;
     if(id==OptionId::AccountList || id==OptionId::AccountOverrides)return TaskGroup::daily;
     if(id==OptionId::RouteManager)return TaskGroup::runRoute;
+    if(id==OptionId::PatrolManager)return TaskGroup::runPatrol;
     if(id==OptionId::LaunchGame || id==OptionId::ThemePack || id==OptionId::KeyMapping)return TaskGroup::general;
     for(auto group:{TaskGroup::dialog,TaskGroup::starLink,TaskGroup::sprint,TaskGroup::minigame,TaskGroup::combat,
                      TaskGroup::collection,TaskGroup::general,TaskGroup::daily,TaskGroup::home,TaskGroup::commission,
-                     TaskGroup::claim,TaskGroup::homeOrders,TaskGroup::runRoute,TaskGroup::homeMill}) {
+                     TaskGroup::claim,TaskGroup::homeOrders,TaskGroup::runRoute,TaskGroup::homeMill,TaskGroup::runPatrol}) {
         bool found=false;groupFields(group,[&](const OptionSpec& s){found|=s.id==id;});
         if(found)return group;
     }
@@ -789,7 +793,7 @@ constexpr SettingsSection sections[]{
     {L"Minigame", minigameOptionSpecs}, {L"Combat", combatOptionSpecs}, {L"Collection", collectionOptionSpecs},
     {L"General", generalOptionSpecs}, {L"Daily", dailyOptionSpecs}, {L"Home", homeOptionSpecs},
     {L"Commission", commissionOptionSpecs}, {L"Claim", claimOptionSpecs}, {L"HomeOrders", orderOptionSpecs},
-    {L"Routes", routeOptionSpecs}, {L"HomeMill", homeMillOptionSpecs}
+    {L"Routes", routeOptionSpecs}, {L"HomeMill", homeMillOptionSpecs}, {L"Patrol", patrolOptionSpecs}
 };
 struct SwitchField {
     const wchar_t* key;

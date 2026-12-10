@@ -128,6 +128,7 @@ enum HitId : int {
     hitQueueAddBtn = 308,
     hitRepeatToggle = 309,
     hitRunQueue = 310,
+    hitQueueMerge = 311,
 
     hitSegRowBase = 4000,
     hitSegPreviewBase = 4500,
@@ -492,7 +493,11 @@ struct WindowState {
         SendDlgItemMessageW(hwnd, routeTypeComboId, CB_SETCURSEL, typeIdx, 0);
 
         for (std::size_t i = 0; i < selectedRoute->points.size(); ++i) {
-            const std::wstring row = formatPointLabel(i, selectedRoute->points[i]);
+            std::wstring row = formatPointLabel(i, selectedRoute->points[i]);
+            if (selectedRoute->isMulti() && selectedRoute->subroutes.size() > 1) {
+                const auto [si, li] = selectedRoute->subrouteOf(i);
+                row = L"S" + std::to_wstring(si + 1) + L"·" + row;
+            }
             SendDlgItemMessageW(hwnd, segListId, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row.c_str()));
         }
         if (!selectedRoute->points.empty()) {
@@ -818,7 +823,12 @@ struct WindowState {
             RouteRequest req;
             req.mode = RouteRequest::Mode::editSegment;
             req.routeKey = selectedRoute->key;
-            req.segmentIndex = selectedRoute->points.size();
+            if (!selectedRoute->subroutes.empty()) {
+                req.subrouteIndex = selectedRoute->subroutes.size() - 1;
+                req.segmentIndex = selectedRoute->subroutes.back().points.size();
+            } else {
+                req.segmentIndex = selectedRoute->points.size();
+            }
             startRouteRequest(std::move(req));
         } else if ((id == redoSegBtnId || id == previewSegBtnId) && code == BN_CLICKED && selectedRoute && !running &&
                    !recording) {
@@ -829,7 +839,9 @@ struct WindowState {
             RouteRequest req;
             req.mode = (id == redoSegBtnId) ? RouteRequest::Mode::editSegment : RouteRequest::Mode::previewSegment;
             req.routeKey = selectedRoute->key;
-            req.segmentIndex = static_cast<std::size_t>(idx);
+            const auto [si, li] = selectedRoute->subrouteOf(static_cast<std::size_t>(idx));
+            req.subrouteIndex = si;
+            req.segmentIndex = li;
             startRouteRequest(std::move(req));
         } else if (id == saveRecBtnId && code == BN_CLICKED && recording) {
             if (activeControl)
@@ -1163,6 +1175,29 @@ struct WindowState {
         case hitRunQueue:
             handleCommand(runQueueBtnId, BN_CLICKED);
             return;
+        case hitQueueMerge: {
+            if (running || recording || queueKeys.size() < 2)
+                return;
+            std::wstring mergedType = kRouteTypeWalk;
+            for (const auto& r : loadedRoutes) {
+                if (r.key == queueKeys[0]) {
+                    mergedType = r.typeId;
+                    break;
+                }
+            }
+            const std::wstring mergedName =
+                std::wstring(i18n::tr(L"合并路线")) + L" (" + std::to_wstring(queueKeys.size()) + L")";
+            Route merged;
+            std::wstring err;
+            if (!store().merge(mergedName, queueKeys, mergedType, catalog(), merged, err)) {
+                setStatus(err);
+                return;
+            }
+            activeTab = 0;
+            reloadAll(merged.key);
+            setStatus(L"已将队列合并为多子路线：" + merged.name);
+            return;
+        }
         default:
             break;
         }
@@ -1715,9 +1750,16 @@ struct WindowState {
                busy ? p.muted : p.ink, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, 255, true);
 
         const wchar_t* ctaLbl = i18n::tr(running ? L"停止" : L"运行队列");
-        const int ctaW = std::clamp(ui::textWidth(fontBold, ctaLbl, true) + px(42), px(128), px(176));
-        drawButtonPill(c, p, hitRunQueue, {totalW - pad - ctaW, dy, totalW - pad, dy + dockH}, ctaLbl, true, running,
-                       !running && queueKeys.empty(), running ? 3 : 2);
+        const int ctaW = std::clamp(ui::textWidth(fontBold, ctaLbl, true) + px(42), px(118), px(164));
+        const RECT ctaRc{totalW - pad - ctaW, dy, totalW - pad, dy + dockH};
+        drawButtonPill(c, p, hitRunQueue, ctaRc, ctaLbl, true, running, !running && queueKeys.empty(), running ? 3 : 2);
+
+        const wchar_t* mergeLbl = i18n::tr(L"合并队列");
+        const int mergeW = std::clamp(ui::textWidth(fontRegular, mergeLbl, true) + px(22), px(74), px(108));
+        if (ctaRc.left - gap - mergeW >= repHit.right + gap) {
+            drawButtonPill(c, p, hitQueueMerge, {ctaRc.left - gap - mergeW, dy, ctaRc.left - gap, dy + dockH},
+                           mergeLbl, false, false, busy || queueKeys.size() < 2, 1);
+        }
     }
 
     void paintDropdownOverlay(ui::Canvas& c, const menu::Palette& p, int totalW, int totalH) {

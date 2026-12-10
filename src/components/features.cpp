@@ -34,12 +34,12 @@ Mask forJob(int job,const TaskOptions& o,CollectionLanguage lang,std::optional<b
     Mask mask=runtime();
     // Frame navigation and the daily/shop indicators live in the vision pack.
     mask |= bit(PackId::vision);
-    if (job == jobs::runRoute) mask |= bit(PackId::maps);
+    if (job == jobs::runRoute || job == jobs::runPatrol) mask |= bit(PackId::maps);
     if (job == jobs::daily) {
         const bool commission = o.daily.multi && o.daily.independent ? plannedCommission.value_or(true) : o.daily.commission;
         // Account login compares normalized names and masked digits without PCRE.
         if (o.daily.multi || commission) mask |= ocr(lang, commission);
-    } else if (job == jobs::commission || job == jobs::runRoute) mask |= ocr(lang, true);
+    } else if (job == jobs::commission || job == jobs::runRoute || job == jobs::runPatrol) mask |= ocr(lang, true);
     else if (job == jobs::homeOrders || job == jobs::homeMill)
         mask |= ocr(lang, false);
     return mask;
@@ -69,7 +69,7 @@ Mask forField(OptionId id,int value,const TaskOptions& o,CollectionLanguage lang
         case OptionId::Jenga:case OptionId::JengaLead:case OptionId::JengaFall:case OptionId::JengaDrift:
         case OptionId::UidBlur:case OptionId::UidAlgorithm:case OptionId::UidInterval:return runtime()|bit(PackId::vision);
         case OptionId::Rhythm:case OptionId::Treasure:return runtime();
-        case OptionId::CharacterLibrary:case OptionId::AccountList:case OptionId::AccountOverrides:case OptionId::RouteManager:return runtime();
+        case OptionId::CharacterLibrary:case OptionId::AccountList:case OptionId::AccountOverrides:case OptionId::RouteManager:case OptionId::PatrolManager:return runtime();
         case OptionId::Language:
             // Automatic detection selects CN or JP; both use the common model.
             if(collection::nameProtectionRequested(o.collection))
@@ -87,19 +87,20 @@ Mask forField(OptionId id,int value,const TaskOptions& o,CollectionLanguage lang
         case TaskGroup::homeOrders:return forJob(jobs::homeOrders,o,lang);
         case TaskGroup::runRoute:return forJob(jobs::runRoute,o,lang);
         case TaskGroup::homeMill:return forJob(jobs::homeMill,o,lang);
+        case TaskGroup::runPatrol:return forJob(jobs::runPatrol,o,lang);
         default:return 0;
     }
 }
 Mask forManagement(int id,CollectionLanguage) {
     switch(id) {
-        case kCharactersRow:case kAccountsRow:case kScheduleRow:case kRoutesRow:case kImportRow:
+        case kCharactersRow:case kAccountsRow:case kScheduleRow:case kRoutesRow:case kPatrolRow:case kWorkshopRow:case kImportRow:
             return runtime();
         default:return 0;
     }
 }
 Mask missingRow(int id,const TaskOptions& options,const PanelCommands& commands) {
     Mask required=0;
-    if(id>=firstDailyId && id<firstDailyId+jobs::homeMill) {
+    if(id>=firstDailyId && id<firstDailyId+jobs::runPatrol) {
         const int job=id-firstDailyId+1;
         if(job==commands.runningOneTime)return 0;
         required=forJob(job,options,commands.componentLanguage);

@@ -48,14 +48,23 @@ function Size-Label([int64]$Bytes) {
 }
 
 function Build-CommitChangelog([string]$CurrentTag) {
+    $parts = @()
+    $curatedPath = Join-Path $PSScriptRoot ("../docs/release_notes/$CurrentTag.md")
+    if (Test-Path -LiteralPath $curatedPath) {
+        $curated = (Get-Content -LiteralPath $curatedPath -Raw -Encoding utf8).Trim()
+        if ($curated) { $parts += $curated }
+    }
     $allTags = @(& git tag -l 'v*' --sort=version:refname 2>$null | Where-Object { $_ -match '^v[0-9]' })
     $idx = [Array]::IndexOf($allTags, $CurrentTag)
     $prevTag = if ($idx -gt 0) { $allTags[$idx - 1] } elseif ($idx -lt 0 -and $allTags.Count -gt 0) { $allTags[-1] } else { '' }
     $range = if ($prevTag) { "$prevTag..$CurrentTag" } else { $CurrentTag }
     $lines = @(& git log --no-merges --format="* %s (%h)" $range 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    if ($lines.Count -eq 0) { return '' }
-    $header = if ($prevTag) { "### 更新日志 / Changelog ($prevTag -> $CurrentTag)" } else { "### 更新日志 / Changelog ($CurrentTag)" }
-    return "$header`n" + ($lines -join "`n") + "`n`n"
+    if ($lines.Count -gt 0) {
+        $header = if ($prevTag) { "### 提交记录 / Commits ($prevTag -> $CurrentTag)" } else { "### 提交记录 / Commits ($CurrentTag)" }
+        $parts += "$header`n" + ($lines -join "`n")
+    }
+    if ($parts.Count -eq 0) { return '' }
+    return ($parts -join "`n`n") + "`n`n"
 }
 
 $directory = Join-Path $env:RUNNER_TEMP ('okap-publish-' + [Guid]::NewGuid())

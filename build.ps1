@@ -72,7 +72,9 @@ $orderPlan = @('src/orders/planner.cpp','src/orders/workflow.cpp')
 $orderFiles = $orderView + $orderPlan + @('src/orders/workshop.cpp','src/orders/screen.cpp','src/orders/channel.cpp','src/orders/task.cpp')
 $mapFiles = @('src/map/catalog.cpp','src/map/labels.cpp','src/map/observation.cpp','src/map/teleport.cpp')
 $routeCoreFiles = @('src/route/store.cpp','src/route/scene_codec.cpp','src/route/kibo_hunt.cpp','src/route/vision_client.cpp','src/route/navigation.cpp','src/route/engine.cpp')
-$routeFiles = $routeCoreFiles + @('src/route/runtime_bridge.cpp','src/route/routes_window.cpp')
+$patrolFiles = @('src/patrol/store.cpp','src/patrol/progress.cpp','src/patrol/scheduler.cpp','src/patrol/patrol_window.cpp')
+$workshopFiles = @('src/workshop/zip_reader.cpp','src/workshop/crypto.cpp','src/workshop/client.cpp','src/workshop/store.cpp','src/workshop/workshop_window.cpp')
+$routeFiles = $routeCoreFiles + $patrolFiles + $workshopFiles + @('src/route/runtime_bridge.cpp','src/route/routes_window.cpp')
 $runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/tray_guide.cpp', 'src/theme_config.cpp',
         'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/key_mapping.cpp', 'src/key_mapping_window.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/account_flyout.cpp','src/schedule/flyout.cpp','src/combat/character_flyout.cpp',
@@ -192,7 +194,7 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
         elseif ($Name -eq 'map_teleport_test') { & $binary (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
         elseif ($Name -eq 'route_store_test') { & $binary (Join-Path $root 'assets/map') }
         elseif ($Name -eq 'route_vision_test') { & $binary (Join-Path $root 'assets/map') (Join-Path $root 'tests/route/fixtures') }
-        elseif ($Name -eq 'route_engine_test' -or $Name -eq 'route_integration_test') { & $binary (Join-Path $root 'assets/map') }
+        elseif ($Name -eq 'route_engine_test' -or $Name -eq 'route_integration_test' -or $Name -eq 'patrol_test' -or $Name -eq 'workshop_test') { & $binary (Join-Path $root 'assets/map') }
         elseif ($Name -eq 'rhythm_test') { & $binary (Join-Path $root 'tests/rhythm/fixtures') }
         elseif ($Name -in @('combat_hud_test','combat_test','character_flyout_test')) { & $binary (Join-Path $root 'tests/combat/fixtures') }
         elseif ($Name -eq 'commission_test') { & $binary (Join-Path $root 'tests/commission/fixtures') }
@@ -257,6 +259,8 @@ try {
         Build-Target 'route_vision_test' ($routeCoreFiles + $mapDataTests + @('src/map/catalog.cpp','src/combat/hud.cpp','src/jenga/vision_module.cpp','tests/route/vision_test.cpp')) @('user32','gdi32','gdiplus')
         Build-Target 'route_engine_test' ($routeCoreFiles + $mapDataTests + @('src/map/catalog.cpp','src/combat/hud.cpp','src/jenga/vision_module.cpp','tests/route/engine_test.cpp')) @('user32','gdi32')
         Build-Target 'route_integration_test' ($runtimeFiles + 'tests/route/integration_test.cpp') @('user32','gdi32','imm32') -RuntimeObjects
+        Build-Target 'patrol_test' ($routeCoreFiles + $dataFiles + $mapDataTests + @('src/map/catalog.cpp','src/combat/hud.cpp','src/jenga/vision_module.cpp','src/patrol/store.cpp','src/patrol/progress.cpp','src/patrol/scheduler.cpp','tests/patrol_test.cpp')) @('user32','gdi32')
+        Build-Target 'workshop_test' ($mapDataTests + $dataFiles + @('src/map/catalog.cpp','src/route/store.cpp','src/patrol/store.cpp','src/workshop/zip_reader.cpp','src/workshop/crypto.cpp','src/workshop/client.cpp','src/workshop/store.cpp','tests/workshop_test.cpp')) @('user32','gdi32')
         Build-Target 'home_harvest_test' ($dailyTests + $frameTests + $runnerFiles + 'tests/home/harvest_test.cpp') @('user32','gdi32','gdiplus')
         Build-Target 'home_mill_test' ($dailyTests + 'tests/home/mill_test.cpp') @('user32','gdi32')
         Build-Target 'orders_planner_test' @('src/orders/planner.cpp','tests/orders/planner_test.cpp') @()

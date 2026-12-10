@@ -13,6 +13,7 @@ public:
     int runningSubtask() const { return session_ ? session_->runningSubtask() : 0; }
     void start(int task);
     void startRoute(route::RouteRequest request);
+    void startPatrol(route::RouteRequest request);
     void notifyRouteControl() { if (session_) session_->notifyRouteControl(); }
     bool isRecordingRoute() const { return session_ && session_->isRecordingRoute(); }
     bool pollBackgroundRouteFinish();

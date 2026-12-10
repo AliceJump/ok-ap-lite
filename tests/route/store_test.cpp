@@ -293,6 +293,35 @@ void testRouteStoreAndPlans(const fs::path& mapsRoot) {
 
     writeUtf8(store.plansFile(), "{broken json");
     check(!store.planNames(names, error), "corrupt plans JSON returns false");
+
+    // Multi-subroute & route merge checks.
+    Route rMulti;
+    check(store.merge(L"合并多子路线", {walkRoute.key, walkRoute.key}, kRouteTypeWalk, catalog, rMulti, error),
+          "merge routes into multi-subroute V3");
+    check(rMulti.isMulti() && rMulti.subroutes.size() == 2 && rMulti.points.size() == 4, "merged 2 subroutes");
+    check(rMulti.subrouteOf(0) == std::pair<std::size_t, std::size_t>(0, 0) &&
+              rMulti.subrouteOf(2) == std::pair<std::size_t, std::size_t>(1, 0),
+          "route subrouteOf mapping");
+    Route renamed;
+    check(store.rename(rMulti, L"合并重命名", catalog, renamed, error) && renamed.name == L"合并重命名",
+          "rename multi route");
+    Route subRenamed;
+    check(store.renameSubroute(renamed, 1, L"第二段子路", catalog, subRenamed, error) &&
+              subRenamed.subroutes[1].name == L"第二段子路",
+          "renameSubroute");
+    Route reordered;
+    check(store.reorderSubroutes(subRenamed, {1, 0}, catalog, reordered, error) &&
+              reordered.subroutes[0].name == L"第二段子路",
+          "reorderSubroutes");
+    Route trimmed;
+    check(store.removeSubroute(reordered, 1, catalog, trimmed, error) && trimmed.subroutes.size() == 1,
+          "removeSubroute");
+    Route imported;
+    check(store.importSubroutes(trimmed, {walkRoute.key}, catalog, imported, error) && imported.subroutes.size() == 2,
+          "importSubroutes");
+    std::vector<Pose> subSeg;
+    check(imported.loadSegment(0, catalog, subSeg, error, 1) && subSeg == altSeg1,
+          "loadSegment from second subroute");
 }
 
 } // namespace

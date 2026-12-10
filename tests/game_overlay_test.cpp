@@ -675,7 +675,7 @@ void testPages(Host& state, HWND panel) {
             "Unified Scheme B 1-tier rotary header geometry or task row height is incorrect");
     click(panel, tab);
     require(state.commands.page == PanelPage::daily && !GetDlgItem(panel, kDialogId) &&
-                GetDlgItem(panel, firstDailyId + 6) && !GetDlgItem(panel, firstDailyId + 7),
+                GetDlgItem(panel, firstDailyId + 7) && !GetDlgItem(panel, firstDailyId + 8),
             "daily category count mismatch");
     click(panel, firstDailyId + 1);
     require(state.commands.runningOneTime == 2 && state.dailyActions == 1 &&
@@ -783,8 +783,8 @@ void testPages(Host& state, HWND panel) {
     state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
     SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_LEFT, 0);
     click(panel, tab);
-    require(state.commands.page == PanelPage::daily && GetDlgItem(panel, firstDailyId + 6) &&
-                !GetDlgItem(panel, firstDailyId + 7),
+    require(state.commands.page == PanelPage::daily && GetDlgItem(panel, firstDailyId + 7) &&
+                !GetDlgItem(panel, firstDailyId + 8),
             "daily page has only user-facing jobs");
     click(panel, tab);
     require(state.commands.page == PanelPage::manage && GetDlgItem(panel, kExportLogsRow) &&

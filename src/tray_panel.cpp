@@ -1986,6 +1986,7 @@ void choose(HWND w, int id) {
             }
             if(!hud.editor)hideTrayPanel();
             const WPARAM manageTarget = spec->id==OptionId::RouteManager ? static_cast<WPARAM>(kRoutesRow)
+                                      : spec->id==OptionId::PatrolManager ? static_cast<WPARAM>(kPatrolRow)
                                       : spec->id==OptionId::KeyMapping ? static_cast<WPARAM>(kKeyMappingRow)
                                       : static_cast<WPARAM>(id);
             PostMessageW(owner,spec->id==OptionId::CharacterLibrary?kOpenCharacters:kManageSettings,manageTarget,0);

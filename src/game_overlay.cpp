@@ -2843,7 +2843,8 @@ struct GameOverlay::View {
             self->invalidate();
             return 0;
         case kHudManageRow:
-            if (static_cast<int>(wp) == kRoutesRow || static_cast<int>(wp) == kKeyMappingRow) {
+            if (static_cast<int>(wp) == kRoutesRow || static_cast<int>(wp) == kKeyMappingRow ||
+                static_cast<int>(wp) == kPatrolRow || static_cast<int>(wp) == kWorkshopRow) {
                 PostMessageW(self->owner, kManageSettings, wp, 0);
                 return 0;
             }

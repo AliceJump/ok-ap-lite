@@ -1,4 +1,5 @@
 #pragma once
+#include "kibo_hunt.h"
 #include "navigation.h"
 #include "store.h"
 #include "../map/catalog.h"
@@ -108,6 +109,7 @@ class RouteHost {
     virtual std::optional<int> bossHealthWidth(const FrameBuffer& frame) = 0;
     virtual bool hasKiboTargetLock(const FrameBuffer& frame) = 0;
     virtual std::optional<bool> detectShinyCnn(const FrameBuffer&) { return std::nullopt; }
+    virtual std::vector<MarkerPoint> detectShinyMarkers(const FrameBuffer&) { return {}; }
 
     virtual bool extractSceneJpeg(const FrameBuffer& frame, std::vector<unsigned char>& outJpeg) = 0;
     virtual std::shared_ptr<void> captureScenery(const FrameBuffer& frame) = 0;
@@ -142,24 +144,28 @@ class RouteEngine {
     RouteResult createRoute(std::wstring_view name, std::wstring_view typeId, const RouteStore& store,
                             RecordingControl& control, Route& outRoute);
     RouteResult editSegment(const Route& route, std::size_t index, const RouteStore& store, RecordingControl& control,
-                            Route& outRoute);
-    RouteResult previewSegment(const Route& route, std::size_t index, RecordingControl& control);
+                            Route& outRoute, std::size_t subroute = 0);
+    RouteResult previewSegment(const Route& route, std::size_t index, RecordingControl& control,
+                               std::size_t subroute = 0);
     RouteResult runRoute(const Route& route, bool retryBlocked = false);
     RouteResult runQueue(const RouteStore& store, const std::vector<std::wstring>& queue, bool repeat,
                          std::wstring_view singleRouteKey = {});
 
-    // Lower-level services used internally and verified directly in simulation tests.
+    // Lower-level services used internally, by PatrolScheduler, and in simulation tests.
     static std::vector<std::wstring> routeChoices(const RouteStore& store, const map::Catalog& catalog);
     void inspectFrame(const FrameBuffer& frame);
     bool setMounted(bool mounted);
     bool followLine(Locator& locator, std::vector<Pose> poses, FlightControl* flight = nullptr,
                     bool afterTransition = false, bool alignDeparture = false, bool stopAtEnd = false,
-                    std::optional<map::XY> dismountAt = std::nullopt);
+                    std::optional<map::XY> dismountAt = std::nullopt, double coastSeconds = 0.48);
+    void faceDeparture(Locator& locator, RecordedLine* line, std::optional<double> direction);
+    map::XY restingPosition(Locator& locator);
     void replayHover(Locator& locator, const std::vector<Pose>& poses);
     void settleFlight(Locator& locator, const Pose& pose, FlightControl& flight);
     void replaySegment(const Route& route, std::size_t index, const std::vector<Pose>& path, Locator* locator = nullptr,
-                       const std::function<bool()>& takeOff = {});
-    void rejoinSegment(const Route& route, std::size_t index, const std::vector<Pose>& path);
+                       const std::function<bool()>& takeOff = {}, std::size_t subroute = 0);
+    void rejoinSegment(const Route& route, std::size_t index, const std::vector<Pose>& path,
+                       std::size_t subroute = 0);
 
     void setShinyInspection(bool enabled);
 
@@ -176,12 +182,10 @@ class RouteEngine {
     void engineSleep(double seconds);
     void pulse(std::uint32_t mask, double seconds);
     void beforeInput();
-    void faceDeparture(Locator& locator, RecordedLine* line, std::optional<double> direction);
     void faceTakeoff(Locator& locator, const std::vector<Pose>& poses);
     bool coastToHover(Locator& locator, const Pose& pose);
     void landed(Locator& locator);
-    map::XY restingPosition(Locator& locator);
-    std::unique_ptr<Locator> positionAt(const Route& route, map::XY origin);
+    std::unique_ptr<Locator> positionAt(int areaId, map::XY origin);
     void joinGroundPath(Locator& locator, map::XY target);
     bool takeOffNearPoint();
     bool takeOffBeyondPoint();
