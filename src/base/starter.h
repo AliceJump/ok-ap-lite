@@ -1,6 +1,5 @@
 #pragma once
 #include "../collection/ocr.h"
-#include "../game_screenshot.h"
 
 namespace lite::base {
 // The four starter tasks have no delegated battle, minigame or one-time session.
@@ -10,7 +9,6 @@ struct IdlePlayback {
     template<class... T> unsigned pendingFrame(T&&...) const { return 25; }
     template<class T> void reset(T&) {}
     void clickPosted(std::uint64_t) {}
-    std::vector<ScreenshotBox> screenshotBoxes() const { return {}; }
 };
 struct IdleJobs {
     int job() const { return 0; }

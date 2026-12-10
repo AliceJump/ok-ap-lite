@@ -2,14 +2,11 @@
 
 #include "runner.h"
 #include "job_numbers.h"
-#include "map/teleport.h"
 #include "orders/task.h"
 #include "../route/runtime_bridge.h"
 #include "claim.h"
 #include "commission.h"
 #include "frame.h"
-#include "diagnostics/tools.h"
-#include "../device/tool_window.h"
 #include "../capture.h"
 
 namespace lite::daily {
@@ -27,8 +24,7 @@ public:
         return round;
     }
     const std::wstring& reportIssue() const { return runner_.reportError(); }
-    const device::InteractionTarget& interactionTarget() const { return interactionTarget_; }
-    Tick advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language, const diagnostics::Options& debug,
+    Tick advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language,
                  const DailyOptions& daily, const CommissionOptions& commission,
                  const ClaimOptions& claim, bool submitNormalOrders, AccountStore& accounts, std::uint64_t now);
     void configureRoute(route::RouteRequest request);
@@ -50,13 +46,9 @@ public:
         activeTime(now);
         missingFrame();
         if(orders_) orders_->suspend();
-        if(teleport_) teleport_->suspend();
         previous_.reset();
         pendingSince_.reset();
         waitingSince_.reset();
-        bands_.hide();
-        childCapture_.reset();
-        interactionTarget_={};
     }
     void missingFrame() { home_.missingFrame(); runner_.missingFrame(); }
     void waitingForCapture(std::uint64_t now) {
@@ -75,14 +67,8 @@ private:
     Commission commission_;
     Claim claim_;
     DailyRunner runner_;
-    std::unique_ptr<diagnostics::Run> diagnostic_;
     std::unique_ptr<orders::Task> orders_;
-    std::unique_ptr<map::Teleport> teleport_;
     std::unique_ptr<route::RouteRunner> routeRunner_;
     std::optional<route::RouteRequest> pendingRoute_;
-    std::unique_ptr<ScreenReader> childCapture_;
-    device::InteractionTarget interactionTarget_;
-    std::optional<std::uint64_t> interactionStarted_;
-    diagnostics::BandOverlay bands_;
 };
 } // namespace lite::daily

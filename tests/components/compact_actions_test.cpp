@@ -23,11 +23,10 @@ void gates() {
     const Mask text=bit(PackId::ocrCore)|bit(PackId::ocrMain)|bit(PackId::ocrRegex);
     for(int id:{kDialogId,kStarId,kPickupId,kSprintId,kComponentsRow,kGeneralRow,kExportLogsRow,kPanelPauseId,kPanelOverlayId})
         check(!row(id),"built-in action has an optional dependency");
-    for(int id:{kCombatId,kMinigameId,kCharactersRow,kAccountsRow,kScheduleRow,kRoutesRow,kImportRow,kTemplateShotRow,kTemplateEditorRow})
+    for(int id:{kCombatId,kMinigameId,kCharactersRow,kAccountsRow,kScheduleRow,kRoutesRow,kImportRow})
         check(row(id)==r,"advanced action is not disabled in an empty installation");
     check(row(firstDailyId)==(r|v) && row(firstDailyId+jobs::commission-1)==(r|v|text),"one-time task dependencies");
     check(row(firstDailyId+jobs::runRoute-1)==(r|v|text|bit(PackId::maps)),"runRoute map dependency");
-    check(row(firstDailyId+jobs::teleport-1)==(r|v|text|bit(PackId::maps)),"teleport map dependency");
     state.runningOneTime=jobs::commission;
     check(!row(firstDailyId+jobs::commission-1),"active one-time task cannot be stopped");
     state.runningOneTime=0;
@@ -40,7 +39,7 @@ void gates() {
     opts.collection.filterNames=true;
     check(row(kPickupId)==(r|text),"old saved advanced collection should not start missing OCR");
     state.installedComponents=r|v|bit(PackId::ocrCore)|bit(PackId::ocrMain)|bit(PackId::ocrRegex);
-    check(!row(kAccountsRow) && !row(kPickupId) && row(firstDailyId+jobs::teleport-1)==bit(PackId::maps),"installed subset");
+    check(!row(kAccountsRow) && !row(kPickupId) && row(firstDailyId+jobs::runRoute-1)==bit(PackId::maps),"installed subset");
     state.componentLanguage=CollectionLanguage::koKR;
     check(row(kPickupId)==bit(PackId::ocrKo) && field(OptionId::Language,0)==0,"auto and Korean use independent models");
     check(missingReason(bit(PackId::ocrKo)).find(package(PackId::ocrKo)->name)!=std::wstring::npos,"missing reason omits component name");
@@ -48,31 +47,19 @@ void gates() {
 
 void executionDependencies() {
     using P=PackId;
-    using M=diagnostics::Method;
     TaskOptions o;
     const auto common=CollectionLanguage::zhCN, korean=CollectionLanguage::koKR;
     const Mask r=bit(P::runtime),v=bit(P::vision),regex=bit(P::ocrRegex),maps=bit(P::maps);
     const Mask cn=bit(P::ocrCore)|bit(P::ocrMain),ko=bit(P::ocrCore)|bit(P::ocrKo);
-    // An active screenshot/band test preempts these configured triggers.
     TaskSwitches armed;armed.pickup=armed.minigame=true;
     o.collection.pickup=o.collection.filterNames=o.minigames.jenga=true;
     check(forExecution(0,armed,o,common)==(r|v|cn|regex),"active trigger requirements");
-    check(!forJob(0,o,common) && !forJob(jobs::teleport+1,o,common),"invalid job claimed package ownership");
-    for(int id:{jobs::screenshot,jobs::bands})
-        check(forExecution(id,armed,o,common)==r,"background trigger would cancel an unrelated diagnostic");
-    for(int id:{jobs::home,jobs::claim,jobs::navigation})
-        check(forExecution(id,armed,o,korean)==(r|v),"regular navigation requires a text/map/locale package");
+    check(!forJob(0,o,common) && !forJob(jobs::runRoute+1,o,common),"invalid job claimed package ownership");
+    for(int id:{jobs::home,jobs::claim})
+        check(forExecution(id,armed,o,korean)==(r|v),"regular navigation requires no text/map/locale package");
     check(forJob(jobs::homeOrders,o,common)==(r|v|cn) &&
-          forJob(jobs::runRoute,o,korean)==(r|v|ko|regex|maps) &&
-          forJob(jobs::teleport,o,korean)==(r|v|ko|regex|maps),
-          "orders, route and map workflows use different text, map and regex resources");
-    for(auto method:{M::post,M::foregroundPost,M::pynput,M::pydirect,M::altClick}) {
-        o.debug.method=method;
-        const bool reads=method!=M::post && method!=M::foregroundPost;
-        const Mask wanted=r|(reads?ko:0u);
-        check(forJob(jobs::interaction,o,korean)==wanted && forField(OptionId::DebugMethod,int(method),o,korean)==wanted,
-              "literal account-switch test should use only the requested OCR model");
-    }
+          forJob(jobs::runRoute,o,korean)==(r|v|ko|regex|maps),
+          "orders and route workflows use different text, map and regex resources");
     o.daily.multi=true;o.daily.independent=o.daily.commission=false;
     check(forJob(jobs::daily,o,korean)==(r|v|ko) && forField(OptionId::DailyMulti,1,o,korean)==(r|v|ko),
           "plain multi-account login incorrectly required regex");

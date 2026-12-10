@@ -382,7 +382,7 @@ struct Archive {
                       t.wSecond);
         meta.members[L"generated_at"] = Value::text(date);
         meta.members[L"note"] =
-            Value::text(L"使用 scripts/restore_log_screenshots.py 可恢复重复图片并按侧车重绘检测框。");
+            Value::text(L"重复的原始截图已去重，可在 duplicates 字段查看对应保留文件与 MD5。");
         meta.members[L"duplicates"] = std::move(duplicates);
         const auto text = files::utf8(daily::json::stringify(meta));
         Item item;

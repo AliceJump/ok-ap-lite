@@ -78,7 +78,7 @@ $dll = Join-Path $out 'okap-vision.dll'
 $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
 $identity = Join-Path $include 'vision_build_id.h'
 $bytes = (Get-Item -LiteralPath $dll).Length
-$define = @('#pragma once', ('#define OKAP_VISION_BUILD_ID L"' + $hash + '"'),
+$define = @('#pragma once',
             ('#define OKAP_VISION_SHA256 "' + $hash + '"'), ('#define OKAP_VISION_BYTES ' + $bytes + 'ULL')) -join [Environment]::NewLine
 if (!(Test-Path -LiteralPath $identity) -or (Get-Content -LiteralPath $identity -Raw).TrimEnd() -ne $define) {
     Set-Content -LiteralPath $identity -Value $define -Encoding ascii

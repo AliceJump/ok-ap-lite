@@ -1,59 +1,11 @@
 source	en	ja	ko	es	zh-TW
 开始执行日常任务	Daily run started	デイリーの一括実行を開始しました	일일 작업을 시작했습니다	Rutina diaria iniciada	開始執行日常任務
-测试输入方式：{0}	Testing input method: {0}	入力方式「{0}」をテストします	입력 방식 테스트: {0}	Probando el método de entrada: {0}	測試輸入方式：{0}
-颜色带检测已开始，覆盖层正在画框	Band detection started. The overlay shows the detected regions.	色帯の検出を開始しました。オーバーレイに検出枠を表示します。	색 띠 감지를 시작했습니다. 오버레이에 감지 영역이 표시됩니다.	Detección de franjas iniciada. La capa muestra las regiones detectadas.	色帶偵測已開始，浮層正在顯示偵測框
-颜色带检测已开始，覆盖层未开启	Band detection started. The overlay is off.	色帯の検出を開始しました。オーバーレイはオフです。	색 띠 감지를 시작했습니다. 오버레이는 꺼져 있습니다.	Detección de franjas iniciada. La capa está desactivada.	色帶偵測已開始，浮層未啟用
-开始导航前往{0}	Navigating to {0}	「{0}」への移動を開始しました	{0} 화면으로 이동합니다	Navegando a {0}	開始前往{0}
 任务已开始	Task started	タスクを開始しました	작업을 시작했습니다	Tarea iniciada	任務已開始
 任务执行失败	Task failed	タスクに失敗しました	작업 실행에 실패했습니다	La tarea ha fallado	任務執行失敗
 所有任务均成功完成	All tasks completed successfully	すべてのタスクが正常に完了しました	모든 작업을 성공적으로 완료했습니다	Todas las tareas se completaron correctamente	所有任務均已成功完成
 任务已完成	Task completed	タスクが完了しました	작업을 완료했습니다	Tarea completada	任務已完成
 第 {0}/{1} 轮完成，成功 {2} 项，失败 {3} 项，跳过 {4} 项	Round {0} of {1} complete. Succeeded: {2}, failed: {3}, skipped: {4}.	全 {1} 回中 {0} 回目が完了しました。成功 {2} 件、失敗 {3} 件、スキップ {4} 件。	전체 {1}회 중 {0}회차 완료. 성공 {2}개, 실패 {3}개, 건너뜀 {4}개.	Ronda {0} de {1} completada. Correctas: {2}, fallidas: {3}, omitidas: {4}.	第 {0}/{1} 輪完成，成功 {2} 項，失敗 {3} 項，略過 {4} 項
 检测到宝箱，进入条带校准阶段	Chest detected. Calibrating the lock bands.	宝箱を検出しました。開錠用の色帯を調整します。	상자를 감지했습니다. 자물쇠의 색 띠를 보정합니다.	Cofre detectado. Calibrando las franjas de la cerradura.	已偵測到寶箱，開始校準色帶
-条带校准完成，共 {0} 条，Y 区间 [{1}]	Calibrated {0} bands. Y ranges: [{1}]	色帯 {0} 本の調整が完了しました。Y 範囲：[{1}]	색 띠 {0}개 보정 완료. Y 범위: [{1}]	Se calibraron {0} franjas. Intervalos de Y: [{1}]	色帶校準完成，共 {0} 條，Y 範圍 [{1}]
 宝箱开锁完成	Chest unlocked	宝箱を開錠しました	상자를 열었습니다	Cofre abierto	寶箱解鎖完成
 宝箱开锁超时	Timed out unlocking the chest	宝箱の開錠がタイムアウトしました	상자 잠금 해제 시간 초과	Se agotó el tiempo para abrir el cofre	寶箱解鎖逾時
 条带校准超时	Band calibration timed out	色帯の調整がタイムアウトしました	색 띠 보정 시간 초과	La calibración de las franjas agotó el tiempo	色帶校準逾時
-模板标注	Template Annotation	テンプレート注釈	템플릿 주석	Anotación de plantillas	範本標註
-标注框	Bounding boxes	注釈枠	주석 상자	Cuadros de anotación	標註框
-模板名称	Template name	テンプレート名	템플릿 이름	Nombre de plantilla	範本名稱
-新增标注	Add annotation	注釈を追加	주석 추가	Añadir anotación	新增標註
-应用标注	Apply annotation	注釈を適用	주석 적용	Aplicar anotación	套用標註
-删除标注	Delete annotation	注釈を削除	주석 삭제	Eliminar anotación	刪除標註
-保存标注	Save annotations	注釈を保存	주석 저장	Guardar anotaciones	儲存標註
-生成 FeatureList.py	Generate FeatureList.py	FeatureList.py を生成	FeatureList.py 생성	Generar FeatureList.py	產生 FeatureList.py
-导出拆分模板	Export cropped templates	切り出したテンプレートを出力	잘라낸 템플릿 내보내기	Exportar plantillas recortadas	匯出裁切範本
-宽	Width	幅	너비	Ancho	寬
-高	Height	高さ	높이	Alto	高
-拖动鼠标画框，滚轮缩放，右键拖动平移。	Drag to draw a box. Scroll to zoom, or right-drag to pan.	ドラッグして枠を描きます。ホイールで拡大・縮小し、右ドラッグで表示位置を移動します。	드래그해 상자를 그리세요. 휠로 확대·축소하고 오른쪽 버튼으로 드래그해 화면을 이동합니다.	Arrastra para dibujar un cuadro. Usa la rueda para ampliar y arrastra con el botón derecho para desplazar la imagen.	拖曳滑鼠畫框，滾輪縮放，按住右鍵拖曳可平移。
-没有原图。可从调试菜单保存模板截图。	No source images yet. Use Template Capture in the debug menu.	元画像がありません。デバッグメニューの「テンプレート撮影」で画像を保存してください。	원본 이미지가 없습니다. 디버그 메뉴에서 ‘템플릿 캡처’로 이미지를 저장하세요.	Aún no hay imágenes originales. Usa Captura de plantilla en el menú de diagnóstico.	尚無原圖。可從除錯選單儲存範本截圖。
-标注框必须位于原图内，宽高须大于零。	The box must be inside the source image and have positive width and height.	枠は元画像の内側に収め、幅と高さを 0 より大きくしてください。	상자는 원본 이미지 안에 있어야 하며 너비와 높이는 0보다 커야 합니다.	El cuadro debe quedar dentro de la imagen original y tener ancho y alto mayores que cero.	標註框必須位於原圖內，且寬度和高度皆須大於零。
-标注已应用，等待保存。	Annotation applied. Save to keep the change.	注釈を適用しました。変更を保存してください。	주석을 적용했습니다. 변경 사항을 저장하세요.	Anotación aplicada. Guarda los cambios.	已套用標註，請儲存變更。
-将当前标注应用到图片吗？	Apply the current annotation to the image?	現在の注釈を画像に適用しますか？	현재 주석을 이미지에 적용할까요?	¿Aplicar la anotación actual a la imagen?	將目前的標註套用至圖片嗎？
-标注已保存。	Annotations saved.	注釈を保存しました。	주석을 저장했습니다.	Anotaciones guardadas.	已儲存標註。
-保存对模板标注的更改吗？	Save changes to the template annotations?	テンプレート注釈の変更を保存しますか？	템플릿 주석의 변경 사항을 저장할까요?	¿Guardar los cambios en las anotaciones de plantillas?	儲存範本標註的變更嗎？
-正在导出模板…	Exporting templates…	テンプレートを出力中…	템플릿 내보내는 중…	Exportando plantillas…	正在匯出範本…
-无法更新模板导出文件，请关闭正在使用这些文件的程序。	Could not update the exported templates. Close any programs using those files.	出力ファイルを更新できません。ファイルを使用中のアプリを閉じてください。	내보낸 템플릿 파일을 갱신할 수 없습니다. 해당 파일을 사용하는 프로그램을 닫으세요.	No se pudieron actualizar los archivos exportados. Cierra los programas que los estén usando.	無法更新匯出的範本檔案，請關閉正在使用這些檔案的程式。
-无法启动模板导出。	Could not start the template export.	テンプレートの出力を開始できません。	템플릿 내보내기를 시작할 수 없습니다.	No se pudo iniciar la exportación de plantillas.	無法開始匯出範本。
-从原图中删除所选标注吗？	Remove the selected annotation from this image?	この画像から選択した注釈を削除しますか？	이 이미지에서 선택한 주석을 삭제할까요?	¿Eliminar la anotación seleccionada de esta imagen?	從原圖刪除所選標註嗎？
-已导出到 assets/templates。	Exported to assets/templates.	assets/templates に出力しました。	assets/templates로 내보냈습니다.	Exportado a assets/templates.	已匯出至 assets/templates。
-模板正在其他窗口中保存，请重试。	Another window is saving templates. Try again.	別のウィンドウでテンプレートを保存中です。もう一度お試しください。	다른 창에서 템플릿을 저장 중입니다. 다시 시도하세요.	Otra ventana está guardando plantillas. Inténtalo de nuevo.	其他視窗正在儲存範本，請重試。
-无法打开模板导出目录。	Could not open the template export folder.	テンプレートの出力フォルダーを開けません。	템플릿 내보내기 폴더를 열 수 없습니다.	No se pudo abrir la carpeta de exportación de plantillas.	無法開啟範本匯出資料夾。
-导出目录中有无法识别的文件，已保留原内容。	The export folder contains unrecognized files. Its contents were preserved.	出力フォルダーに認識できないファイルがあります。元の内容を保持しました。	내보내기 폴더에 알 수 없는 파일이 있어 원래 내용을 보존했습니다.	La carpeta de exportación contiene archivos desconocidos. Se conservó su contenido.	匯出資料夾含有無法辨識的檔案，已保留原有內容。
-无法创建模板导出临时目录。	Could not create a temporary folder for the export.	出力用の一時フォルダーを作成できません。	템플릿을 내보낼 임시 폴더를 만들 수 없습니다.	No se pudo crear la carpeta temporal de exportación.	無法建立範本匯出用的暫存資料夾。
-项目含有无法导出的模板名。	The project contains a template name that cannot be exported.	出力できないテンプレート名がプロジェクトに含まれています。	프로젝트에 내보낼 수 없는 템플릿 이름이 있습니다.	El proyecto contiene un nombre de plantilla que no se puede exportar.	專案含有無法匯出的範本名稱。
-无法读取原始图片。	Could not read the source image.	元画像を読み取れません。	원본 이미지를 읽을 수 없습니다.	No se pudo leer la imagen original.	無法讀取原始圖片。
-一个模板名对应了不同的标注框。	One template name refers to different bounding boxes.	同じテンプレート名が異なる注釈枠に割り当てられています。	하나의 템플릿 이름이 서로 다른 주석 상자에 할당되어 있습니다.	Un mismo nombre de plantilla corresponde a cuadros diferentes.	同一範本名稱對應到不同的標註框。
-模板文件名冲突。	Template filenames conflict.	テンプレートのファイル名が重複しています。	템플릿 파일 이름이 서로 충돌합니다.	Hay un conflicto entre los nombres de archivo de las plantillas.	範本檔名衝突。
-无法写入模板裁图。	Could not write the cropped template image.	切り出したテンプレート画像を書き込めません。	잘라낸 템플릿 이미지를 저장할 수 없습니다.	No se pudo guardar la imagen recortada de la plantilla.	無法寫入裁切的範本圖片。
-无法写入 FeatureList.py。	Could not write FeatureList.py.	FeatureList.py を書き込めません。	FeatureList.py를 쓸 수 없습니다.	No se pudo escribir FeatureList.py.	無法寫入 FeatureList.py。
-COCO 文件已变更，请重新载入后再保存。	The COCO file has changed. Reload it before saving.	COCO ファイルが変更されました。再読み込みしてから保存してください。	COCO 파일이 변경되었습니다. 다시 불러온 뒤 저장하세요.	El archivo COCO ha cambiado. Vuelve a cargarlo antes de guardar.	COCO 檔案已變更，請重新載入後再儲存。
-无法完整恢复导出文件，请检查 assets 中的临时目录。	Could not fully restore the export. Check the temporary folder under assets.	出力ファイルをすべて復元できませんでした。assets 内の一時フォルダーを確認してください。	내보낸 파일을 모두 복구하지 못했습니다. assets 안의 임시 폴더를 확인하세요.	No se pudo restaurar toda la exportación. Revisa la carpeta temporal dentro de assets.	無法完整還原匯出檔案，請檢查 assets 裡的暫存資料夾。
-无法打开模板目录。	Could not open the template folder.	テンプレートフォルダーを開けません。	템플릿 폴더를 열 수 없습니다.	No se pudo abrir la carpeta de plantillas.	無法開啟範本資料夾。
-无法读取 COCO 标注。	Could not read the COCO annotations.	COCO 注釈を読み取れません。	COCO 주석을 읽을 수 없습니다.	No se pudieron leer las anotaciones COCO.	無法讀取 COCO 標註。
-COCO 标注格式有误，请检查文件。	Invalid COCO annotation format. Check the file.	COCO 注釈の形式が正しくありません。ファイルを確認してください。	COCO 주석 형식이 올바르지 않습니다. 파일을 확인하세요.	El formato de las anotaciones COCO no es válido. Revisa el archivo.	COCO 標註格式有誤，請檢查檔案。
-请输入可作为 Python 标识符的 snake_case 模板名。	Enter a snake_case template name that is a valid Python identifier.	Python 識別子として使える snake_case のテンプレート名を入力してください。	Python 식별자로 사용할 수 있는 snake_case 형식의 템플릿 이름을 입력하세요.	Introduce un nombre de plantilla en snake_case que sea un identificador válido de Python.	請輸入可作為 Python 識別碼的 snake_case 範本名稱。
-未找到所选标注。	Selected annotation not found.	選択した注釈が見つかりません。	선택한 주석을 찾을 수 없습니다.	No se encontró la anotación seleccionada.	找不到所選標註。
-模板名已被其他标注使用。	Another annotation already uses this template name.	このテンプレート名は別の注釈が使用しています。	다른 주석에서 이 템플릿 이름을 이미 사용하고 있습니다.	Otra anotación ya usa este nombre de plantilla.	其他標註已使用此範本名稱。
-标注编号已用尽。	No annotation IDs remain available.	割り当て可能な注釈 ID がありません。	사용 가능한 주석 ID를 모두 사용했습니다.	No quedan identificadores de anotación disponibles.	可用的標註編號已用盡。
-无法保存 COCO 标注。	Could not save the COCO annotations.	COCO 注釈を保存できません。	COCO 주석을 저장할 수 없습니다.	No se pudieron guardar las anotaciones COCO.	無法儲存 COCO 標註。

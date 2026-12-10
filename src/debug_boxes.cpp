@@ -22,24 +22,6 @@ COLORREF blendWhite(COLORREF c, float t) {
     return RGB(ch(GetRValue(c)), ch(GetGValue(c)), ch(GetBValue(c)));
 }
 
-void drawCornerBrackets(ui::Canvas& c, float left, float top, float right, float bottom,
-                        float leg, float weight, COLORREF color, unsigned alpha) {
-    const float lx = std::min(leg, (right - left) * 0.4f);
-    const float ly = std::min(leg, (bottom - top) * 0.4f);
-    // Top-left ⌜
-    c.line(left, top + ly, left, top, weight, color, alpha);
-    c.line(left, top, left + lx, top, weight, color, alpha);
-    // Top-right ⌝
-    c.line(right - lx, top, right, top, weight, color, alpha);
-    c.line(right, top, right, top + ly, weight, color, alpha);
-    // Bottom-right ⌟
-    c.line(right, bottom - ly, right, bottom, weight, color, alpha);
-    c.line(right, bottom, right - lx, bottom, weight, color, alpha);
-    // Bottom-left ⌞
-    c.line(left + lx, bottom, left, bottom, weight, color, alpha);
-    c.line(left, bottom, left, bottom - ly, weight, color, alpha);
-}
-
 void drawRotatedBrackets(ui::Canvas& c, float cx, float cy, float radius, float angleRad,
                          float leg, float weight, COLORREF color, unsigned alpha) {
     for (int corner = 0; corner < 4; ++corner) {
@@ -66,7 +48,6 @@ void DebugBoxes::clear() {
         DestroyWindow(window_);
     }
     window_ = nullptr;
-    borders_.clear();
     reticles_.clear();
     skips_.clear();
     bounds_ = {};
@@ -91,39 +72,6 @@ void DebugBoxes::syncTimer() {
     } else {
         KillTimer(window_, kArTimer);
     }
-}
-
-void DebugBoxes::show(HWND owner, const ScreenReader& screen, const std::vector<DebugBox>& boxes) {
-    if (boxes.empty() || !screen.stillCurrent()) {
-        if (borders_.empty()) return;
-        borders_.clear();
-        if (reticles_.empty() && skips_.empty()) clear();
-        else updateWindowAndPaint();
-        return;
-    }
-    std::vector<Border> next;
-    next.reserve(boxes.size());
-    for (const auto& box : boxes) {
-        RECT area = screen.screenRect(box.rect);
-        if (IsRectEmpty(&area)) continue;
-        InflateRect(&area, 2, 2);
-        next.push_back({area, box.color});
-    }
-    if (next.empty()) {
-        borders_.clear();
-        if (reticles_.empty() && skips_.empty()) clear();
-        else updateWindowAndPaint();
-        return;
-    }
-    if (window_ && next.size() == borders_.size() && reticles_.empty() && skips_.empty()) {
-        bool same = true;
-        for (std::size_t i = 0; i < next.size(); ++i)
-            if (!EqualRect(&next[i].area, &borders_[i].area) || next[i].color != borders_[i].color) { same = false; break; }
-        if (same) return;
-    }
-    if (!ensureWindow(owner)) return;
-    borders_.swap(next);
-    updateWindowAndPaint();
 }
 
 void DebugBoxes::pulseLockOn(HWND owner, POINT screenPt, COLORREF color) {
@@ -162,7 +110,7 @@ void DebugBoxes::updateWindowAndPaint() {
         return now < s.start || (now - s.start) >= kSkipMs;
     }), skips_.end());
 
-    if (borders_.empty() && reticles_.empty() && skips_.empty()) {
+    if (reticles_.empty() && skips_.empty()) {
         clear();
         return;
     }
@@ -178,11 +126,6 @@ void DebugBoxes::updateWindowAndPaint() {
         if (!hasBounds) { nextBounds = r; hasBounds = true; }
         else UnionRect(&nextBounds, &nextBounds, &r);
     };
-    for (const auto& b : borders_) {
-        RECT r = b.area;
-        InflateRect(&r, static_cast<int>(std::ceil(4.0f * sc)), static_cast<int>(std::ceil(4.0f * sc)));
-        merge(r);
-    }
     for (const auto& rt : reticles_) {
         merge({rt.pt.x - padRet, rt.pt.y - padRet, rt.pt.x + padRet, rt.pt.y + padRet});
     }
@@ -208,22 +151,7 @@ void DebugBoxes::updateWindowAndPaint() {
     c.setClip({0, 0, w, h});
     c.clear(0);
 
-    // 1. Live detection anchors: subtle corner ticks for large ROI, glowing astral brackets for targets
-    for (const auto& b : borders_) {
-        const float l = static_cast<float>(b.area.left - bounds_.left);
-        const float t = static_cast<float>(b.area.top - bounds_.top);
-        const float r = static_cast<float>(b.area.right - bounds_.left);
-        const float bt = static_cast<float>(b.area.bottom - bounds_.top);
-        const bool isLargeRoi = (r - l) > 140.0f * sc && (bt - t) > 140.0f * sc;
-        if (isLargeRoi) {
-            drawCornerBrackets(c, l, t, r, bt, 10.0f * sc, 1.3f * sc, b.color, 95);
-        } else {
-            drawCornerBrackets(c, l, t, r, bt, 7.5f * sc, 2.8f * sc, b.color, 55);
-            drawCornerBrackets(c, l, t, r, bt, 7.5f * sc, 1.5f * sc, blendWhite(b.color, 0.35f), 235);
-        }
-    }
-
-    // 2. Transient Diegetic Star-Link AR Reticle Bursts (45° -> 0° converging brackets + stardust)
+    // 1. Transient Diegetic Star-Link AR Reticle Bursts (45° -> 0° converging brackets + stardust)
     for (const auto& rt : reticles_) {
         const float e = static_cast<float>(now - rt.start);
         const float lockT = easeOutCubic(clamp01(e / 120.0f));

@@ -62,7 +62,7 @@ Value minigames(Input& input) {
          {OptionId::TreasureStable, OptionId::TreasureTolerance, OptionId::TreasureCalibration,
           OptionId::TreasureDisappear, OptionId::TreasureDisappearTimeout, OptionId::TreasurePresence,
           OptionId::TreasureCompletion, OptionId::TreasureRetries, OptionId::TreasureKeyTimeout,
-          OptionId::TreasureRunTimeout, OptionId::TreasureInterval, OptionId::TreasureDebug}}};
+          OptionId::TreasureRunTimeout, OptionId::TreasureInterval}}};
     for (const auto& game : games) {
         auto key = optionSpec(game.game)->label;
         if (target.at(key) && std::all_of(game.options.begin(), game.options.end(),
@@ -99,32 +99,8 @@ Value minigames(Input& input) {
     return target;
 }
 int choice(OptionId id, const std::wstring& raw) {
-    if (id == OptionId::TeleportPoint) return waypoints::indexOf(raw);
     if (id == OptionId::StartStopKey && raw == L"None")
         return 0;
-    if (id == OptionId::DebugPage) {
-        constexpr const wchar_t* names[]{L"page_main",
-                                         L"page_menu",
-                                         L"page_home",
-                                         L"page_home_building",
-                                         L"page_home_building_crafting_table",
-                                         L"page_home_building_pot",
-                                         L"page_home_restaurant",
-                                         L"page_commission",
-                                         L"page_commission_daily_material",
-                                         L"page_commission_daily_boss",
-                                         L"page_commission_daily_equipment",
-                                         L"page_mail",
-                                         L"page_shop",
-                                         L"page_active",
-                                         L"page_big_month_card",
-                                         L"page_login",
-                                         L"page_home_order"};
-        for (size_t i = 0; i < std::size(names); ++i)
-            if (raw == names[i])
-                return static_cast<int>(i) + 1;
-        return -1;
-    }
     for (const auto& c : optionChoices(id))
         if (raw == c.label)
             return c.value;
@@ -220,15 +196,6 @@ bool collectTasks(Input& input, Value& daily) {
     options(input.task(L"CommissionDailyTask"), commissionOptionSpecs);
     options(input.task(L"ClaimDailyTask"), claimOptionSpecs);
     options(input.task(L"HomeOrderTask"), orderOptionSpecs);
-    options(input.task(L"TestTeleportTask"), diagnosticSpecs, int(OptionId::TeleportPoint), int(OptionId::TeleportPoint));
-    options(input.task(L"TestScreenshotTask"), diagnosticSpecs, int(OptionId::DebugShotDelay),
-            int(OptionId::DebugShotDelay));
-    options(input.task(L"TestInteractionTask"), diagnosticSpecs, int(OptionId::DebugMethod),
-            int(OptionId::DebugMethod));
-    options(input.task(L"TestTreasureBandTask"), diagnosticSpecs, int(OptionId::DebugV),
-            int(OptionId::DebugBandInterval));
-    options(input.task(L"TestUINavigateTask"), diagnosticSpecs, int(OptionId::DebugPage),
-            int(OptionId::DebugSettle));
     // Only settings that have a native counterpart are read. Device paths,
     // launcher actions and notification transports are never imported.
     const auto basic = input.task(L"Basic Options");

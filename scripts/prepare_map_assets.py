@@ -13,7 +13,6 @@ from build_map_references import build as build_reference_banks
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHOICES = ROOT / "src/map_waypoints.inc"
 
 
 def read_maps(source, area_ids):
@@ -42,16 +41,6 @@ def read_maps(source, area_ids):
     if not areas or (area_ids and {a["area_id"] for _, a in areas} != set(area_ids)):
         raise ValueError("The requested maps were not found")
     return areas
-
-
-def choice_source(areas):
-    rows = []
-    for _, area in areas:
-        for point in area["teleports"]:
-            fields = (f"{area['area_id']}/{point['id']}", point["name"], area["name"])
-            literals = ", ".join("L" + json.dumps(f, ensure_ascii=False) for f in fields)
-            rows.append("    {" + literals + "},")
-    return "\n".join(rows) + "\n"
 
 
 def previews(areas, output):
@@ -104,17 +93,12 @@ def main():
     cli.add_argument("--languages", type=Path, help="Directory containing map_ui.json and map_names.json")
     cli.add_argument("--area-ids", nargs="+", type=int, help="Restrict developer previews to these areas")
     cli.add_argument("--verify-overlay", type=Path, help="Write numbered waypoint previews")
-    cli.add_argument("--write-choices", action="store_true", help="Regenerate the native menu labels and stable IDs")
     cli.add_argument("--build", type=Path, help="Stage the maps component with the native DLL from this build")
     args = cli.parse_args()
-    if args.area_ids and (args.write_choices or args.build):
-        cli.error("--area-ids is for previews; menu labels and the runtime pack use the full catalog")
+    if args.area_ids and args.build:
+        cli.error("--area-ids is for previews; the runtime pack uses the full catalog")
     areas = read_maps(args.source, args.area_ids)
-    if args.write_choices:
-        CHOICES.write_text(choice_source(areas), encoding="utf-8")
     if args.build:
-        if CHOICES.read_text("utf-8") != choice_source(areas):
-            cli.error("Map menu differs from its source. Regenerate it with --write-choices.")
         langs = args.languages or args.source / "lang"
         if not langs.is_dir() and not args.languages:
             langs = args.source.parent / "lang"

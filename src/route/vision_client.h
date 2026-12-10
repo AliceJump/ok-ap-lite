@@ -96,7 +96,6 @@ class RouteVision {
     RouteVision& operator=(const RouteVision&) = delete;
 
     bool open();
-    bool open(const std::filesystem::path& dllPath, const std::filesystem::path& mapsRoot);
     void close();
 
     explicit operator bool() const { return loaded_; }
@@ -114,12 +113,10 @@ class RouteVision {
         int width{}, height{};
         std::vector<unsigned char> pixels;
     };
-    bool resolve(HMODULE module);
     const AtlasGray* atlas(int areaId);
 
     VisionModule visionModule_;
     components::Lease mapsLease_;
-    HMODULE explicitModule_{};
     std::filesystem::path mapsRoot_;
     std::map<int, AtlasGray> atlasCache_;
     bool loaded_{};

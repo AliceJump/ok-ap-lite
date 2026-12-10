@@ -557,7 +557,7 @@ struct GameOverlay::View {
     }
     int baseHeight() const {
         const int count = entries.empty()
-            ? static_cast<int>(overlay::pageEntries(page, commands.debug).size())
+            ? static_cast<int>(overlay::pageEntries(page).size())
             : static_cast<int>(entries.size());
         return headHeight + 3 + count * rowHeight + 3 + footerHeight;
     }
@@ -751,7 +751,7 @@ struct GameOverlay::View {
         for (const auto& t : trayTasks) {
             if (taskHasError(t.id)) { out[0] = true; break; }
         }
-        for (int i = 0; i < static_cast<int>(panel::dailyItemCount(commands.debug)); ++i) {
+        for (int i = 0; i < static_cast<int>(std::size(panel::dailyItems)); ++i) {
             if (taskHasError(panel::dailyItems[i].id)) { out[1] = true; break; }
         }
         out[2] = *settingsSaveFailed || !lockKey || !pauseKey;
@@ -1064,7 +1064,7 @@ struct GameOverlay::View {
             return std::clamp(cachedEditorWidth, minW, capW);
         widthGeneration = i18n::generation;
         int w = minW;
-        const auto fallbackEntries = entries.empty() ? overlay::pageEntries(page, commands.debug) : std::vector<overlay::Entry>{};
+        const auto fallbackEntries = entries.empty() ? overlay::pageEntries(page) : std::vector<overlay::Entry>{};
         const auto& refEntries = entries.empty() ? fallbackEntries : entries;
         for (const auto& entry : refEntries) {
             const int margin = 8 + (entry.kind == overlay::Kind::management ? 8 : 22) + (hasOptions(entry) ? 22 : 0);
@@ -1327,11 +1327,11 @@ struct GameOverlay::View {
         highContrast = menu::palette().highContrast;
         if (editing) {
             if (!add(headerLockId, L"锁定浮层") || !add(closeId, L"关闭浮层")) return false;
-            if (!add(overlay::categoryId, L"切换分类") || !selectPage(page, commands.debug, false))
+            if (!add(overlay::categoryId, L"切换分类") || !selectPage(page, false))
                 return false;
             if (!add(pauseId, L"暂停任务") || !add(lockId, L"锁定浮层")) return false;
         } else if (morphSource)
-            entries = overlay::pageEntries(page, commands.debug);
+            entries = overlay::pageEntries(page);
         setFonts(GetDpiForWindow(window));
         setNames();
         for (int i = 0; i < taskCount; ++i) prevTaskOn[i] = tasks.*trayTasks[i].enabled;
@@ -1555,10 +1555,10 @@ struct GameOverlay::View {
             DestroyWindow(w);
         }
     }
-    bool selectPage(PanelPage next, bool debug, bool focus) {
+    bool selectPage(PanelPage next, bool focus) {
         if (static_cast<unsigned>(next) > 2)
             return false;
-        auto replacement = overlay::pageEntries(next, debug);
+        auto replacement = overlay::pageEntries(next);
         std::vector<int> added;
         auto ensure = [&](int id, const wchar_t* name) {
             if (GetDlgItem(window, id))
@@ -1611,7 +1611,7 @@ struct GameOverlay::View {
         hudCrownSparkStart = now;
         hudPageSlideDir = delta;
         const auto next = static_cast<PanelPage>((static_cast<int>(page) + delta + 3) % 3);
-        if (selectPage(next, commands.debug, true)) {
+        if (selectPage(next, true)) {
             syncAnimTimer();
             SendMessageW(owner, kPanelPageChanged, static_cast<WPARAM>(next), 0);
         }
@@ -2841,7 +2841,7 @@ struct GameOverlay::View {
             self->invalidate();
             return 0;
         case kHudManageRow:
-            if (self->editing && self->selectPage(PanelPage::manage, self->commands.debug, false)) {
+            if (self->editing && self->selectPage(PanelPage::manage, false)) {
                 SendMessageW(self->owner, kPanelPageChanged, static_cast<WPARAM>(PanelPage::manage), 0);
                 if (auto* entry = self->entryFor(static_cast<int>(wp)))
                     self->showOptions(*entry, true);
@@ -3113,7 +3113,7 @@ bool GameOverlay::resumeTextEdit(OptionId id) {
         return true;
     const auto group = optionGroup(id);
     if (view_->page != PanelPage::triggers) {
-        if (!view_->selectPage(PanelPage::triggers, view_->commands.debug, false))
+        if (!view_->selectPage(PanelPage::triggers, false))
             return false;
         SendMessageW(view_->owner, kPanelPageChanged, static_cast<WPARAM>(PanelPage::triggers), 0);
     }
@@ -3233,7 +3233,6 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
                v.commands.launchingGame != commands.launchingGame ||
                v.commands.non169Window != commands.non169Window;
     const bool hostPageChanged = commands.page != v.commands.page;
-    const bool debugChanged = commands.debug != v.commands.debug;
     v.commands = commands;
     if (!v.window && static_cast<unsigned>(commands.page) < 3) {
         v.page = commands.page;
@@ -3265,9 +3264,8 @@ void GameOverlay::update(const TaskSwitches& tasks, const TaskOptions& options, 
             v.options.minigames.rhythm != options.minigames.rhythm)
             changed = true;
         v.options = options;
-        if (v.window &&
-            ((hostPageChanged && v.page != commands.page) || (debugChanged && v.page != PanelPage::triggers))) {
-            v.selectPage(hostPageChanged ? commands.page : v.page, commands.debug, false);
+        if (v.window && hostPageChanged && v.page != commands.page) {
+            v.selectPage(commands.page, false);
             changed = true;
         }
     } else {

@@ -89,9 +89,7 @@ void testThresholdPersistence() {
     std::fesetround(previousRounding);
     require(WritePrivateProfileStringW(section, key, L"0.15000000000000000", ini.c_str()) &&
             saveTrayPinned(false) && stored() == L"0.15000000000000000", "explicit default spelling changed");
-    require(WritePrivateProfileStringW(section, key, nullptr, ini.c_str()) &&
-            WritePrivateProfileStringW(section, L"TreasurePresencePpm", L"180125", ini.c_str()) &&
-            loadTaskOptions().get(OptionId::TreasurePresence) == 180125, "legacy PPM fallback lost");
+    require(WritePrivateProfileStringW(section, key, nullptr, ini.c_str()) == TRUE, "clear previous treasure key");
     std::setlocale(LC_NUMERIC,"C");
 }
 void testPreferences() {
@@ -100,21 +98,18 @@ void testPreferences() {
     require(prefs.enabled && !prefs.position.placed(), "first launch should enable the left bar");
     require(!loadTaskSwitches().any() && !loadTrayPinned(), "first launch should disable all tasks and unpin the tray");
     const auto first = loadStarOptions();
-    require(first.requireArc && first.clickLog && first.drawDebug, "first launch Star Link defaults");
+    require(first.requireArc, "first launch Star Link defaults");
     StarOptions options;
     options.cooldownMs = 417;
     require(saveStarOptions(options), "could not save the existing task settings");
     const auto settingsPath = profile.root + L"\\ok-ap-lite\\settings.ini";
-    require(WritePrivateProfileStringW(L"StarLink", L"ClickLog", L"0", settingsPath.c_str()) &&
-                WritePrivateProfileStringW(L"StarLink", L"DebugBoxes", L"0", settingsPath.c_str()) &&
-                WritePrivateProfileStringW(L"Custom", L"Untouched", L"kept", settingsPath.c_str()),
-            "could not stage legacy diagnostic settings");
+    require(WritePrivateProfileStringW(L"Custom", L"Untouched", L"kept", settingsPath.c_str()),
+            "could not stage custom settings");
     const auto migrated = loadAppSettings();
-    require(migrated.options.star.requireArc && !migrated.options.star.clickLog &&
-                !migrated.options.star.drawDebug && migrated.options.star.cooldownMs == 417 &&
+    require(migrated.options.star.requireArc && migrated.options.star.cooldownMs == 417 &&
                 migrated.options.autoRecordGamePath &&
                 saveAppSettings(migrated),
-            "legacy Star Link or auto-record settings were lost");
+            "Star Link or auto-record settings were lost");
     require(WritePrivateProfileStringW(L"General", L"AutoRecordGamePath", L"", settingsPath.c_str()) &&
                 loadTaskOptions().autoRecordGamePath,
             "blank AutoRecordGamePath did not fall back to default true");
@@ -149,9 +144,7 @@ void testPreferences() {
                                                                        {OptionId::TreasurePresence, 180125},
                                                                        {OptionId::DailyCommission, 1},
                                                                        {OptionId::CommissionStage, 8},
-                                                                       {OptionId::ClaimDeleteMail, 0},
-                                                                       {OptionId::DebugMethod, 3},
-                                                                       {OptionId::DebugAspect, 2250}})
+                                                                       {OptionId::ClaimDeleteMail, 0}})
         require(edited.options.set(update.first, update.second), "set numeric/choice option");
     require(saveAppSettings(edited), "save rich UTF-16 options");
     edited.options.set(OptionId::UiLanguage,3);
@@ -167,8 +160,7 @@ void testPreferences() {
             full.gameExecutable == L"D:\\蓝色星原\\AzurPromilia.exe" && full.minigames.jenga &&
             full.minigames.jengaOptions.inputLeadMs == 73 && full.minigames.treasureOptions.stableFrames == 9 &&
             full.get(OptionId::TreasurePresence) == 180125 && full.daily.commission &&
-            full.commission.stage == daily::commissionStages[8].name && !full.claim.deleteReadMail &&
-            full.debug.method == diagnostics::Method::pydirect && full.debug.bandThresholds.minAspect == 2.25,
+            full.commission.stage == daily::commissionStages[8].name && !full.claim.deleteReadMail,
         "typed options failed lossless round trip");
     auto mini = optionsFor(TaskGroup::minigame, full);
     for (const auto& spec : minigameOptionSpecs)
@@ -182,16 +174,14 @@ void testPreferences() {
     auto scoped=full;
     scoped.minigames.treasureOptions.presenceThreshold=defaults.minigames.treasureOptions.presenceThreshold+0.00000001;
     scoped.commission.stage=L"future-custom-stage";
-    scoped.debug.bandThresholds.minArea=defaults.debug.bandThresholds.minArea+1;
+    scoped.daily.commission = false;
     require(groupModified(scoped,TaskGroup::minigame) && resetGroup(scoped,TaskGroup::minigame) &&
                 !groupModified(scoped,TaskGroup::minigame) && !resetGroup(scoped,TaskGroup::minigame) &&
                 scoped.collection.pickupBlacklist==large && scoped.commission.stage==L"future-custom-stage",
             "reset must restore hidden precision, exclude unrelated groups and retain exact text");
     require(resetGroup(scoped,TaskGroup::commission) && scoped.commission.stage==defaults.commission.stage &&
-                scoped.debug.bandThresholds.minArea!=defaults.debug.bandThresholds.minArea &&
-                resetGroup(scoped,TaskGroup::debugBands) && !groupModified(scoped,TaskGroup::debugBands) &&
-                scoped.debug.method==full.debug.method && scoped.daily.commission,
-            "reset scope crossed daily or diagnostic group boundaries");
+                !scoped.daily.commission,
+            "reset scope crossed daily group boundaries");
     scoped.autoStartGame=scoped.exitWhenGameExits=scoped.muteWhenBackground=true;
     scoped.startStopKey=4;
     scoped.systemNotifications=false;
@@ -686,7 +676,7 @@ void testPages(Host& state, HWND panel) {
     click(panel, tab);
     require(state.commands.page == PanelPage::daily && !GetDlgItem(panel, kDialogId) &&
                 GetDlgItem(panel, firstDailyId + 5) && !GetDlgItem(panel, firstDailyId + 6),
-            "daily category or debug gate");
+            "daily category count mismatch");
     click(panel, firstDailyId + 1);
     require(state.commands.runningOneTime == 2 && state.dailyActions == 1 &&
                 SendDlgItemMessageW(panel, firstDailyId + 1, BM_GETCHECK, 0, 0) == BST_CHECKED,
@@ -792,33 +782,14 @@ void testPages(Host& state, HWND panel) {
     state.commands.overlayEditing = false;
     state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
     SendDlgItemMessageW(panel, kPickupId, WM_KEYDOWN, VK_LEFT, 0);
-    state.commands.debug = true;
-    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
     click(panel, tab);
-    require(GetDlgItem(panel, firstDailyId + 10), "debug tools not reachable in debug mode");
-    SendDlgItemMessageW(panel,firstDailyId+10,WM_KEYDOWN,VK_RIGHT,0);
-    require(field(OptionId::TeleportPoint),"teleport option not visible in overlay");
-    click(panel,static_cast<int>(OptionId::TeleportPoint));
-    require(hudField(panel, 1600) && !hudField(panel, 1500), "map groups must precede destinations");
-    click(panel, 1600);
-    click(panel, 1501);
-    require(state.options.debug.teleportPoint==waypoints::destinations[1].key,"overlay chose the wrong waypoint ID");
-    SendDlgItemMessageW(panel, firstDailyId + 8, WM_KEYDOWN, VK_RIGHT, 0);
-    require(field(OptionId::DebugV) && !field(OptionId::DebugBandDuration), "hidden diagnostic fields exposed");
-    state.commands.debug = false;
-    state.overlay.update(state.tasks, state.options, state.paused, true, true, state.commands);
-    require(!GetDlgItem(panel, firstDailyId + 10) && !field(OptionId::DebugV),
-            "debug controls survived leaving debug mode");
+    require(state.commands.page == PanelPage::daily && GetDlgItem(panel, firstDailyId + 5) &&
+                !GetDlgItem(panel, firstDailyId + 6),
+            "daily page has only user-facing jobs");
     click(panel, tab);
-    require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kTemplateEditorRow) && !GetDlgItem(panel,kFullOcrRow),"debug management shown in regular mode");
-    state.commands.debug=true;
-    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
-    click(panel,kTemplateEditorRow);require(state.lastManage==kTemplateEditorRow,"template editor was not routed");
-    click(panel,kTemplateShotRow);require(state.lastManage==kTemplateShotRow,"template capture was not routed");
-    click(panel,kFullOcrRow);require(state.lastManage==kFullOcrRow,"full OCR was not routed");
-    state.commands.debug=false;
-    state.overlay.update(state.tasks,state.options,state.paused,true,true,state.commands);
-    require(!GetDlgItem(panel,kTemplateShotRow) && !GetDlgItem(panel,kTemplateEditorRow) && !GetDlgItem(panel,kFullOcrRow),"stale debug management items");
+    require(state.commands.page == PanelPage::manage && GetDlgItem(panel, kExportLogsRow) &&
+                GetDlgItem(panel, kGeneralRow),
+            "manage page missing user items");
     click(panel, tab);
     require(GetDlgItem(panel, kDialogId) && !field(OptionId::MiningRules), "return to original tasks");
 }
@@ -1088,10 +1059,9 @@ void testDailyStatusAndConfigBootstrap(Host& state, HWND owner, HWND game, const
         CloseHandle(sf);
         std::wstring text(reinterpret_cast<const wchar_t*>(bytes.data() + 2), (bytes.size() - 2) / sizeof(wchar_t));
         for (const auto* key : {L"; SprintIntervalMs=", L"; SwitchIntervalMs=", L"; AfterSwitchDelayMs=",
-                                L"; InputDelayMs=", L"; TreasureDebug=",
+                                L"; InputDelayMs=",
                                 L"; SystemNotifications=", L"; ExitWhenGameExits=", L"; StartStopKey=", L"; TriggerIntervalMs=",
-                                L"; LaunchDX11=", L"; UidAlgorithm=", L"; UidIntervalMs=", L"; OpenReport=",
-                                L"; ScreenshotDelayMs=", L"; NavigateTimeoutMs=", L"; NavigateSettleMs="}) {
+                                L"; LaunchDX11=", L"; UidAlgorithm=", L"; UidIntervalMs=", L"; OpenReport="}) {
             require(text.find(key) != std::wstring::npos, "missing commented config-only parameter in settings.ini");
         }
     }

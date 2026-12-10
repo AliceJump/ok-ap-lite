@@ -89,7 +89,6 @@ void calibrate(Reader& reader, TreasureState& state, std::uint64_t now, const Tr
     }
     const auto rail = treasureCrop(reader.read(treasureRail), treasureRail);
     auto bands = bandsIn(rail, state.detector);
-    if (options.drawDebug) state.debug.bands = bands;
     if (bands.empty()) {
         state.previous.clear();
         state.streak = 0;
@@ -121,9 +120,6 @@ void beginCompletion(TreasureState& state, TreasureEvent event) {
 std::optional<Point> unlock(Reader& reader, TreasureState& state, std::uint64_t now,
                             const TreasureOptions& options) {
     state.pending.reset();
-    state.debug.bands.clear();
-    state.debug.key.reset();
-    state.debug.target.reset();
     if (state.remaining.empty()) {
         beginCompletion(state, TreasureEvent::checkingCompletion);
         return {};
@@ -141,15 +137,10 @@ std::optional<Point> unlock(Reader& reader, TreasureState& state, std::uint64_t 
         return {};
     }
     state.missingKeySince.reset();
-    if (options.drawDebug) {
-        state.debug.key = *key;
-        for (auto i : state.remaining) state.debug.bands.push_back(state.calibrated[i]);
-    }
     const int centerY = key->y + key->h / 2;
     for (auto i : state.remaining) {
         const Rect band = state.calibrated[i];
         if (centerY < band.y || centerY > band.y + band.h) continue;
-        if (options.drawDebug) state.debug.target = band;
         // Re-read the chest icon immediately before issuing a target. The
         // player may close the puzzle between the key scan and the click.
         if (!chestVisible(reader, state).value_or(false)) return {};
@@ -195,12 +186,10 @@ void checkCompletion(Reader& reader, TreasureState& state, std::uint64_t now,
     const Image rail = treasureCrop(reader.read(treasureRail), treasureRail);
     if (!rail) { state.absenceSince.reset(); return; }
     state.remaining.clear();
-    state.debug.bands.clear();
     for (std::size_t i = 0; i < state.calibrated.size(); ++i) {
         const Rect band = state.calibrated[i];
         if (state.detector.presence(treasureCrop(rail, band)) < options.presenceThreshold) continue;
         state.remaining.push_back(i);
-        if (options.drawDebug) state.debug.bands.push_back(band);
     }
     if (!state.remaining.empty()) {
         state.absenceSince.reset();
@@ -221,7 +210,6 @@ void checkCompletion(Reader& reader, TreasureState& state, std::uint64_t now,
 std::optional<Point> treasureStep(Reader& reader, TreasureState& state, std::uint64_t now,
                                   const TreasureOptions& options) {
     state.event = TreasureEvent::none;
-    if (!options.drawDebug) state.debug = {};
     if (state.active() && now - state.started >= options.runTimeoutMs) {
         finish(reader, state, TreasureEvent::timedOut);
         return {};

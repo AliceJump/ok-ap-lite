@@ -31,7 +31,6 @@ void Gameplay::setSession(GameKeys& keys, Session next) {
     if (session_ == Session::rhythm) keys.endRhythm();
     if (session_ == Session::combat || session_ == Session::jenga) releaseAction(keys);
     if (session_ == Session::jenga) drop_.reset();
-    if (session_ == Session::treasure) boxes_.clear();
     session_ = next;
     keys.setExclusive(active());
 }
@@ -43,7 +42,6 @@ void Gameplay::reset(GameKeys& keys) {
     drop_.reset();
     combat_.reset();
     treasure_ = {};
-    boxes_.clear();
     combatAt_ = minigameAt_ = 0;
 }
 
@@ -80,17 +78,7 @@ unsigned Gameplay::pendingFrame(ScreenReader& screen,GameKeys& keys,const TaskOp
     return release ? std::min(delay,release) : delay;
 }
 
-std::vector<ScreenshotBox> Gameplay::screenshotBoxes() const {
-    std::vector<ScreenshotBox> result;
-    if(session_==Session::treasure) {
-        for(auto area:treasure_.debug.bands) result.push_back({area,"treasure_band",0,{255,55,55,255}});
-        if(treasure_.debug.key) result.push_back({*treasure_.debug.key,"treasure_key",0,{45,120,255,255}});
-        if(treasure_.debug.target) result.push_back({*treasure_.debug.target,"treasure_target",0,{40,220,100,255}});
-    }
-    return result;
-}
-
-GameplayStep Gameplay::step(HWND owner, ScreenReader& screen, GameKeys& keys, const TaskSwitches& tasks,
+GameplayStep Gameplay::step(HWND, ScreenReader& screen, GameKeys& keys, const TaskSwitches& tasks,
                             const TaskOptions& options, combat::CharacterLibrary* library, std::uint64_t now,
                             bool rhythmOnly, bool extraCombatSignal) {
     GameplayStep result;
@@ -135,17 +123,9 @@ GameplayStep Gameplay::step(HWND owner, ScreenReader& screen, GameKeys& keys, co
             const auto& settings = games.treasureOptions;
             result.click = treasureStep(screen, treasure_, now, settings);
             result.treasureEvent = treasure_.event;
-            if (treasure_.event == TreasureEvent::calibrated) result.calibratedBands = &treasure_.calibrated;
             setSession(keys, treasure_.active() ? Session::treasure : Session::idle);
             if (treasure_.active()) {
                 delay = settings.intervalMs;
-                if (settings.drawDebug) {
-                    std::vector<DebugBox> boxes;
-                    for (auto rect : treasure_.debug.bands) boxes.push_back({rect, RGB(245,55,55)});
-                    if (treasure_.debug.key) boxes.push_back({*treasure_.debug.key, RGB(45,120,255)});
-                    if (treasure_.debug.target) boxes.push_back({*treasure_.debug.target, RGB(40,220,100)});
-                    boxes_.show(owner, screen, boxes);
-                } else boxes_.clear();
             }
         }
         minigameAt_ = realtime::nowMs() + delay;

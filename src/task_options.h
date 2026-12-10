@@ -1,7 +1,6 @@
 #pragma once
 #include "collection/collection_options.h"
 #include "daily/options.h"
-#include "diagnostics/options.h"
 #include "device/capture_mode.h"
 #include "treasure.h"
 #include "jenga/jenga.h"
@@ -21,8 +20,6 @@ enum class OptionId : int {
     CooldownMs,
     HoldMs,
     AfterMs,
-    ClickLog,
-    StarDebug,
     SprintCharacters = 320,
     SprintInterval,
     SwitchInterval,
@@ -30,7 +27,6 @@ enum class OptionId : int {
     Rhythm = 330,
     InputDelay,
     Treasure,
-    TreasureDebug,
     Jenga,
     JengaLead,
     JengaFall,
@@ -80,23 +76,7 @@ enum class OptionId : int {
     HomeOrderNormal,
     RouteRepeat = 530,
     RouteQueue,
-    RouteManager,
-    DebugShotDelay = 550,
-    DebugMethod,
-    DebugV,
-    DebugS,
-    DebugHeight,
-    DebugWidth,
-    DebugAspect,
-    DebugRejected,
-    DebugOverlay,
-    DebugSaveBands,
-    DebugBandDuration,
-    DebugBandInterval,
-    DebugPage,
-    DebugTimeout,
-    DebugSettle,
-    TeleportPoint
+    RouteManager
 };
 
 enum class TaskGroup {
@@ -110,13 +90,8 @@ enum class TaskGroup {
     daily,
     commission,
     claim,
-    debugScreenshot,
-    debugInteraction,
-    debugBands,
-    debugNavigation,
     homeOrders,
-    runRoute,
-    debugTeleport
+    runRoute
 };
 enum class EditorKind { value, text, choice, command };
 
@@ -147,8 +122,6 @@ inline constexpr OptionSpec starOptionSpecs[] = {
     {OptionId::CooldownMs, L"_点击冷却(秒)", 0, 600000, L"CooldownMs"},
     {OptionId::HoldMs, L"_按下时长(秒)", 0, 600000, L"HoldMs"},
     {OptionId::AfterMs, L"_点击后等待(秒)", 0, 600000, L"AfterMs"},
-    {OptionId::ClickLog, L"记录点击日志", 0, 1, L"ClickLog", L"记录辅助星结识别到的提示与点击。"},
-    {OptionId::StarDebug, L"画调试框", 0, 1, L"DebugBoxes", L"在星结界面标出识别到的射击提示。"},
 };
 
 inline constexpr OptionSpec sprintOptionSpecs[] = {
@@ -169,7 +142,6 @@ inline constexpr OptionSpec minigameOptionSpecs[] = {
     {OptionId::InputDelay, L"输入延迟 (ms)", 0, 150, L"InputDelayMs",
      L"提前发送音游按键，补偿从采集画面到游戏收到输入的延迟。", 1, EditorKind::value, 1, true},
     {OptionId::Treasure, L"宝箱开锁", 0, 1, L"Treasure", L"检测到开锁界面时，在钥匙对准亮色条带时点击。"},
-    {OptionId::TreasureDebug, L"画调试框", 0, 1, L"TreasureDebug", L"在开锁界面标出钥匙和目标条带。", 1, EditorKind::value, 1, true},
     {OptionId::JengaLead, L"_input_lead_ms", 0, 150, L"JengaInputLeadMs"},
     {OptionId::JengaFall, L"_fall_time_ms", 0, maxSettingValue, L"JengaFallTimeMs"},
     {OptionId::JengaDrift, L"_drift_time_ms", 0, maxSettingValue, L"JengaDriftTimeMs"},
@@ -202,7 +174,7 @@ inline constexpr OptionSpec collectionOptionSpecs[]{
     {OptionId::LoggingRules, L"砍树黑名单", 0, 0, L"LoggingBlacklist", ruleHelp, 1, EditorKind::text},
     {OptionId::PickupRules, L"拾取黑名单", 0, 0, L"PickupBlacklist", ruleHelp, 1, EditorKind::text}};
 inline constexpr OptionSpec generalOptionSpecs[]{
-    {OptionId::SystemNotifications,L"系统通知",0,1,L"SystemNotifications",L"在 Windows 通知区显示日常、宝箱和诊断任务的重要结果，遵循系统免打扰设置。",1,EditorKind::value,1,true},
+    {OptionId::SystemNotifications,L"系统通知",0,1,L"SystemNotifications",L"在 Windows 通知区显示日常和宝箱的重要结果，遵循系统免打扰设置。",1,EditorKind::value,1,true},
     {OptionId::AutoStartGame,L"随助手启动游戏",0,1,L"AutoStartGame",L"启动助手时自动打开已选的游戏程序。"},
     {OptionId::ExitWhenGameExits,L"游戏退出时关闭助手",0,1,L"ExitWhenGameExits",L"已连接的游戏退出后关闭助手。",1,EditorKind::value,1,true},
     {OptionId::MuteWhenBackground,L"游戏在后台时静音",0,1,L"MuteWhenBackground",L"游戏切到后台时静音，返回前台后恢复。"},
@@ -252,32 +224,6 @@ inline constexpr OptionSpec routeOptionSpecs[]{
     {OptionId::RouteQueue, L"_路线队列", 0, 0, L"Queue", L"按换行分隔的已保存路线队列。", 1, EditorKind::text, 1, true},
     {OptionId::RouteManager, L"路线管理", 0, 0, L"", L"打开路线管理窗口，录制路线或编辑路线队列与方案。", 1,
      EditorKind::command}};
-inline constexpr OptionSpec diagnosticSpecs[]{
-    {OptionId::TeleportPoint, L"目标传送点", 0, static_cast<int>(std::size(waypoints::destinations)) - 1, L"TeleportPoint",
-     L"按地图选择目的地，传送后核对玩家的位置。", 1, EditorKind::choice},
-    {OptionId::DebugShotDelay, L"截图延迟(秒)", 0, maxSettingValue, L"ScreenshotDelayMs",
-     L"等待后截取当前游戏画面。", 100, EditorKind::value, 1000, true},
-    {OptionId::DebugMethod, L"点击方式", 0, 4, L"InteractionMethod", L"选择交互测试使用的点击方式。", 1,
-     EditorKind::choice},
-    {OptionId::DebugV, L"V 下限", 0, 255, L"MinValue", L"检测条带的最低亮度。"},
-    {OptionId::DebugS, L"S 上限", 0, 255, L"MaxSaturation", L"检测条带的最高饱和度。"},
-    {OptionId::DebugHeight, L"最小高度", 1, 1080, L"MinHeight", L"候选条带需要达到的最小高度。"},
-    {OptionId::DebugWidth, L"最大宽度", 1, 1920, L"MaxWidth", L"候选条带允许的最大宽度。"},
-    {OptionId::DebugAspect, L"最小长宽比", 0, 100000, L"MinAspectMilli", L"候选条带高度与宽度的最小比例。", 100,
-     EditorKind::value, 1000},
-    {OptionId::DebugRejected, L"显示被过滤候选", 0, 1, L"ShowRejected",
-     L"用不同颜色标出没有通过筛选的候选区域。"},
-    {OptionId::DebugOverlay, L"自动开启覆盖层", 0, 1, L"AutoOverlay", L"运行检测时开启标框覆盖层。"},
-    {OptionId::DebugSaveBands, L"结束时保存截图", 0, 1, L"SaveBandImage", L"保存检测到的首个命中画面。"},
-    {OptionId::DebugBandDuration, L"_运行时长(秒)", 0, maxSettingValue, L"BandDurationMs"},
-    {OptionId::DebugBandInterval, L"_检测间隔(秒)", 50, maxSettingValue, L"BandIntervalMs"},
-    {OptionId::DebugPage, L"目标界面", 1, static_cast<int>(daily::Page::count) - 1, L"TargetPage",
-     L"选择要导航前往的游戏界面。", 1, EditorKind::choice},
-    {OptionId::DebugTimeout, L"超时时间(秒)", 0, maxSettingValue, L"NavigateTimeoutMs",
-     L"界面导航的最长等待时间。", 100, EditorKind::value, 1000, true},
-    {OptionId::DebugSettle, L"防抖等待(秒)", 0, maxSettingValue, L"NavigateSettleMs",
-     L"页面切换动作后的等待时间。", 100, EditorKind::value, 1000, true},
-};
 
 struct OptionChoice {
     int value;
@@ -306,13 +252,6 @@ inline constexpr OptionChoice captureChoices[]{{0, L"前台局部采集"},
                                                {2, L"Windows Graphics Capture"},
                                                {3, L"窗口 BitBlt"},
                                                {4, L"窗口完整渲染"}};
-inline constexpr OptionChoice methodChoices[]{
-    {0, L"post"}, {1, L"foreground_post"}, {2, L"pynput"}, {3, L"pydirect"}, {4, L"alt_click"}};
-inline constexpr OptionChoice pageChoices[]{
-    {1, L"主界面"},        {2, L"菜单"},           {3, L"家园"},           {4, L"家园建筑"},
-    {5, L"制造台"},        {6, L"饲养锅"},         {7, L"餐厅"},           {8, L"委托"},
-    {9, L"委托·基础材料"}, {10, L"委托·首领挑战"}, {11, L"委托·武备获取"}, {12, L"邮件"},
-    {13, L"商店"},         {14, L"活跃度"},        {15, L"大月卡"},        {16, L"登录"}, {static_cast<int>(daily::Page::homeOrder), L"家园订单"}};
 inline constexpr auto commissionChoices = [] {
     std::array<OptionChoice, daily::commissionStages.size()> choices{};
     for (std::size_t i = 0; i < choices.size(); ++i) {
@@ -324,16 +263,7 @@ inline constexpr auto commissionChoices = [] {
     }
     return choices;
 }();
-inline constexpr auto teleportChoices = [] {
-    std::array<OptionChoice, std::size(waypoints::destinations)> result{};
-    for (std::size_t i = 0; i < result.size(); ++i) {
-        const auto& point = waypoints::destinations[i];
-        result[i] = {static_cast<int>(i), point.name, point.area};
-    }
-    return result;
-}();
 inline constexpr ChoiceList optionChoices(OptionId id) {
-    if (id == OptionId::TeleportPoint) return {teleportChoices.data(), teleportChoices.size()};
     if(id==OptionId::StartStopKey)return {startStopChoices,std::size(startStopChoices)};
     if(id==OptionId::UiLanguage)return {uiLanguages,std::size(uiLanguages)};
     if(id==OptionId::ThemePack)return {themeChoices,std::size(themeChoices)};
@@ -343,10 +273,6 @@ inline constexpr ChoiceList optionChoices(OptionId id) {
         return {languageChoices, std::size(languageChoices)};
     if (id == OptionId::UidAlgorithm)
         return {blurChoices, std::size(blurChoices)};
-    if (id == OptionId::DebugMethod)
-        return {methodChoices, std::size(methodChoices)};
-    if (id == OptionId::DebugPage)
-        return {pageChoices, std::size(pageChoices)};
     if (id == OptionId::CommissionStage)
         return {commissionChoices.data(), commissionChoices.size()};
     return {};
@@ -415,9 +341,6 @@ inline constexpr const OptionSpec* optionSpec(OptionId id) {
     for (const auto& spec : claimOptionSpecs)
         if (spec.id == id)
             return &spec;
-    for (const auto& spec : diagnosticSpecs)
-        if (spec.id == id)
-            return &spec;
     for (const auto& spec : starOptionSpecs)
         if (spec.id == id)
             return &spec;
@@ -433,7 +356,6 @@ inline constexpr const OptionSpec* optionSpec(OptionId id) {
 struct StarOptions {
     bool green = true, yellow = true, red = true, requireArc = true;
     int minArea = 60, hitFrames = 1, cooldownMs = 350, holdMs = 10, afterMs = 0;
-    bool clickLog = true, drawDebug = true;
 
     int get(OptionId id) const;
     bool set(OptionId id, int value);
@@ -513,14 +435,11 @@ struct TaskOptions {
     daily::ClaimOptions claim;
     bool submitNormalOrders{};
     RouteOptions route;
-    diagnostics::Options debug;
 
     int get(OptionId id) const;
     bool set(OptionId id, int value);
     const wchar_t* choiceLabel(OptionId id) const {
-        const auto index=get(id);
-        if(id==OptionId::TeleportPoint && index<0) return debug.teleportPoint.c_str();
-        return optionChoiceLabel(id,index);
+        return optionChoiceLabel(id, get(id));
     }
     const std::wstring* text(OptionId id) const;
     bool setText(OptionId id, const std::wstring& value);
@@ -533,7 +452,7 @@ bool resetGroup(TaskOptions& options,TaskGroup group);
 // and dependent controls follow the selected gameplay switch.
 constexpr std::size_t optionCapacity() {
     std::size_t result=0;
-    for(auto n:{std::size(generalOptionSpecs),std::size(minigameOptionSpecs),std::size(diagnosticSpecs),
+    for(auto n:{std::size(generalOptionSpecs),std::size(minigameOptionSpecs),
                 std::size(starOptionSpecs),std::size(sprintOptionSpecs),std::size(collectionOptionSpecs),
                 std::size(dailyOptionSpecs),std::size(commissionOptionSpecs),std::size(claimOptionSpecs),
                 std::size(routeOptionSpecs)})
@@ -575,20 +494,7 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
         append(OptionId::RouteRepeat);
         append(OptionId::RouteManager);
     }
-    else if (group == TaskGroup::debugTeleport)
-        append(OptionId::TeleportPoint);
-    else if (group == TaskGroup::debugScreenshot) {
-        if (optionSpec(OptionId::DebugShotDelay)->visibleInMenu()) append(OptionId::DebugShotDelay);
-    } else if (group == TaskGroup::debugInteraction)
-        append(OptionId::DebugMethod);
-    else if (group == TaskGroup::debugBands) {
-        for (const auto& spec : diagnosticSpecs)
-            if (spec.id >= OptionId::DebugV && spec.id <= OptionId::DebugBandInterval && spec.visibleInMenu())
-                append(spec.id);
-    } else if (group == TaskGroup::debugNavigation) {
-        for (OptionId id : {OptionId::DebugPage, OptionId::DebugTimeout, OptionId::DebugSettle})
-            if (optionSpec(id)->visibleInMenu()) append(id);
-    } else if (group == TaskGroup::daily)
+    else if (group == TaskGroup::daily)
         for (const auto& spec : dailyOptionSpecs) {
             if (!spec.visibleInMenu()) continue;
             if (!options.daily.multi &&
@@ -618,8 +524,6 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
             if (!spec.visibleInMenu())
                 continue;
             if (spec.id == OptionId::InputDelay && !options.minigames.rhythm)
-                continue;
-            if (spec.id == OptionId::TreasureDebug && !options.minigames.treasure)
                 continue;
             append(spec.id);
         }

@@ -117,6 +117,19 @@ void testRoutesWindowLifecycle(const fs::path& mapsRoot) {
     HWND wnd = showRoutesWindow(owner, cb, root / L"route", mapsRoot);
     check(wnd && IsWindow(wnd) && routesWindow() == wnd, "showRoutesWindow opened OkApRouteManager");
 
+    // Verify compact DIP dimensions and custom-drawn canvas rendering (no visible legacy LISTBOX/COMBOBOX chrome).
+    RECT wndRc{};
+    check(GetClientRect(wnd, &wndRc), "GetClientRect on OkApRouteManager");
+    const UINT dpi = GetDpiForWindow(wnd) ? GetDpiForWindow(wnd) : 96u;
+    const int widthDip = MulDiv(wndRc.right - wndRc.left, 96, static_cast<int>(dpi));
+    check(widthDip >= 400 && widthDip <= 540, "compact custom-drawn Route Manager width in DIPs");
+    check(!IsWindowVisible(GetDlgItem(wnd, 2002)) && !IsWindowVisible(GetDlgItem(wnd, 2041)),
+          "legacy combobox/listbox chrome stays hidden behind custom ui::Canvas surface");
+    check(SendMessageW(wnd, WM_APP + 71, 102 /*hitTabQueue*/, 0) != 0, "tab pill hit target exposed");
+    check(SendMessageW(wnd, WM_APP + 70, 1, 0) == 1 && SendMessageW(wnd, WM_APP + 71, 309 /*hitRepeatToggle*/, 0) != 0,
+          "switching to queue tab exposes queue dock controls");
+    check(SendMessageW(wnd, WM_APP + 70, 0, 0) == 1, "switching back to routes tab succeeds");
+
     // Verify route combo populated, add to queue, save repeat flag, load plan.
     check(SendDlgItemMessageW(wnd, 2002, CB_GETCOUNT, 0, 0) == 1, "route combo lists 1 route");
     SendMessageW(wnd, WM_COMMAND, MAKEWPARAM(2043, BN_CLICKED), 0); // 加入队列

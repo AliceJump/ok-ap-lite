@@ -1,43 +1,4 @@
 source	en	ja	ko	es	zh-TW
-模板截图	Template Capture	テンプレート撮影	템플릿 캡처	Captura de plantilla	範本截圖
-保存可用于模板标注的游戏原始尺寸截图。	Save a full-resolution game frame for template annotation.	テンプレート注釈用にゲーム画面を原寸で保存します。	템플릿 주석을 위해 게임 화면을 원래 크기로 저장합니다.	Guarda una captura a resolución original para anotar plantillas.	儲存遊戲原始尺寸畫面，供範本標註使用。
-整帧文字识别	Full-Frame OCR	画面全体の OCR	전체 화면 OCR	OCR de pantalla completa	整幅畫面文字辨識
-读取已选游戏的新画面，保存识别文字、置信度和坐标。	Read a fresh game frame and save text, confidence scores and coordinates.	最新のゲーム画面から文字、信頼度、座標を保存します。	최신 게임 화면에서 인식한 문자, 신뢰도와 좌표를 저장합니다.	Lee una imagen nueva del juego y guarda el texto, la confianza y las coordenadas.	擷取所選遊戲的新畫面，儲存辨識文字、信心值與座標。
-正在获取游戏画面	Capturing game frame	ゲーム画面を取得中	게임 화면 캡처 중	Capturando imagen	正在擷取遊戲畫面
-正在保存截图	Saving screenshot	スクリーンショットを保存中	스크린샷 저장 중	Guardando captura	正在儲存截圖
-已取消截图	Capture cancelled	撮影を取り消しました	캡처 취소됨	Captura cancelada	已取消截圖
-截图已保存	Screenshot saved	スクリーンショットを保存しました	스크린샷 저장됨	Captura guardada	已儲存截圖
-游戏已失焦，截图已取消	Capture cancelled after losing game focus	ゲームが非アクティブになり、撮影を取り消しました	게임이 포커스를 잃어 캡처를 취소했습니다	Captura cancelada al perder el foco del juego	遊戲失去焦點，已取消截圖
-截图时游戏窗口已关闭	Game window closed during capture	撮影中にゲームウィンドウが閉じました	캡처 중 게임 창이 닫혔습니다	La ventana del juego se cerró durante la captura	擷取時遊戲視窗已關閉
-未能取得已选游戏的新画面	Could not capture a fresh game frame	最新のゲーム画面を取得できません	새 게임 화면을 캡처할 수 없습니다	No se pudo capturar una imagen nueva	無法取得所選遊戲的新畫面
-截图保存失败	Could not save screenshot	スクリーンショットを保存できません	스크린샷 저장 실패	No se pudo guardar la captura	截圖儲存失敗
-请先连接已选游戏窗口	Connect the selected game first	選択したゲームに接続してください	먼저 선택한 게임에 연결하세요	Conecta primero el juego elegido	請先連線至所選遊戲視窗
-无法创建截图文件名	Could not create screenshot filename	撮影ファイル名を作成できません	스크린샷 파일명 생성 실패	No se pudo crear el nombre de la captura	無法建立截圖檔名
-等待游戏窗口置前	Waiting for game focus	ゲームがアクティブになるまで待機中	게임 창 포커스 대기 중	Esperando el foco del juego	等待遊戲視窗置前
-无法启动截图	Could not start capture	撮影を開始できません	캡처를 시작할 수 없습니다	No se pudo iniciar la captura	無法開始截圖
-已取消	Cancelled	取り消しました	취소됨	Cancelado	已取消
-未找到已选游戏窗口	Game window not found	ゲームウィンドウが見つかりません	게임 창을 찾을 수 없음	No se encontró la ventana del juego	找不到所選遊戲視窗
-游戏失去焦点，已取消此次操作	Game lost focus. Operation cancelled.	ゲームが非アクティブになったため取り消しました。	게임이 포커스를 잃어 작업을 취소했습니다.	El juego perdió el foco. Operación cancelada.	遊戲失去焦點，已取消操作
-当前未取得新的完整游戏画面	Full game frame not ready	新しいゲーム画面をまだ取得できません	새 전체 게임 화면을 가져오지 못했습니다	Aún no hay una captura completa nueva	尚未取得新的完整遊戲畫面
-无法读取游戏窗口画面	Could not read game window	ゲーム画面を読み取れません	게임 화면을 읽을 수 없음	No se pudo leer la ventana del juego	無法讀取遊戲視窗畫面
-正在识别游戏画面	Recognizing text	文字認識中	문자 인식 중	Reconociendo texto	正在辨識遊戲畫面
-无法加载本地 OCR 或完成识别	Local OCR unavailable or recognition failed	ローカル OCR を使用できないか、認識に失敗しました	로컬 OCR을 사용할 수 없거나 인식에 실패했습니다	OCR local no disponible o reconocimiento fallido	無法載入本機 OCR 或完成辨識
-正在保存	Saving	保存中	저장 중	Guardando	正在儲存
-无法创建本地输出目录	Could not create output folder	出力フォルダーを作成できません	출력 폴더를 만들 수 없음	No se pudo crear la carpeta de salida	無法建立本機輸出目錄
-无法写入截图	Could not write screenshot	スクリーンショットを書き込めません	스크린샷을 쓸 수 없음	No se pudo escribir la captura	無法寫入截圖
-无法写入 OCR 文本	Could not write OCR text	OCR テキストを書き込めません	OCR 텍스트를 쓸 수 없음	No se pudo escribir el texto OCR	無法寫入 OCR 文字
-无法发布截图文件	Could not finalize screenshot	スクリーンショットの保存を完了できません	스크린샷 저장을 마칠 수 없음	No se pudo completar la captura	無法完成截圖檔案
-无法发布 OCR 结果	Could not finalize OCR result	OCR 結果の保存を完了できません	OCR 결과 저장을 마칠 수 없음	No se pudo completar el resultado OCR	無法完成 OCR 結果
-模板截图已保存	Template screenshot saved	テンプレート画像を保存しました	템플릿 스크린샷 저장됨	Captura de plantilla guardada	已儲存範本截圖
-无法完成诊断操作	Diagnostic action failed	診断を完了できません	진단 작업 실패	Error en el diagnóstico	無法完成診斷操作
-已有任务控制程序，暂时无法运行全帧 OCR	Stop the active task before running full-frame OCR	実行中のタスクを停止してから画面全体の OCR を行ってください	실행 중인 작업을 중지한 뒤 전체 화면 OCR을 실행하세요	Detén la tarea activa antes de ejecutar el OCR completo	任務正在執行，暫時無法進行整幅畫面 OCR
-请先继续程序，再运行全帧 OCR	Resume the app before running full-frame OCR	再開してから画面全体の OCR を行ってください	프로그램을 재개한 뒤 전체 화면 OCR을 실행하세요	Reanuda la aplicación antes de ejecutar el OCR completo	請先繼續程式，再執行整幅畫面 OCR
-请先安装文字检测引擎和当前语言的识别模型。	Install the OCR engine and the model for this language.	文字認識エンジンと選択言語のモデルをインストールしてください。	OCR 엔진과 현재 언어의 모델을 설치하세요.	Instala el motor de OCR y el modelo del idioma elegido.	請先安裝文字偵測引擎及目前語言的辨識模型。
-无有效的截图来源	No capture source available	有効なキャプチャ元がありません	유효한 캡처 소스 없음	No hay una fuente de captura válida	無有效的截圖來源
-无法定位本地数据目录	Local data folder not found	ローカルデータの場所が見つかりません	로컬 데이터 폴더를 찾을 수 없음	No se encontró la carpeta de datos	無法找到本機資料夾
-正在取得新的游戏画面	Capturing a fresh frame	最新のゲーム画面を取得中	새 게임 화면 캡처 중	Capturando una imagen nueva	正在擷取新的遊戲畫面
-无法启动截图作业	Could not start capture task	撮影タスクを開始できません	캡처 작업을 시작할 수 없음	No se pudo iniciar la tarea de captura	無法啟動截圖工作
-请先连接游戏窗口	Connect the game window first	ゲームウィンドウに接続してください	게임 창에 먼저 연결하세요	Conecta primero la ventana del juego	請先連線至遊戲視窗
 无法显示托盘图标。请在任务栏恢复后重新启动。	Tray icon unavailable. Restart after the taskbar returns.	トレイアイコンを表示できません。タスクバーが戻ったら再起動してください。	트레이 아이콘을 표시할 수 없습니다. 작업 표시줄이 복구되면 다시 시작하세요.	Icono de bandeja no disponible. Reinicia cuando vuelva la barra de tareas.	無法顯示系統匣圖示。請在工作列恢復後重新啟動。
 导出失败：	Export failed: 	出力失敗：	내보내기 실패: 	Error al exportar: 	匯出失敗：
 读取日常计划失败	Could not read schedule	予約を読み取れません	일정을 읽을 수 없음	No se pudo leer el horario	無法讀取日常排程

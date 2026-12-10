@@ -5,15 +5,6 @@
 #include <utility>
 
 namespace lite::route {
-namespace {
-template <class Fn> Fn getSym(HMODULE module, const char* name) {
-    const FARPROC proc = module ? GetProcAddress(module, name) : nullptr;
-    static_assert(sizeof(proc) == sizeof(Fn));
-    Fn fn{};
-    std::memcpy(&fn, &proc, sizeof(fn));
-    return fn;
-}
-} // namespace
 
 SceneMatchHandle::~SceneMatchHandle() { reset(); }
 
@@ -136,25 +127,6 @@ std::optional<map::XY> MinimapLocatorHandle::locate(const Image& frame, int radi
 
 RouteVision::~RouteVision() { close(); }
 
-bool RouteVision::resolve(HMODULE module) {
-    abi_ = getSym<decltype(abi_)>(module, "okap_route_abi");
-    if (!abi_ || abi_() != 1)
-        return false;
-    minimapHeading_ = getSym<decltype(minimapHeading_)>(module, "okap_route_minimap_heading");
-    locatorCreate_ = getSym<decltype(locatorCreate_)>(module, "okap_route_locator_create");
-    locatorDestroy_ = getSym<decltype(locatorDestroy_)>(module, "okap_route_locator_destroy");
-    locatorReset_ = getSym<decltype(locatorReset_)>(module, "okap_route_locator_reset");
-    locatorLocate_ = getSym<decltype(locatorLocate_)>(module, "okap_route_locator_locate");
-    sceneImage_ = getSym<decltype(sceneImage_)>(module, "okap_route_scene_image");
-    sceneryCreate_ = getSym<decltype(sceneryCreate_)>(module, "okap_route_scenery_create");
-    sceneryDestroy_ = getSym<decltype(sceneryDestroy_)>(module, "okap_route_scenery_destroy");
-    sceneryMatch_ = getSym<decltype(sceneryMatch_)>(module, "okap_route_scenery_match");
-    verticalSteps_ = getSym<decltype(verticalSteps_)>(module, "okap_route_match_vertical_steps");
-    matchDestroy_ = getSym<decltype(matchDestroy_)>(module, "okap_route_match_destroy");
-    return minimapHeading_ && locatorCreate_ && locatorDestroy_ && locatorReset_ && locatorLocate_ && sceneImage_ &&
-           sceneryCreate_ && sceneryDestroy_ && sceneryMatch_ && verticalSteps_ && matchDestroy_;
-}
-
 bool RouteVision::open() {
     if (loaded_)
         return true;
@@ -191,28 +163,12 @@ bool RouteVision::open() {
     return true;
 }
 
-bool RouteVision::open(const std::filesystem::path& dllPath, const std::filesystem::path& mapsRoot) {
-    close();
-    mapsRoot_ = mapsRoot;
-    explicitModule_ = LoadLibraryExW(dllPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-    if (!explicitModule_ || !resolve(explicitModule_)) {
-        close();
-        return false;
-    }
-    loaded_ = true;
-    return true;
-}
-
 void RouteVision::close() {
     loaded_ = false;
     atlasCache_.clear();
     mapsRoot_.clear();
     visionModule_.reset();
     mapsLease_ = {};
-    if (explicitModule_) {
-        FreeLibrary(explicitModule_);
-        explicitModule_ = nullptr;
-    }
 }
 
 const RouteVision::AtlasGray* RouteVision::atlas(int areaId) {

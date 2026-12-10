@@ -53,26 +53,8 @@ BindResult ScreenReader::bindForScreenshot(HWND game) {
     const auto result=bindImpl(game,true,true,false);
     return result==BindResult::rhythmOnly?BindResult::ready:result;
 }
-BindResult ScreenReader::bindToolWindow(HWND game,HWND child,bool requireGameForeground) {
-    DWORD parentPid{},childPid{};
-    const DWORD parentThread=GetWindowThreadProcessId(game,&parentPid);
-    wchar_t cls[64]{};
-    if(!parentThread || !isGameWindow(game) || !child || !IsChild(game,child) ||
-       !GetWindowThreadProcessId(child,&childPid) || childPid!=parentPid ||
-       !GetClassNameW(child,cls,64) || wcscmp(cls,L"Qt5152QWindowToolSaveBits") ||
-       (requireGameForeground && GetForegroundWindow()!=game)) {release();return BindResult::unavailable;}
-    // Qt tools are child HWNDs, where a documented rendered-client capture is
-    // generally available even when CreateForWindow supports only the root.
-    setCaptureMode(device::CaptureMode::renderFull);
-    const auto result=bindImpl(child,true,true,true);
-    toolOwner_=game;toolOwnerPid_=parentPid;toolOwnerThread_=parentThread;toolForeground_=requireGameForeground;
-    if(!stillCurrent()){release();return BindResult::unavailable;}
-    if(result==BindResult::rhythmOnly){referenceAspect_=true;return BindResult::ready;}
-    return result;
-}
 BindResult ScreenReader::bindImpl(HWND game,bool allowRhythmOnly,bool preview,bool allowBackground) {
     game_ = nullptr;
-    toolOwner_ = nullptr;
     referenceAspect_ = false;
     frameReady_ = false;
     previewOnly_ = preview;
@@ -120,12 +102,6 @@ bool ScreenReader::stillCurrent() const {
     RECT bounds{};
     POINT origin{};
     DWORD pid{};
-    if(toolOwner_){
-        DWORD ownerPid{};
-        if((toolForeground_ && GetForegroundWindow()!=toolOwner_) || !IsWindowVisible(toolOwner_) || IsIconic(toolOwner_) ||
-           !IsChild(toolOwner_,game_) || GetWindowThreadProcessId(toolOwner_,&ownerPid)!=toolOwnerThread_ ||
-           ownerPid!=toolOwnerPid_ || ownerPid!=pid_)return false;
-    }
     const bool windowPreview = allowBackground_ && backends_.active() != device::CaptureMode::foreground;
     return game_ && (windowPreview || GetForegroundWindow() == game_) && IsWindowVisible(game_) && !IsIconic(game_) &&
         GetWindowThreadProcessId(game_, &pid) == thread_ && pid == pid_ &&
@@ -184,7 +160,7 @@ Image ScreenReader::copy(Rect r, Rect physical) {
         std::int64_t(physical.x) + w > client_.cx || std::int64_t(physical.y) + h > client_.cy ||
         !stillCurrent() || !reserve(r.w, r.h)) return {};
     if (!transfer(r,physical,memory_,pixels_,capacityW_)) return {};
-    if (!previewOnly_ && !toolOwner_) ambient::sampleTile(pixels_, capacityW_, r.w, r.h);
+    if (!previewOnly_) ambient::sampleTile(pixels_, capacityW_, r.w, r.h);
     captureTime_ = backends_.timestampSeconds();
     return {pixels_, capacityW_, r};
 }
@@ -219,7 +195,7 @@ bool ScreenReader::transfer(Rect r,Rect physical,HDC destination,std::uint32_t* 
 }
 
 bool ScreenReader::snapshotPhysical(const Snapshot& save) {
-    const HWND foreground=toolOwner_?toolOwner_:game_;
+    const HWND foreground = game_;
     if (!save || !frameReady_ || GetForegroundWindow()!=foreground || !stillCurrent()) return false;
     // A diagnostic may run in the middle of a recognition step. Preserve
     // the caller's normalized DIB and its existing Image views.
@@ -329,7 +305,6 @@ void ScreenReader::release() {
     memory_ = screen_ = nullptr;
     game_ = nullptr;
     pid_ = thread_ = 0;
-    toolOwner_=nullptr;toolOwnerPid_=toolOwnerThread_=0;
     referenceAspect_ = false;
     frameReady_ = false;
     previewOnly_ = false;

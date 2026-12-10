@@ -115,7 +115,7 @@ $changelogBlock = Build-CommitChangelog $Tag
   * **中文**：预置全部 8 个离线组件（高级任务、路线与刷闪、视觉与地图定位、原生 SIMD 多语种 OCR、正则匹配与多语言包），完整解压到可写目录后双击 `ok-ap-tray.exe` 即可运行。
   * **EN**: All 8 verified `.okpkg` components pre-bundled for offline use (Advanced Runtime, Route & Shiny Kibo Hunt, Vision & Map Navigation, Native SIMD Multilingual OCR, Regex, and UI Locales). Extract to a writable folder and run `ok-ap-tray.exe`.
 
-[版本变更总览 / Full Visual Changelog](https://github.com/{5}/blob/main/CHANGELOG.md) · [源码快照 / Source Tree](https://github.com/{5}/tree/{6}) · [组件清单 / Manifest (`components.json`)]({0}/components.json) · [第三方声明 / Notices]({0}/THIRD_PARTY_NOTICES.zip)
+[历史版本 / Releases](https://github.com/{5}/releases) · [源码快照 / Source Tree](https://github.com/{5}/tree/{6}) · [组件清单 / Manifest (`components.json`)]({0}/components.json) · [第三方声明 / Notices]({0}/THIRD_PARTY_NOTICES.zip)
 '@ -f $base,(Size-Label $starter.Length),$full.Name,(Size-Label $full.Length),(Size-Label $expandedBytes),$repo,$Tag,$changelogBlock |
     Set-Content -Encoding utf8 -LiteralPath $notes
 

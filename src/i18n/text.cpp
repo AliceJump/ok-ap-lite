@@ -77,18 +77,15 @@ BOOL CALLBACK translateForm(HWND w,LPARAM param) {
     wchar_t type[64]{};
     GetClassNameW(w,type,64);
     const bool accounts=!wcscmp(type,L"OkApAccountManager");
-    const bool templates=!wcscmp(type,L"OkApTemplateEditor");
     const bool routes=!wcscmp(type,L"OkApRouteManager");
-    if(!accounts && !templates && !routes && wcscmp(type,L"OkApCharacterLibrary") && wcscmp(type,L"OkApScheduleManager") &&
-       wcscmp(type,L"OkApComponents"))return TRUE;
+    if(!accounts && !routes && wcscmp(type,L"OkApCharacterLibrary") && wcscmp(type,L"OkApScheduleManager"))return TRUE;
     const auto& change=*reinterpret_cast<const Change*>(param);
     reword(w,change);
     for(HWND child=GetWindow(w,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)) {
         GetClassNameW(child,type,64);
         if(!_wcsicmp(type,L"STATIC") || !_wcsicmp(type,L"BUTTON")) reword(child,change);
-        // The template picker contains filenames and the account/route pickers contain user data.
-        // Static type selectors in OkApRouteManager (IDs 2011 and 2022) still translate cleanly.
-        else if(!templates && !_wcsicmp(type,L"COMBOBOX") && (!accounts || GetDlgCtrlID(child)!=905) &&
+        // The account/route pickers contain user data; static type selectors in OkApRouteManager (IDs 2011 and 2022) still translate cleanly.
+        else if(!_wcsicmp(type,L"COMBOBOX") && (!accounts || GetDlgCtrlID(child)!=905) &&
                 (!routes || GetDlgCtrlID(child)==2011 || GetDlgCtrlID(child)==2022))
             rewordChoices(child,change);
     }

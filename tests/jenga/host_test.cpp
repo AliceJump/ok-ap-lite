@@ -2,7 +2,6 @@
 #include "jenga/jenga.h"
 #include "jenga/vision_module.h"
 #include "../device/installed_vision.h"
-#include "vision_build_id.h"
 
 #include <algorithm>
 #include <chrono>

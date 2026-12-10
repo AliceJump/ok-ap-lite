@@ -1,6 +1,6 @@
 #include "map/catalog.h"
 #include "components/catalog.h"
-#include "diagnostics/templates/project.h"
+#include "../fixture_image.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -18,7 +18,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace lite;
 using namespace lite::map;
-using diagnostics::templates::Pixels;
+using lite::test::Pixels;
 void check(bool ok, const char* why) {
     if (!ok)
         throw std::runtime_error(why);
@@ -28,7 +28,7 @@ Image asImage(const Pixels& p) {
 }
 Pixels original(const fs::path& folder, const char* name) {
     Pixels crop;
-    check(diagnostics::templates::readImage(folder / (std::string(name) + ".png"), crop),
+    check(lite::test::readImage(folder / (std::string(name) + ".png"), crop),
           "read lossless upstream map crop");
     check(crop.width == 824 && crop.height == 484, "original map fixture dimensions");
     Pixels out{1920, 1080, std::vector<std::uint32_t>(1920 * 1080)};
@@ -195,7 +195,7 @@ void run(const fs::path& dll, const fs::path& data, const fs::path& fixtures) {
     std::fill(village.bgra.begin(), village.bgra.end(), 0);
     check(plugin.view(plugin.context, &image, 0, &view) == 0, "occluded terrain");
     Pixels city;
-    check(diagnostics::templates::readImage(data / L"101000/reference.jpg", city), "city reference");
+    check(lite::test::readImage(data / L"101000/reference.jpg", city), "city reference");
     // This target has no public live frame. Use actual city terrain clipped at a known camera transform.
     Pixels crop{960, 540, std::vector<std::uint32_t>(960 * 540)};
     for (int y = 0; y < 540; ++y)

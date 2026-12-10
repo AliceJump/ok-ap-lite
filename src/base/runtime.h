@@ -18,7 +18,7 @@ struct Resume {
     UINT message{};
     WPARAM w{};
     LPARAM l{};
-    BOOL paused{}, debug{}, headless{}, exitAfter{};
+    BOOL paused{}, headless{}, exitAfter{};
     HANDLE singleton{}; // same-process handoff; runtime assumes ownership
     BOOL editing{};
     wchar_t feedback[256]{};

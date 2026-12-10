@@ -5,6 +5,7 @@
 #include "tray_panel.h"
 #include "device/runtime_settings.h"
 #include "job_numbers.h"
+#include "components/catalog.h"
 #include <cstdio>
 #include <cwchar>
 #include <filesystem>
@@ -426,36 +427,33 @@ DWORD_PTR commandResult(HWND window,UINT msg,WPARAM w) {
     return result;
 }
 void independentJob(Scenario& c,LiveHosts& hosts,HWND owner,const fs::path& store) {
-    constexpr int vision=1;
+    constexpr int maps=static_cast<int>(lite::components::PackId::maps);
     constexpr UINT status=WM_APP+91; // Public job-status protocol used by a waiting CLI client.
-    Child installer(c.exe,L"--headless --install-component vision --package-dir \""+c.packs.wstring()+L"\"",c.name);
-    check(installer.finish()==0,"install optional image matcher locally");
+    Child installVision(c.exe,L"--headless --install-component vision --package-dir \""+c.packs.wstring()+L"\"",c.name);
+    check(installVision.finish()==0,"install vision dependency for home job");
+    Child installMaps(c.exe,L"--headless --install-component maps --package-dir \""+c.packs.wstring()+L"\"",c.name);
+    check(installMaps.finish()==0,"install idle maps package locally");
     post(owner,lite::kComponentsChanged);
-    fs::path library;
-    for(const auto& entry:fs::recursive_directory_iterator(store/L"vision"))
-        if(entry.path().filename()==L"okap-vision.dll")library=entry.path();
-    check(!library.empty() && onDisk(library),"vision fixture did not install");
-    post(owner,lite::kPanelOption,static_cast<WPARAM>(lite::OptionId::Jenga),1);
-    post(owner,lite::kPanelToggle,lite::kMinigameId);
-    auto root=ownedPane(owner,L"OkApTaskFlyout");
-    for(int i=0;i<3 && !GetDlgItem(root,205);++i)post(GetDlgItem(root,lite::firstPageId),BM_CLICK);
-    check(checked(GetDlgItem(root,205)),"dependent minigame trigger was not selected");
+    fs::path mapFile;
+    for(const auto& entry:fs::recursive_directory_iterator(store/L"maps"))
+        if(entry.is_regular_file() && entry.path().filename().wstring().front()!=L'.'){mapFile=entry.path();break;}
+    check(!mapFile.empty() && onDisk(mapFile),"maps fixture did not install");
     post(owner,lite::kPanelPause); // resume on an isolated desktop with no game to receive input
     check(!FindWindowW(L"UnityWndClass",nullptr),"unexpected game in independent job fixture");
-    const auto serial=commandResult(owner,lite::kRunOneTime,lite::jobs::screenshot);
-    check(serial && commandResult(owner,status,serial)==0 && !Child::moduleLoaded(windowPid(owner),L"okap-vision.dll"),
-          "screenshot job did not start independently of the selected minigame");
-    clickAction(showRuntimeActions(owner,vision),lite::PanelComponentAction::remove,vision);
+    const auto serial=commandResult(owner,lite::kRunOneTime,lite::jobs::home);
+    check(serial && commandResult(owner,status,serial)==0,
+          "home job did not start independently of the idle maps component");
+    clickAction(showRuntimeActions(owner,maps),lite::PanelComponentAction::remove,maps);
     hosts.await([&](HWND fresh){
-        if(onDisk(library))return false;
-        check(fresh==owner,"removing an idle dependency restarted the active screenshot job's host");
-        auto action=currentRuntimeActions(fresh,vision);
-        return action && GetDlgItem(action,actionId(lite::PanelComponentAction::install,vision));
-    },"could not remove inactive vision while screenshot job was waiting for the game");
+        if(onDisk(mapFile))return false;
+        check(fresh==owner,"removing an idle dependency restarted the active home job's host");
+        auto action=currentRuntimeActions(fresh,maps);
+        return action && GetDlgItem(action,actionId(lite::PanelComponentAction::install,maps));
+    },"could not remove inactive maps while home job was waiting for the game");
     check(commandResult(owner,status,serial)==0,"removing an unneeded component invalidated the active job serial");
-    post(owner,lite::kRunOneTime,lite::jobs::screenshot);
+    post(owner,lite::kRunOneTime,lite::jobs::home);
     check(commandResult(owner,status,serial)!=0,"explicit stop did not settle the retained serial");
-    std::puts("Removing the selected minigame's idle image matcher preserved the active screenshot job and serial.");
+    std::puts("Removing an idle maps component preserved the active home job and serial.");
 }
 
 void hotRemoval(Scenario& c, bool advanced) {
@@ -474,7 +472,7 @@ void hotRemoval(Scenario& c, bool advanced) {
         if (f.path().filename() == L"okap-runtime.dll")
             dll = f.path();
     check(!dll.empty() && onDisk(dll), "hot-removal fixture missing the real DLL");
-    Child starter(c.exe,advanced?L"--debug":L"", c.name);
+    Child starter(c.exe, L"", c.name);
     LiveHosts hosts(c);
     auto owner = hosts.await([](HWND) { return true; }, "initial private host");
     check(windowPid(owner) == starter.pi.dwProcessId && !starter.runtimeLoaded(), "unexpected initial runtime");
@@ -523,7 +521,7 @@ void hotRemoval(Scenario& c, bool advanced) {
             // Installing a required package for a selected advanced task schedules another
             // starter-to-executor handoff. Its old menu can briefly show Remove before WM_CLOSE.
             auto actions = currentRuntimeActions(fresh);
-            if(resumesExecutor)return fresh!=beforeInstall && GetPropW(fresh,L"OkAp.NativeJobs") &&
+            if(resumesExecutor)return fresh!=beforeInstall && GetPropW(fresh,L"OkAp.JobProtocol") &&
                     Child::runtimeLoaded(windowPid(fresh)) && actions && GetDlgItem(actions,actionId(lite::PanelComponentAction::remove));
             return actions && GetDlgItem(actions, actionId(lite::PanelComponentAction::remove));
         },
@@ -579,6 +577,8 @@ void cancelForwardedJob(Scenario& c) {
           SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",store.c_str()),"private CLI cancellation profile");
     Child installer(c.exe,L"--headless --install-component runtime --package-dir \""+c.packs.wstring()+L"\"",c.name);
     check(installer.finish()==0,"install the runtime for a forwarded CLI job");
+    Child installVision(c.exe,L"--headless --install-component vision --package-dir \""+c.packs.wstring()+L"\"",c.name);
+    check(installVision.finish()==0,"install the vision component for a forwarded CLI job");
     fs::path library;
     for(const auto& entry:fs::recursive_directory_iterator(store/L"runtime"))
         if(entry.path().filename()==L"okap-runtime.dll")library=entry.path();
@@ -596,7 +596,7 @@ void cancelForwardedJob(Scenario& c) {
 
     // This is the public CLI. Do not issue a Run message from the test: the
     // client must obtain a serial from the existing tray and wait on that host.
-    Child cli(c.exe,L"--headless -t 7",c.name);
+    Child cli(c.exe,L"--headless -t 2",c.name);
     DWORD_PTR serial{};
     auto running=hosts.await([&](HWND w) {
         if(windowPid(w)!=tray.pi.dwProcessId || !Child::runtimeLoaded(tray.pi.dwProcessId))return false;
@@ -604,7 +604,7 @@ void cancelForwardedJob(Scenario& c) {
         // to identify the serial the client is waiting on, without scheduling work.
         for(DWORD_PTR n=1;n<=4;++n)if(commandResult(w,statusMessage,n)==0){serial=n;return true;}
         return false;
-    },"CLI failed to start a waiting task 7 on the original tray PID");
+    },"CLI failed to start a waiting task 2 on the original tray PID");
     const auto basic=static_cast<WPARAM>(-static_cast<INT_PTR>(lite::kStarId));
     check(cli.pi.dwProcessId!=tray.pi.dwProcessId && serial &&
           WaitForSingleObject(cli.pi.hProcess,200)==WAIT_TIMEOUT && commandResult(running,statusMessage,serial)==0 &&
@@ -636,7 +636,7 @@ void cancelForwardedJob(Scenario& c) {
           !Child::runtimeLoaded(windowPid(fresh)) && !FindWindowW(L"UnityWndClass",nullptr),
           "installing the runtime replayed a cancelled job without an explicit start");
     checkNativeState(fresh,initialPause);
-    std::printf("Forwarded --headless -t 7: serial %llu, CLI exit %lu; tray %lu -> %lu; no job replay after reinstall.\n",
+    std::printf("Forwarded --headless -t 2: serial %llu, CLI exit %lu; tray %lu -> %lu; no job replay after reinstall.\n",
                 static_cast<unsigned long long>(serial),result,tray.pi.dwProcessId,windowPid(fresh));
     check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.profile.c_str()) &&
           SetEnvironmentVariableW(L"OKAP_COMPONENT_HOME",c.store.c_str()),"restore original isolated profile");

@@ -12,8 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src"
 VISION_SOURCES = {"daily/vision_plugin.cpp", "daily/uid_plugin.cpp"}
-STARTER_EXCLUDES = {"gameplay.cpp", "diagnostics/tools.cpp", "diagnostics/band_overlay.cpp",
-                    "diagnostics/manual_analysis.cpp", "management/provider.cpp", "diagnostics/template_editor.cpp", "diagnostics/interaction.cpp",
+STARTER_EXCLUDES = {"gameplay.cpp", "management/provider.cpp",
                     "collection/ocr.cpp", "collection/ocr_model.cpp", "collection/ocr_boxes.cpp",
                     "jenga/jenga.cpp", "jenga/hud.cpp", "uid_overlay.cpp", "uid_patch.cpp"}
 
@@ -26,7 +25,7 @@ def sources(starter, build_dir):
         if relative in VISION_SOURCES or relative.startswith("jenga/vision/"):
             continue
         if starter:
-            if relative in STARTER_EXCLUDES or relative.startswith(("combat/", "schedule/", "import/", "notifications/", "diagnostics/templates/", "orders/", "map/", "route/", "rhythm", "treasure")):
+            if relative in STARTER_EXCLUDES or relative.startswith(("combat/", "schedule/", "import/", "notifications/", "orders/", "map/", "route/", "rhythm", "treasure")):
                 continue
             if relative.startswith("daily/") and relative != "daily/json.cpp":
                 continue

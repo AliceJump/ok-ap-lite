@@ -7,9 +7,6 @@ source	en	ja	ko	es	zh-TW
 识别橙红色的低概率可射击提示。三种颜色全关时，会检测全部颜色。	Detect orange-red firing cues with a low chance of success. Turning off all three colors enables every color.	射撃成功率の低い朱色の合図を検出します。3色ともオフにすると、すべての色を検出します。	적중 확률이 낮은 주홍색 사격 신호를 감지합니다. 세 색상을 모두 끄면 모든 색상을 감지합니다.	Detecta señales rojizas con baja probabilidad de acierto. Si desactivas los tres colores, se detectarán todos.	辨識橙紅色的低機率可射擊提示。三種顏色全關時，會偵測全部顏色。
 要求环形	Require a ring	リング形状を必須にする	고리 모양만 감지	Exigir forma de anillo	要求環形
 识别彩色圆环或弧形光效。关闭后可匹配实心色块。	Detect colored rings or arcs. Turn this off to also accept solid patches of color.	色付きのリングや円弧を検出します。オフにすると塗りつぶされた色の領域も対象になります。	색이 있는 고리나 호를 감지합니다. 끄면 내부가 채워진 색 영역도 인식합니다.	Detecta anillos o arcos de color. Desactívalo para aceptar también áreas de color sólido.	辨識彩色圓環或弧形光效。關閉後可匹配實心色塊。
-记录点击日志	Log clicks	クリックを記録	클릭 기록	Registrar clics	記錄點選記錄
-记录辅助星结识别到的提示与点击。	Record the firing cues and clicks from Star Link Assist.	星結アシストが検出した射撃の合図とクリックを記録します。	성결 보조에서 감지한 신호와 클릭을 기록합니다.	Registra las señales detectadas y los clics de la asistencia de Vínculo Estelar.	記錄輔助星結辨識到的提示與點選。
-在星结界面标出识别到的射击提示。	Mark detected firing cues on the Star Link screen.	星結画面に検出した射撃の合図を表示します。	성결 화면에 감지한 사격 신호를 표시합니다.	Marca las señales de disparo detectadas en la pantalla de Vínculo Estelar.	在星結介面標出辨識到的射擊提示。
 Shift 连按间隔 (ms)	Shift repeat interval (ms)	Shift 連打間隔 (ms)	Shift 반복 간격(ms)	Intervalo de Shift (ms)	Shift 連按間隔 (ms)
 连续两次冲刺按键的目标间隔（毫秒）。	Target time between consecutive sprint key presses, in milliseconds.	連続するダッシュ入力の間隔をミリ秒で指定します。	연속 질주 입력 사이의 목표 간격을 밀리초로 지정합니다.	Tiempo deseado entre dos pulsaciones de esprint, en milisegundos.	連續兩次衝刺按鍵的目標間隔（毫秒）。
 切换角色间隔 (ms)	Character switch interval (ms)	キャラクター交代間隔 (ms)	캐릭터 교체 간격(ms)	Intervalo de cambio de personaje (ms)	切換角色間隔 (ms)
@@ -18,7 +15,6 @@ Shift 连按间隔 (ms)	Shift repeat interval (ms)	Shift 連打間隔 (ms)	Shift
 识别音游轨道，按蓝、红、紫色音符自动敲击或长按 A、D。	Read the rhythm track and tap or hold A and D for blue, red and purple notes.	譜面の青・赤・紫のノーツに合わせて A・D を押すか長押しします。	리듬 트랙의 파란색, 빨간색, 보라색 노트에 맞춰 A와 D를 누르거나 길게 누릅니다.	Lee la pista y pulsa o mantén pulsadas A y D según las notas azules, rojas y moradas.	辨識音遊軌道，按藍、紅、紫色音符自動敲擊或長按 A、D。
 提前发送音游按键，补偿从采集画面到游戏收到输入的延迟。	Send rhythm inputs early to compensate for capture and input latency.	画面取得から入力が届くまでの遅れを補うため、キーを少し早めに押します。	화면 캡처부터 게임이 입력을 받을 때까지의 지연을 보정하도록 일찍 입력합니다.	Adelanta las pulsaciones para compensar el retardo entre la captura y la entrada en el juego.	提前傳送音遊按鍵，補償從採集畫面到遊戲收到輸入的延遲。
 检测到开锁界面时，在钥匙对准亮色条带时点击。	On the lock screen, click when the key lines up with a bright band.	開錠画面で、鍵が明るい帯に重なったらクリックします。	잠금 해제 화면에서 열쇠가 밝은 띠와 일치할 때 클릭합니다.	En la pantalla de la cerradura, haz clic cuando la llave se alinee con una banda clara.	偵測到開鎖介面時，在鑰匙對準亮色條帶時點選。
-在开锁界面标出钥匙和目标条带。	Mark the key and target bands on the lock screen.	開錠画面に鍵と目標の帯を表示します。	잠금 해제 화면에 열쇠와 목표 띠를 표시합니다.	Marca la llave y las bandas objetivo en la pantalla de la cerradura.	在開鎖介面標出鑰匙和目標條帶。
 采集队伍头像，为识别到的角色绑定战斗策略。	Capture party portraits and link each recognized character to a combat strategy.	パーティーの顔アイコンを取得し、認識したキャラクターに戦闘戦略を割り当てます。	파티 초상화를 캡처해 인식한 캐릭터에 전투 전략을 연결합니다.	Captura los retratos del equipo y asigna una estrategia de combate a cada personaje reconocido.	採集隊伍頭像，為辨識到的角色繫結戰鬥策略。
 设置名称规则需要文字识别和正则组件。用换行、逗号或顿号分隔。匹配规则或名称识别不清时会跳过当前目标。	Name rules require the OCR and regular-expression components. Separate rules with commas or line breaks. Matching or unreadable targets are skipped.	名前のルールには文字認識と正規表現のコンポーネントが必要です。改行、コンマ、読点で区切ります。該当する対象や名前を読み取れない対象はスキップします。	이름 규칙에는 문자 인식 및 정규식 구성 요소가 필요합니다. 줄바꿈이나 쉼표로 구분합니다. 규칙과 일치하거나 이름을 읽을 수 없는 대상은 건너뜁니다.	Las reglas por nombre requieren los componentes de OCR y expresiones regulares. Sepáralas con comas o saltos de línea. Se omiten los objetivos que coincidan o cuyo nombre no se pueda leer.	設定名稱規則需要文字辨識和正規表示式元件。用換行、逗號或頓號分隔。匹配規則或名稱辨識不清時會跳過當前目標。
 高级名称过滤	Advanced name filter	名前の詳細フィルター	고급 이름 필터	Filtro avanzado por nombre	高階名稱過濾
@@ -62,32 +58,6 @@ Shift 连按间隔 (ms)	Shift repeat interval (ms)	Shift 連打間隔 (ms)	Shift
 关闭时由助手战斗，通关后开启游戏内自动战斗领取奖励。	When this is off, the assistant fights the stage, then enables in-game auto combat to claim its rewards.	オフの場合はアシスタントが戦闘し、クリア後にゲーム内自動戦闘を有効にして報酬を受け取ります。	끄면 도우미가 전투를 진행하고 클리어 후 게임 내 자동 전투를 켜서 보상을 수령합니다.	Si se desactiva, el asistente combate y, tras superar la fase, activa el combate automático del juego para recoger las recompensas.	關閉時由助手戰鬥，通關後開啟遊戲內自動戰鬥領取獎勵。
 删除已读邮件	Delete read mail	既読メールを削除	읽은 우편 삭제	Eliminar correo leído	刪除已讀郵件
 领取邮件奖励后清理已读邮件。	Clear read messages after claiming mail rewards.	メールの報酬を受け取った後、既読メールを削除します。	우편 보상을 받은 후 읽은 우편을 삭제합니다.	Elimina los mensajes leídos después de recoger sus recompensas.	領取郵件獎勵後清理已讀郵件。
-截图延迟(秒)	Screenshot delay (s)	撮影までの待機時間 (秒)	스크린샷 지연(초)	Retardo de captura (s)	截圖延遲(秒)
-等待后截取当前游戏画面。	Wait before capturing the current game screen.	指定時間待ってからゲーム画面を撮影します。	지정한 시간만큼 기다린 후 게임 화면을 캡처합니다.	Espera el tiempo indicado antes de capturar la pantalla del juego.	等待後擷取當前遊戲畫面。
-点击方式	Click method	クリック方式	클릭 방식	Método de clic	點選方式
-选择交互测试使用的点击方式。	Choose how the interaction test sends a click.	操作テストで使うクリック方式を選択します。	상호작용 테스트에서 사용할 클릭 방식을 선택합니다.	Elige cómo se enviará el clic durante la prueba de interacción.	選擇互動測試使用的點選方式。
-V 下限	Minimum V	V の下限	V 최솟값	V mínimo	V 下限
-检测条带的最低亮度。	Minimum brightness for a detected band.	帯を検出するための明度の下限です。	띠를 감지할 최소 밝기입니다.	Brillo mínimo para detectar una banda.	偵測條帶的最低亮度。
-S 上限	Maximum S	S の上限	S 최댓값	S máximo	S 上限
-检测条带的最高饱和度。	Maximum saturation for a detected band.	帯を検出するための彩度の上限です。	띠를 감지할 최대 채도입니다.	Saturación máxima para detectar una banda.	偵測條帶的最高飽和度。
-最小高度	Minimum height	高さの下限	최소 높이	Altura mínima	最小高度
-候选条带需要达到的最小高度。	Minimum height for a candidate band.	候補となる帯の高さの下限です。	후보 띠의 최소 높이입니다.	Altura mínima de una banda candidata.	候選條帶需要達到的最小高度。
-最大宽度	Maximum width	幅の上限	최대 너비	Anchura máxima	最大寬度
-候选条带允许的最大宽度。	Maximum width for a candidate band.	候補となる帯の幅の上限です。	후보 띠의 최대 너비입니다.	Anchura máxima de una banda candidata.	候選條帶允許的最大寬度。
-最小长宽比	Minimum aspect ratio	縦横比の下限	최소 종횡비	Proporción mínima	最小長寬比
-候选条带高度与宽度的最小比例。	Minimum height-to-width ratio for a candidate band.	候補となる帯の、高さを幅で割った最小値です。	후보 띠의 높이를 너비로 나눈 값의 하한입니다.	Valor mínimo de la altura dividida por la anchura de la banda.	候選條帶高度與寬度的最小比例。
-显示被过滤候选	Show rejected candidates	除外された候補を表示	제외된 후보 표시	Mostrar candidatos descartados	顯示被過濾候選
-用不同颜色标出没有通过筛选的候选区域。	Highlight rejected regions in a different color.	条件に合わなかった領域を別の色で表示します。	조건에 맞지 않은 영역을 다른 색으로 표시합니다.	Marca con otro color las áreas que no superaron el filtro.	用不同顏色標出沒有透過篩選的候選區域。
-自动开启覆盖层	Enable overlay automatically	オーバーレイを自動で有効化	오버레이 자동 활성화	Activar la superposición automáticamente	自動開啟覆蓋層
-运行检测时开启标框覆盖层。	Show the bounding-box overlay during detection.	検出中は枠を表示するオーバーレイを有効にします。	감지 중 테두리를 표시하는 오버레이를 켭니다.	Muestra los recuadros de detección en la superposición.	執行偵測時開啟標框覆蓋層。
-结束时保存截图	Save a screenshot at the end	終了時にスクリーンショットを保存	종료 시 스크린샷 저장	Guardar captura al finalizar	結束時儲存截圖
-保存检测到的首个命中画面。	Save the first frame with a detected match.	最初に対象を検出した画面を保存します。	조건에 처음 맞은 화면을 저장합니다.	Guarda la primera imagen en la que se detecte una coincidencia.	儲存偵測到的首個命中畫面。
-目标界面	Target screen	移動先の画面	대상 화면	Pantalla de destino	目標介面
-选择要导航前往的游戏界面。	Choose the game screen to navigate to.	移動先のゲーム画面を選択します。	이동할 게임 화면을 선택합니다.	Elige la pantalla del juego a la que quieres ir.	選擇要導航前往的遊戲介面。
-超时时间(秒)	Timeout (s)	タイムアウト (秒)	제한 시간(초)	Tiempo de espera máximo (s)	超時時間(秒)
-界面导航的最长等待时间。	Maximum time to wait for navigation to finish.	画面移動の完了を待つ最長時間です。	화면 이동이 끝날 때까지 기다릴 최대 시간입니다.	Tiempo máximo de espera para llegar a la pantalla de destino.	介面導航的最長等待時間。
-防抖等待(秒)	Settle time (s)	画面切替後の待機 (秒)	화면 안정화 시간(초)	Espera tras el cambio (s)	防抖等待(秒)
-页面切换动作后的等待时间。	Wait this long after a screen transition.	画面を切り替えた後、この時間だけ待機します。	화면을 전환한 후 지정한 시간만큼 기다립니다.	Tiempo de espera después de cambiar de pantalla.	頁面切換動作後的等待時間。
 跟随系统	System language	システムの言語を使用	시스템 언어 사용	Idioma del sistema	跟隨系統
 前台局部采集	Foreground region	前面の部分キャプチャ	전경 영역 캡처	Región en primer plano	前臺區域性採集
 窗口 BitBlt	Window BitBlt	ウィンドウ BitBlt	창 BitBlt	BitBlt de ventana	視窗 BitBlt
@@ -227,10 +197,6 @@ S 上限	Maximum S	S の上限	S 최댓값	S máximo	S 上限
 完成	Complete	完了	완료	Completado	完成
 日常执行异常	Daily task error	日課の実行中にエラーが発生しました	일일 작업 오류	Error en las tareas diarias	日常執行異常
 无法加载日常识别模块	Daily task detection module unavailable	日課の認識モジュールを読み込めません	일일 작업 인식 모듈을 불러올 수 없음	No se pudo cargar el módulo de detección de tareas diarias	無法載入日常辨識模組
-输入测试未在十秒内取得已选窗口控件	The input test could not find the selected window control within 10 seconds	入力テストで 10 秒以内に選択ウィンドウの操作部を取得できませんでした	입력 테스트가 10초 안에 선택한 창의 컨트롤을 찾지 못했습니다	La prueba de entrada no encontró el control de la ventana seleccionada en diez segundos	輸入測試未在十秒內取得已選視窗控制元件
-等待已选游戏窗口	Waiting for the selected game window	選択したゲームウィンドウを待機中	선택한 게임 창을 기다리는 중	Esperando la ventana de juego seleccionada	等待已選遊戲視窗
-等待账号工具窗口画面	Waiting for the account tool window	アカウントツールの画面を待機中	계정 도구 창의 화면을 기다리는 중	Esperando la ventana de gestión de cuentas	等待帳號工具視窗畫面
-工具窗口已变化	Tool window changed	ツールウィンドウが切り替わりました	도구 창이 변경됨	La ventana de herramientas ha cambiado	工具視窗已變化
 等候游戏画面	Waiting for a game frame	ゲーム映像の取得を待機中	게임 화면 캡처를 기다리는 중	Esperando una imagen del juego	等候遊戲畫面
 未知的日常任务	Unknown daily task	不明な日課です	알 수 없는 일일 작업	Tarea diaria desconocida	未知的日常任務
 等待文字识别超时	Text recognition timed out	文字認識の待機がタイムアウトしました	문자 인식 대기 시간 초과	Se agotó el tiempo de espera del reconocimiento de texto	等待文字辨識超時
@@ -259,8 +225,6 @@ Inpaint	Inpainting	画像修復	이미지 복원	Reconstrucción	影像修補
 启停快捷键已被占用	The start/stop shortcut is already in use	開始・停止のショートカットは使用中です	시작 및 중지 단축키가 이미 사용 중입니다	El atajo de inicio y parada ya está en uso	啟停快速鍵已被占用
 游戏状态监控未能启动	Game status monitoring could not start	ゲーム状態の監視を開始できませんでした	게임 상태 모니터링을 시작할 수 없습니다	No se pudo iniciar la supervisión del juego	無法啟動遊戲狀態監控
 系统通知	System notifications	システム通知	시스템 알림	Notificaciones del sistema	系統通知
-在截图上编辑命名框、保存 COCO 标注并导出识别模板。	Edit named boxes on screenshots, save COCO annotations and export recognition templates.	スクリーンショットの枠に名前を付けて編集し、COCO 形式で保存して認識テンプレートを書き出します。	스크린샷에서 이름이 지정된 영역을 편집하고 COCO 주석을 저장한 뒤 인식 템플릿을 내보냅니다.	Edita los cuadros con nombre en las capturas, guarda las anotaciones COCO y exporta plantillas de reconocimiento.	在截圖上編輯具名標註框、儲存 COCO 標註並匯出辨識範本。
-无法打开模板标注窗口	Could not open the template editor	テンプレートの編集画面を開けませんでした	템플릿 주석 편집기를 열 수 없습니다	No se pudo abrir el editor de plantillas	無法開啟範本標註視窗
-在 Windows 通知区显示日常、宝箱和诊断任务的重要结果，遵循系统免打扰设置。	Show important results from daily tasks, treasure chests and diagnostics in the Windows notification area. The system’s Do Not Disturb settings apply.	日課、宝箱、診断の主な結果を Windows の通知領域に表示します。システムの応答不可設定に従います。	Windows 알림 영역에 일일 작업, 보물상자, 진단의 주요 결과를 표시합니다. 시스템의 방해 금지 설정을 따릅니다.	Muestra los resultados importantes de tareas diarias, cofres y diagnósticos en el área de notificaciones de Windows. Se respeta el modo No molestar del sistema.	在 Windows 通知區顯示每日任務、寶箱和診斷的重要結果，並遵循系統的勿擾設定。
+在 Windows 通知区显示日常和宝箱的重要结果，遵循系统免打扰设置。	Show important results from daily tasks and treasure chests in the Windows notification area. The system’s Do Not Disturb settings apply.	日課と宝箱の主な結果を Windows の通知領域に表示します。システムの応答不可設定に従います。	Windows 알림 영역에 일일 작업과 보물상자의 주요 결과를 표시합니다. 시스템의 방해 금지 설정을 따릅니다.	Muestra los resultados importantes de tareas diarias y cofres en el área de notificaciones de Windows. Se respeta el modo No molestar del sistema.	在 Windows 通知區顯示每日任務與寶箱的重要結果，並遵循系統的勿擾設定。
 自动记录游戏路径	Auto-save game path	ゲームのパスを自動保存	게임 경로 자동 저장	Guardar ruta automáticamente	自動記錄遊戲路徑
 检测到运行中的游戏时自动保存其程序路径；关闭后不会自动覆盖当前配置。	Save the executable path automatically when a running game is detected. Turn off to keep the current path unchanged.	実行中のゲームを検出したときにパスを自動保存します。オフにすると現在の設定を上書きしません。	실행 중인 게임을 감지하면 실행 파일 경로를 자동으로 저장합니다. 끄면 현재 설정을 덮어쓰지 않습니다.	Guarda automáticamente la ruta cuando se detecta el juego en ejecución. Desactívalo para no sobrescribir la ruta actual.	偵測到執行中的遊戲時自動儲存程式路徑；關閉後不會自動覆蓋目前設定。
