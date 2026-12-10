@@ -7,6 +7,7 @@
 #endif
 #include "dialog.h"
 #include "game_keys.h"
+#include "key_mapping_window.h"
 #include "gameplay.h"
 #include "combat/characters.h"
 #include "command_line.h"
@@ -180,9 +181,13 @@ struct Overlay {
     components::Mask installedComponents{};
     bool inputDenied{}, sprintReady{true}, pickupWaitingForGap{}, settingsDirty{}, hasActiveSchedule{}, gameNon169{};
     UINT interval{};
-    std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{};
+    std::uint64_t nextDialog{}, nextStar{}, nextPickup{}, releaseAt{}, restoreAt{}, resumeAt{}, forceCombatUntil{};
     int waitAfterRelease{};
     bool starClickActive{};
+    bool forceCombatReady() const {
+        return !paused && !onlyTrigger && !dailyRun.job() && options.combat.forceOnKey &&
+               !(components::forTask(kCombatId, options, language) & ~installedComponents);
+    }
     std::uint32_t displayedGroups{};
     const wchar_t* title = L"ok-ap";
 
@@ -366,7 +371,7 @@ struct Overlay {
         star = {};
         starClickActive=false;
         dialog = {};
-        nextDialog = nextStar = nextPickup = releaseAt = restoreAt = resumeAt = 0;
+        nextDialog = nextStar = nextPickup = releaseAt = restoreAt = resumeAt = forceCombatUntil = 0;
         waitAfterRelease = 0;
         inputDenied = false;
         sprintReady = true;
@@ -413,7 +418,7 @@ struct Overlay {
         HWND foreground = GetForegroundWindow();
         if (game && game == foreground && !IsIconic(game) && IsWindowVisible(game)) return;
         detach();
-        if (!effective.any() && !dailyRun.job()) {
+        if (!effective.any() && !dailyRun.job() && !forceCombatReady()) {
             caption(L"ok-ap");
         } else if (target(foreground)) {
             game = foreground;
@@ -424,8 +429,8 @@ struct Overlay {
             syncEffective();
             RECT cb{};
             gameNon169 = GetClientRect(game, &cb) && cb.right >= 1 && cb.bottom >= 1 && !is16By9ClientSize(cb.right, cb.bottom);
-            if (dailyRun.job() || effective.pickup || effective.sprint || effective.combat || effective.minigame) {
-                const bool ready = keys.bind(window,game,effective.sprint && !dailyRun.job());
+            if (dailyRun.job() || effective.pickup || effective.sprint || effective.combat || effective.minigame || forceCombatReady()) {
+                const bool ready = keys.bind(window,game,effective.sprint && !dailyRun.job(),forceCombatReady());
                 keys.setSprintOptions(options.sprint);
                 sprintReady = !effective.sprint || ready;
             }
@@ -579,8 +584,11 @@ struct Overlay {
             } else schedule(result.nextMs);
             return;
         }
+        if (keys.sprinting()) forceCombatUntil = 0;
+        const bool forceCombatActive = !keys.sprinting() && now < forceCombatUntil;
         activity = gameplay.step(window, screen, keys, effective, options,
-                                            effective.combat && !rhythmOnly ? &characterLibrary() : nullptr, now,rhythmOnly);
+                                            effective.combat && !rhythmOnly ? &characterLibrary() : nullptr, now, rhythmOnly,
+                                            forceCombatActive);
         if (activity.error && effective.combat) {
             stopCombatWithError(activity.error);
             return;
@@ -1142,7 +1150,7 @@ void CALLBACK foregroundTransitionEvent(HWINEVENTHOOK, DWORD event, HWND window,
 }
 
 void syncForegroundHook() {
-    const bool watchMount = (!app.paused && (app.effective.any() || app.dailyRun.job())) ||
+    const bool watchMount = (!app.paused && (app.effective.any() || app.dailyRun.job() || app.forceCombatReady())) ||
                             (!app.headless && (app.layerMode != LayerMode::off || app.options.uidBlur ||
                                                (!app.onlyTrigger && app.options.autoRecordGamePath &&
                                                 app.options.gameExecutable.empty())));
@@ -1435,9 +1443,10 @@ bool changeOption(OptionId id, int value) {
     if(saved && id==OptionId::TriggerInterval && app.interval && app.game && !app.gameplay.preciseTiming())
         app.schedule(1);
     if (saved && (id == OptionId::Jenga || id == OptionId::Rhythm || id == OptionId::Treasure || id == OptionId::Language ||
-                  id == OptionId::CaptureMode)) {
+                  id == OptionId::CaptureMode || id == OptionId::CombatForceOnKey)) {
         app.detach();
         app.refresh();
+        if (id == OptionId::CombatForceOnKey) syncForegroundHook();
     }
     if(saved && id==OptionId::MuteWhenBackground)syncForegroundHook();
     if(saved && (id==OptionId::UidBlur || id==OptionId::UidInterval || id==OptionId::UidAlgorithm)) {
@@ -1464,9 +1473,17 @@ bool changeOptionText(HWND sender, const COPYDATASTRUCT* data) {
     const std::wstring value(text,length);
     auto settings=loadTaskOptions();
     if(!value.empty() && !app.allow(components::forField(id,1,settings,app.language)))return false;
-    if(collectionRuleError(value) || !settings.setText(id,value)) return false;
+    std::wstring toStore = value;
+    if (id == OptionId::CombatFlashDodgeKey || id == OptionId::CombatFlashParryKey) {
+        const wchar_t* fallback = id == OptionId::CombatFlashDodgeKey ? L"lshift" : L"mouse_right";
+        if (!value.empty() && !flashKeyToVk(value)) return false;
+        toStore = canonicalFlashKey(value, fallback);
+    } else if (collectionRuleError(value)) {
+        return false;
+    }
+    if (!settings.setText(id, toStore)) return false;
     const bool saved=persistSettings(settings);
-    if(saved) {app.ocr.cancel(); app.nextPickup=0;}
+    if(saved && id != OptionId::CombatFlashDodgeKey && id != OptionId::CombatFlashParryKey) {app.ocr.cancel(); app.nextPickup=0;}
     app.updateControls();
     if (saved && (id == OptionId::MiningRules || id == OptionId::LoggingRules || id == OptionId::PickupRules)) {
         app.layer.onUserTaskInteraction(kPickupId);
@@ -1775,7 +1792,7 @@ UINT runForwardedTrigger(int id,DWORD caller) {
     return app.jobSerial;
 }
 int prepareCli(int jobOrNegativeTrigger) {
-    if(app.handingOver || app.maintenancePack>=0 || !jobOrNegativeTrigger || jobOrNegativeTrigger>jobs::runRoute ||
+    if(app.handingOver || app.maintenancePack>=0 || !jobOrNegativeTrigger || jobOrNegativeTrigger>jobs::homeMill ||
        app.dailyRun.job() || app.onlyTrigger || app.launcher.pending())return 3;
     components::Mask need{};
     if(jobOrNegativeTrigger>0)need=components::forJob(jobOrNegativeTrigger,app.options,app.language);
@@ -2094,10 +2111,29 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 }
 #endif
             }
+            else if(w==kKeyMappingRow || w==static_cast<WPARAM>(OptionId::KeyMapping)) {
+                if(!showKeyMappingWindow(hwnd))app.notify(L"无法打开按键映射窗口");
+            }
             else if(w==kExportLogsRow) exportDiagnostics();
             else if(w==static_cast<WPARAM>(OptionId::GameExecutable) || w==static_cast<WPARAM>(OptionId::LaunchGame))
                 manageDevice(static_cast<OptionId>(w));
             return 0;
+        case kForceCombatKey: {
+            if (app.paused || app.dailyRun.job() || app.onlyTrigger || !app.options.combat.forceOnKey ||
+                app.keys.sprinting() || app.starClickActive || !app.game)
+                return 0;
+            if (!app.hasRequired(components::forTask(kCombatId, app.options, app.language)))
+                return 0;
+            const auto now = realtime::nowMs();
+            app.forceCombatUntil = std::max(app.forceCombatUntil, now + 3000);
+            if (!app.tasks.combat) {
+                app.tasks.combat = true;
+                app.syncEffective();
+                app.updateControls();
+            }
+            if (app.scansNeeded()) app.schedule(1);
+            return 0;
+        }
         case kRunOneTime: return startJob(static_cast<int>(w),true);
         case kCliRun: return l>=0 && l<=12 ? startJob(static_cast<int>(w),false,static_cast<unsigned>(l)) : 0;
         case kCliPrepare: return prepareCli(static_cast<int>(static_cast<INT_PTR>(w)));
@@ -2422,6 +2458,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             return 0;
         case WM_DESTROY: {
+            closeKeyMappingWindow();
             app.general.reset();
 #if !defined(OKAP_STARTER)
             app.balloons.close();

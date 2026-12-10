@@ -192,7 +192,9 @@ std::filesystem::path defaultCharacterDirectory() {
     const auto base = files::dataRoot();
     return base.empty() ? fs::path{} : base / L"char";
 }
-CharacterLibrary::CharacterLibrary(std::filesystem::path folder) : directory_(std::move(folder)) {}
+CharacterLibrary::CharacterLibrary() : directory_(defaultCharacterDirectory()), useBuiltins_(true) {}
+CharacterLibrary::CharacterLibrary(std::filesystem::path folder, bool useBuiltins)
+    : directory_(std::move(folder)), useBuiltins_(useBuiltins) {}
 bool CharacterLibrary::recentBindings(std::array<std::string,3>& ids,std::array<double,3>& confidence) const {
     std::lock_guard<std::mutex> lock(libraryMutex);
     if(directory_.empty() || directory_!=lastParty.directory)return false;
@@ -328,7 +330,7 @@ bool CharacterLibrary::capture(Reader& reader, Team& team) {
         observed[i] = match(*p);
         if (badges[i] || observed[i].index >= 0)
             (*recent)[i].image = *p;
-        if ((badges[i] || observed[i].index >= 0) && observed[i].similarity < .98) {
+        if ((badges[i] || observed[i].index >= 0) && (observed[i].index < 0 || observed[i].similarity < .98)) {
             const auto key = files::uniqueId();
             if (key.empty())
                 return false;

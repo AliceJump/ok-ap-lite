@@ -21,17 +21,17 @@ struct Sim {
         f.team = {0, 2};
         f.battle = true;
     }
-    CombatStep tick(unsigned dt = 60, bool accept = true) {
+    CombatStep tick(unsigned dt = 60, bool accept = true, const CombatConfig& cfg = {}) {
         now += dt;
-        auto s = combat.advance(f, now, chars);
+        auto s = combat.advance(f, now, chars, cfg);
         if (s.action)
             combat.acknowledge(accept);
         return s;
     }
-    std::vector<int> turn(std::vector<int>& durations, bool extraCharge = false) {
+    std::vector<int> turn(std::vector<int>& durations, bool extraCharge = false, const CombatConfig& cfg = {}) {
         std::vector<int> keys;
-        for (int i = 0; i < 400; ++i) {
-            auto result = tick();
+        for (int i = 0; i < 600; ++i) {
+            auto result = tick(60, true, cfg);
             check(result.active, "turn ended unexpectedly");
             if (!result.action)
                 continue;
@@ -426,6 +426,139 @@ void privateWindow(const fs::path& fixtures) {
     check(result == 0, "private window test");
 }
 } // namespace
+void newCharactersAndFlash(const fs::path& fixtures) {
+    // 1. Shalle: Q -> E -> (<2 marks) 2 hits -> 850ms spear -> R -> 450ms -> 850ms spear -> switch.
+    {
+        Sim sim;
+        sim.chars = {Character::shalle, Character::xiaoyu};
+        sim.f.ready = {true, true, true};
+        std::vector<int> d;
+        const auto keys = sim.turn(d);
+        check(keys == std::vector<int>({'Q', 'E', 1, 1, 1, 'R', 1, '2'}), "Shalle full burst rotation");
+        check(d[2] == 45 && d[3] == 45 && d[4] == 850 && d[6] == 850, "Shalle spear hold durations");
+    }
+    // Shalle without R and >=2 water+light marks: Q -> E -> spear -> 2 hits -> spear -> switch.
+    {
+        Sim sim;
+        sim.chars = {Character::shalle, Character::xiaoyu};
+        sim.f.ready = {false, true, true};
+        sim.f.marks[static_cast<int>(Element::water)] = 1;
+        sim.f.marks[static_cast<int>(Element::light)] = 1;
+        std::vector<int> d;
+        const auto keys = sim.turn(d);
+        check(keys == std::vector<int>({'Q', 'E', 1, 1, 1, 1, '2'}), "Shalle mark follow-up rotation");
+        check(d[2] == 850 && d[3] == 45 && d[4] == 45 && d[5] == 850, "Shalle mark spear durations");
+    }
+
+    // 2. Luruka: default (Q + 2xE + R), half heavy (Q + hit + 1600ms + 2xE + R), and skipActiveShred.
+    {
+        Sim sim;
+        sim.chars = {Character::luruka, Character::metsa};
+        sim.f.ready = {true, true, true};
+        std::vector<int> d;
+        const auto keys = sim.turn(d, /*extraCharge=*/true);
+        check(keys == std::vector<int>({'Q', 'E', 'E', 'R', '2'}), "Luruka default rotation");
+    }
+    {
+        Sim sim;
+        sim.chars = {Character::luruka, Character::metsa};
+        sim.f.ready = {true, true, true};
+        CombatConfig cfg{};
+        cfg.lurukaHeavyMode = LurukaHeavyMode::half;
+        cfg.lurukaSkipActiveShred = true;
+        std::vector<int> d;
+        const auto keys = sim.turn(d, true, cfg);
+        check(keys == std::vector<int>({'Q', 1, 1, 'E', 'E', 'R', '2'}), "Luruka half-heavy debuff rotation");
+        check(d[1] == 45 && d[2] == 1600, "Luruka pre-attack + 1600ms half heavy");
+        // Confirm swap to Metsa (slot 1), finish Metsa's turn to swap back to Luruka (slot 0) while 24s def shred is active!
+        std::vector<int> dm;
+        sim.f.ready = {false, false, false};
+        sim.turn(dm, false, cfg); // Metsa completes and switches back to slot 0
+        sim.f.ready = {false, true, true};
+        std::vector<int> d2;
+        const auto keys2 = sim.turn(d2, true, cfg);
+        check(keys2 == std::vector<int>({'Q', 'E', 'E', '2'}), "Luruka skips heavy while def-shred timer active");
+    }
+
+    // 3. Cathbelle: C1 uses 900ms heavy after E; yellow flash parry triggers 900ms heavy3 counterattack!
+    {
+        Sim sim;
+        sim.chars = {Character::cathbelle, Character::xiaoyu};
+        sim.f.ready = {false, true, true};
+        CombatConfig cfg{};
+        cfg.cathbelleC1 = true;
+        std::vector<int> d;
+        const auto keys = sim.turn(d, false, cfg);
+        check(keys.size() >= 3 && keys[0] == 'Q' && keys[1] == 'E' && keys[2] == 1 && d[2] == 900,
+              "Cathbelle C1 E -> 900ms heavy3");
+    }
+    {
+        Sim sim;
+        sim.chars = {Character::cathbelle, Character::xiaoyu};
+        sim.f.ready = {false, false, false};
+        CombatConfig cfg{};
+        cfg.flashDefense = true;
+        cfg.flashSampleHz = 60;
+        cfg.flashDodgeVk = VK_LSHIFT;
+        cfg.flashParryVk = VK_RBUTTON;
+        // Start turn (normal attack hit 1), then trigger yellow flash while frameAction is unblocked.
+        auto first = sim.tick(60, true, cfg);
+        check(first.active && first.action && first.action->vk == 1, "Cathbelle starts combo");
+        sim.f.flash = FlashColor::yellow;
+        auto parry = sim.tick(60, true, cfg);
+        check(parry.action && parry.action->vk == VK_RBUTTON && parry.action->holdMs == 80,
+              "Yellow flash fires 80ms parry");
+        sim.f.flash = FlashColor::none;
+        // Next turn starts fresh, consumes recent parry event -> 80ms settle -> 900ms heavy3!
+        bool sawParryHeavy = false;
+        for (int i = 0; i < 10; ++i) {
+            auto s = sim.tick(60, true, cfg);
+            if (s.action && s.action->vk == 1 && s.action->holdMs == 900) {
+                sawParryHeavy = true;
+                break;
+            }
+        }
+        check(sawParryHeavy, "Cathbelle follows yellow parry with 900ms heavy3");
+    }
+
+    // 4. Ruby: fires existing ammo until 0, then heavy/E reload, and prioritizes R burst on boss break.
+    {
+        Sim sim;
+        sim.chars = {Character::ruby, Character::xiaoyu};
+        sim.f.ready = {true, true, true};
+        sim.f.marks[static_cast<int>(Element::fire)] = 1;
+        sim.f.rubyAmmo = 3;
+        bool sawQ = false, sawE = false, sawR = false, sawSwitch = false;
+        int shots = 0;
+        for (int i = 0; i < 400; ++i) {
+            if (shots == 2) sim.f.rubyAmmo = 0; // empty existing magazine quickly
+            if (sawE && shots >= 4) sim.f.rubyAmmo = 0; // empty reloaded magazine quickly
+            auto s = sim.tick(100);
+            if (!s.action) continue;
+            if (s.action->vk == 'Q') { sawQ = true; sim.f.ready[2] = false; }
+            else if (s.action->vk == 'E') { sawE = true; sim.f.ready[1] = false; sim.f.rubyAmmo = 2; }
+            else if (s.action->vk == 'R') { sawR = true; sim.f.ready[0] = false; }
+            else if (s.action->vk == 1) ++shots;
+            else if (s.action->vk == '2') { sawSwitch = true; break; }
+        }
+        check(sawQ && sawE && sawR && shots >= 4 && sawSwitch, "Ruby ammo-driven magazine + burst rotation");
+    }
+
+    // 5. Built-in 24 character portraits recognize real party portraits with an empty user profile!
+    {
+        Profile empty;
+        CharacterLibrary builtinLib(empty.dir, /*useBuiltins=*/true);
+        Frame f;
+        f.place(fixtures / "team-cn.png", 1, 0, 1768, 215);
+        const auto observed = builtinLib.observe(f);
+        int recognized = 0;
+        for (const auto& m : observed)
+            if (m.character != Character::base && m.index < 0 && m.similarity >= 0.78)
+                ++recognized;
+        check(recognized >= 1, "built-in portraits recognize characters without manual capture");
+    }
+}
+
 int main(int argc, char** argv) {
     Gdiplus::GdiplusStartupInput opts;
     ULONG_PTR token{};
@@ -437,6 +570,7 @@ int main(int argc, char** argv) {
         rotations();
         interruptions();
         xiaoyu();
+        newCharactersAndFlash(fixtures);
         portraits(fixtures);
         gameEntry(fixtures);
         privateWindow(fixtures);

@@ -24,6 +24,7 @@ public:
     virtual bool loading() = 0;
     virtual std::optional<Rect> geometry(const char*) { return {}; }
     virtual std::vector<TextHit> ocrExact(Rect area) { return ocr(area); }
+    virtual std::vector<TextHit> ocrEnlarged(Rect area) { return ocr(area); }
 };
 
 struct Action {

@@ -36,6 +36,7 @@ int main() {
         {L"claim", 4},
         {L"home-orders", 5},
         {L"route", 6},
+        {L"home-mill", 7},
     };
     for (const auto& entry : jobs) {
         const auto number = std::to_wstring(entry.target);
@@ -45,8 +46,9 @@ int main() {
                   "one-time index or canonical short name");
         }
     }
-    check(parse({L"tool", L"-t", L"00006"}).job == 6 && !parse({L"tool", L"-t", L"7"}).valid &&
+    check(parse({L"tool", L"-t", L"00007"}).job == 7 && !parse({L"tool", L"-t", L"8"}).valid &&
           parse({L"tool", L"--task=HOME-ORDERS"}).job == 5 &&
+          parse({L"tool", L"--task=HOME-MILL"}).job == 7 &&
           parse({L"tool", L"-he", L"--task=002"}).job == 2,
           "zero-padded numbers, case-insensitive canonical names and attached flags");
     const Entry triggers[]{
@@ -67,7 +69,7 @@ int main() {
           parse({L"tool", L"-t", L"CoMbAt", L"-h"}).triggerId == kCombatId &&
           parse({L"tool", L"-ht", L"Star-Link"}).triggerId == kStarId,
           "case-insensitive trigger short names");
-    for (const auto* rejected : {L"0", L"-1", L"7", L"8", L"11", L"12", L"111", L"名称", L"", L"  ",
+    for (const auto* rejected : {L"0", L"-1", L"8", L"11", L"12", L"111", L"名称", L"", L"  ",
                                  L"DailyTask", L"src.tasks.onetime.daily_task.DailyTask", L"AutoCombatTask",
                                  L"一键日常", L"Home Daily", L"Auto Combat", L"dai", L"Task"})
         check(!parse({L"tool", L"--headless", L"--task", rejected}).valid,

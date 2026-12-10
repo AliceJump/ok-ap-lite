@@ -1,4 +1,5 @@
 #include "rhythm_guard.h"
+#include "../key_mapping.h"
 
 #include <algorithm>
 #include <array>
@@ -13,11 +14,11 @@ bool sameObject(Target target) {
            id == target.pid;
 }
 
-bool hardwareScan(WORD scan, bool down) {
+bool hardwareScan(WORD scan, bool down, bool extended = false) {
     INPUT input{};
     input.type = INPUT_KEYBOARD;
     input.ki.wScan = scan;
-    input.ki.dwFlags = KEYEVENTF_SCANCODE | (down ? 0 : KEYEVENTF_KEYUP);
+    input.ki.dwFlags = KEYEVENTF_SCANCODE | (extended ? KEYEVENTF_EXTENDEDKEY : 0u) | (down ? 0u : KEYEVENTF_KEYUP);
     return scan && SendInput(1, &input, sizeof(input)) == 1;
 }
 
@@ -35,16 +36,23 @@ class WindowsNotes final : public NotePort {
                !(info.flags & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE));
     }
     WORD down(Target t, WORD key) override {
-        if (!focused(t) || (GetAsyncKeyState(key) & 0x8000)) return 0;
-        const auto scan = static_cast<WORD>(MapVirtualKeyExW(key, MAPVK_VK_TO_VSC, GetKeyboardLayout(t.thread)));
-        return GetForegroundWindow() == t.window && hardwareScan(scan, true) ? scan : 0;
+        const WORD targetKey = globalKeyMapping().resolveVk(key);
+        if (!focused(t) || (GetAsyncKeyState(targetKey) & 0x8000)) return 0;
+        bool extended = false;
+        const WORD scan = scanCodeForVk(targetKey, GetKeyboardLayout(t.thread), extended);
+        if (GetForegroundWindow() != t.window || !hardwareScan(scan, true, extended)) return 0;
+        return static_cast<WORD>(scan | (extended ? 0x0100u : 0u));
     }
-    void up(Target t, WORD key, WORD scan) override {
+    void up(Target t, WORD key, WORD packedScan) override {
+        const WORD scan = static_cast<WORD>(packedScan & 0x00ffu);
+        const bool extended = (packedScan & 0x0100u) != 0;
+        const WORD targetKey = globalKeyMapping().resolveVk(key);
         const bool foreground = GetForegroundWindow() == t.window;
-        const bool sent = hardwareScan(scan, false);
+        const bool sent = hardwareScan(scan, false, extended);
         if ((!sent || !foreground) && sameObject(t)) {
-            const auto bits = static_cast<LPARAM>(0xc0000001u | (DWORD(scan) << 16));
-            PostMessageW(t.window, WM_KEYUP, key, bits);
+            const auto bits = static_cast<LPARAM>(0xc0000001u | (DWORD(scan) << 16) |
+                                                  (extended ? 0x01000000u : 0u));
+            PostMessageW(t.window, WM_KEYUP, targetKey, bits);
         }
     }
 };

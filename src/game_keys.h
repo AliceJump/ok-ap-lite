@@ -11,10 +11,12 @@
 #include <windows.h>
 #include <array>
 #include <cstdint>
+#include "key_mapping.h"
 #include "realtime/rhythm_guard.h"
 
 namespace lite {
 inline constexpr UINT_PTR kSprintTimer = 0x4151;
+inline constexpr UINT kForceCombatKey = WM_APP + 108;
 
 // Timing shared by pickup and sprint. All callbacks run on the host's UI
 // thread. The injectable port lets the tests advance time without sending keys.
@@ -60,13 +62,14 @@ public:
 
     // game must already have passed isGameWindow. A failed sprint hook
     // leaves the validated game available for pickup.
-    bool bind(HWND timerOwner, HWND game, bool sprintEnabled);
+    bool bind(HWND timerOwner, HWND game, bool sprintEnabled, bool forceCombatOnKey = false);
+    void setKeyMapping(KeyMapping* mapping) { mapping_ = mapping; }
     void setSprintOptions(SprintOptions options);
     // Visual tasks own only keys they successfully pressed on the attached game.
     bool setTaskKey(WORD vk, bool down);
     bool syncRhythm(unsigned notes, std::uint64_t frameTime);
     void endRhythm() { rhythmGuard_.stop(); }
-    void setExclusive(bool active);
+    void setExclusive(bool active, bool allowForceCombatHook = false);
     bool pickup();
     bool sprinting() const { return sequence_.sprinting(); }
     bool inSprintGap() const { return sequence_.inSprintGap(); }
@@ -85,15 +88,20 @@ private:
     bool installSprintHook();
     void removeSprintHook();
     bool schedule();
+    WORD resolveKey(WORD vk) const;
 
     HWND owner_{}, game_{};
     DWORD pid_{}, thread_{};
     HHOOK hook_{};
+    KeyMapping* mapping_{&globalKeyMapping()};
     KeySequence sequence_{};
     realtime::RhythmGuard rhythmGuard_;
     std::uint64_t armedAt_{};
     std::array<WORD, 256> ownedScans_{};
-    bool attackDown_{}, exclusive_{}, sprintWanted_{};
-    POINT attackPoint_{};
+    std::array<WORD, 256> ownedTargetVks_{};
+    std::array<unsigned char, 256> ownedExtended_{};
+    std::array<bool, 3> mouseDown_{};
+    std::array<POINT, 3> mousePoint_{};
+    bool exclusive_{}, sprintWanted_{}, forceCombatWanted_{}, allowForceCombatHook_{};
 };
 } // namespace lite

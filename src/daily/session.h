@@ -2,6 +2,7 @@
 
 #include "runner.h"
 #include "job_numbers.h"
+#include "home_mill.h"
 #include "orders/task.h"
 #include "../route/runtime_bridge.h"
 #include "claim.h"
@@ -14,7 +15,7 @@ namespace lite::daily {
 // result back before polling the task again. A job survives a foreground pause.
 class Session {
 public:
-    explicit Session(int task) : job_(task) {}
+    explicit Session(int task) : job_(task), preEnsureMainNeeded_(task != jobs::daily) {}
     int job() const { return job_; }
     int runningSubtask() const { return job_==1 ? runner_.runningSubtask() : 0; }
     std::optional<notices::Round> nextFinishedRound() {
@@ -27,7 +28,7 @@ public:
     Tick advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language,
                  const DailyOptions& daily, const CommissionOptions& commission,
                  const ClaimOptions& claim, bool submitNormalOrders, AccountStore& accounts, std::uint64_t now,
-                 const HomeOptions& home = {false});
+                 const HomeOptions& home = {false}, const HomeMillOptions& homeMill = {});
     void configureRoute(route::RouteRequest request);
     void notifyRouteControl();
     bool isRecordingRoute() const;
@@ -51,20 +52,24 @@ public:
         pendingSince_.reset();
         waitingSince_.reset();
     }
-    void missingFrame() { home_.missingFrame(); runner_.missingFrame(); }
+    void missingFrame() { home_.missingFrame(); mill_.missingFrame(); runner_.missingFrame(); }
     void waitingForCapture(std::uint64_t now) {
         if (!waitingSince_) waitingSince_=now;
         if (now-*waitingSince_>=1000) missingFrame();
     }
     void cancel();
 private:
+    std::optional<Tick> runPreEnsureMain(Frame& frame);
     int job_{};
+    bool preEnsureMainNeeded_{};
+    bool preEnsureMainChecked_{};
     unsigned notifiedRounds_{};
     std::optional<std::uint64_t> previous_, pendingSince_, waitingSince_;
     std::uint64_t elapsed_{};
     VisionModule vision_;
     Navigation navigation_;
     Home home_;
+    HomeMill mill_;
     Commission commission_;
     Claim claim_;
     DailyRunner runner_;

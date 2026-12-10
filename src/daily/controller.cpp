@@ -44,7 +44,7 @@ void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gamepla
     if (held_) keys.setTaskKey(held_,false);
     if (clicked_) {
         const auto release=screen.releaseButton();
-        if (confirmOnRelease_ && (session_->job()==jobs::home || session_->runningSubtask()==jobs::home))
+        if (confirmOnRelease_ && (session_->job()==jobs::home || session_->job()==jobs::homeMill || session_->runningSubtask()==jobs::home))
             session_->acknowledge(release==ClickResult::posted);
     }
     screen.finishCursorMove();
@@ -131,7 +131,7 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
     if (now<next_) return wait(next_);
     const auto tick = (session_->job() == jobs::runRoute)
         ? session_->advanceRoute(owner, game, screen, keys, gameplay, ocr, language, options, library, now)
-        : session_->advance(game,screen,ocr,language,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now,options.home);
+        : session_->advance(game,screen,ocr,language,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now,options.home,options.homeMill);
     round_ = session_->nextFinishedRound();
     if (session_->job() == 1 && tick.status != Status::running) reportIssue_ = session_->reportIssue();
     if (tick.detail && *tick.detail) status_=std::wstring(L"ok-ap · ")+tick.detail;
@@ -164,7 +164,7 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
         default: break;
     }
     confirmOnRelease_=clicked_ && (session_->job()==jobs::homeOrders || session_->job()==jobs::runRoute ||
-        session_->job()==jobs::home || session_->runningSubtask()==jobs::home);
+        session_->job()==jobs::home || session_->job()==jobs::homeMill || session_->runningSubtask()==jobs::home);
     if (!confirmOnRelease_) session_->acknowledge(sent);
     if (held_ || clicked_) { releaseAt_=realtime::nowMs()+a.holdMs; return wait(releaseAt_); }
     return fight_.active() ? ControllerTick{1} : wait(next_);

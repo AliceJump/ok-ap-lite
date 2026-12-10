@@ -32,7 +32,7 @@ bool timer(Reader& reader) {
     return false;
 }
 
-bool hasHealthGradient(const Image& strip) {
+bool hasHealthGradient(const Image& strip, double threshold) {
     const int w = strip.rect.w, h = strip.rect.h;
     if (w <= 0 || h <= 0)
         return false;
@@ -53,9 +53,9 @@ bool hasHealthGradient(const Image& strip) {
             if (seenLight[x] && dark)
                 paired[x] = 1;
         }
-        if (100 * lightCount > 55 * w && firstLight < 0)
+        if (static_cast<double>(lightCount) > threshold * w && firstLight < 0)
             firstLight = y;
-        if (100 * darkCount > 55 * w)
+        if (static_cast<double>(darkCount) > threshold * w)
             lastDark = y;
     }
     if (firstLight >= 0 && lastDark >= 0 && firstLight < lastDark)
@@ -222,9 +222,11 @@ int enemyBarEnd(Reader& reader, int right, int top, int bottom) {
     return right;
 }
 
-bool enemyBars(Reader& reader) {
+bool enemyBars(Reader& reader, double barThreshold, double redThreshold) {
     // The upstream detector averages 2x2 blocks and opens 3-pixel red runs,
     // verifying either the boss top bar tint or enemy bar gradient + nearby element badge.
+    const double rgLimit = 98.0 * redThreshold;
+    const double rbLimit = 95.0 * redThreshold;
     Components bars;
     int checkedBefore = 0;
     auto completeBar = [&](int boundary) {
@@ -265,7 +267,7 @@ bool enemyBars(Reader& reader) {
             }
             const int stripTop = std::max(0, top - 2), stripBottom = std::min(850, bottom + 2);
             const auto strip = crop(reader, {120 + left, 50 + stripTop, right - left, stripBottom - stripTop});
-            if (!strip || !hasHealthGradient(strip.src))
+            if (!strip || !hasHealthGradient(strip.src, barThreshold))
                 return;
             const int badgeRight = shortBar ? enemyBarEnd(reader, right, top, bottom) : right;
             if (shortBar && badgeRight == right)
@@ -291,7 +293,8 @@ bool enemyBars(Reader& reader) {
                                u = frame(2 * x + 1, 2 * y + 1);
                     const int R = (r(p) + r(q) + r(t) + r(u) + 2) / 4, G = (g(p) + g(q) + g(t) + g(u) + 2) / 4,
                               B = (b(p) + b(q) + b(t) + b(u) + 2) / 4;
-                    red = R > 177 && R - G > 98 && R - B > 95 && std::abs(G - B) < 34;
+                    red = R > 177 && static_cast<double>(R - G) > rgLimit &&
+                          static_cast<double>(R - B) > rbLimit && std::abs(G - B) < 34;
                 }
                 if (red) {
                     if (begin < 0)
@@ -386,7 +389,12 @@ Tile bossBar(Reader& reader) {
 }
 } // namespace
 
-bool battleVisible(Reader& reader) { return static_cast<bool>(bossBar(reader)) || timer(reader) || enemyBars(reader); }
+bool battleVisible(Reader& reader, BattleEvidenceOptions options) {
+    const double barThreshold = std::clamp(options.barThreshold, 0.0, 1.0);
+    const double redThreshold = std::max(0.1, options.redThreshold);
+    return static_cast<bool>(bossBar(reader)) || (options.detectTimer && timer(reader)) ||
+           enemyBars(reader, barThreshold, redThreshold);
+}
 
 bool onFootAttackVisible(Reader& reader) {
     const auto icon = crop(reader, {1444, 1035, 14, 15});
@@ -494,6 +502,7 @@ BossHud readBoss(Reader& reader) {
         return double(count) / (w * h);
     };
     BossHud state{};
+    state.present = true;
     state.fury = orange(280, 55, 15, 17) > .18 && orange(295, 55, 14, 17) > .18 && orange(309, 55, 14, 17) > .18 &&
                  orange(323, 55, 14, 17) > .18 && orange(0, 0, 155, 15) > .13 && orange(455, 0, 155, 15) > .13;
     int left = 71, right = 0, letters = 0;

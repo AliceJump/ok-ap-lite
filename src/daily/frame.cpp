@@ -1,6 +1,7 @@
 #include "frame.h"
 #include "device/login_image.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace lite::daily {
@@ -43,6 +44,50 @@ std::vector<TextHit> NativeFrame::ocr(Rect area) {
 }
 std::vector<TextHit> NativeFrame::ocrExact(Rect area) {
     return readText(area,true);
+}
+std::vector<TextHit> NativeFrame::ocrEnlarged(Rect area) {
+    const auto region = read(area);
+    if (!region || region.rect.w <= 0 || region.rect.h <= 0) return {};
+    const int sw = region.rect.w, sh = region.rect.h;
+    const int dw = sw * 2, dh = sh * 2;
+    std::vector<std::uint32_t> scaled(static_cast<std::size_t>(dw) * dh);
+    auto ch = [](std::uint32_t p, int s) { return static_cast<int>((p >> s) & 255u); };
+    for (int y = 0; y < dh; ++y) {
+        const double sy = (y + 0.5) * 0.5 - 0.5;
+        const int y0 = std::clamp(static_cast<int>(std::floor(sy)), 0, sh - 1);
+        const int y1 = std::min(sh - 1, y0 + 1);
+        const double wy = std::clamp(sy - y0, 0.0, 1.0);
+        for (int x = 0; x < dw; ++x) {
+            const double sx = (x + 0.5) * 0.5 - 0.5;
+            const int x0 = std::clamp(static_cast<int>(std::floor(sx)), 0, sw - 1);
+            const int x1 = std::min(sw - 1, x0 + 1);
+            const double wx = std::clamp(sx - x0, 0.0, 1.0);
+            const auto p00 = region.pixels[static_cast<std::size_t>(y0) * region.stride + x0];
+            const auto p10 = region.pixels[static_cast<std::size_t>(y0) * region.stride + x1];
+            const auto p01 = region.pixels[static_cast<std::size_t>(y1) * region.stride + x0];
+            const auto p11 = region.pixels[static_cast<std::size_t>(y1) * region.stride + x1];
+            auto lerp = [&](int shift) -> std::uint32_t {
+                const double top = ch(p00, shift) * (1.0 - wx) + ch(p10, shift) * wx;
+                const double bot = ch(p01, shift) * (1.0 - wx) + ch(p11, shift) * wx;
+                return static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(top * (1.0 - wy) + bot * wy)), 0, 255));
+            };
+            scaled[static_cast<std::size_t>(y) * dw + x] = 0xff000000u | (lerp(16) << 16) | (lerp(8) << 8) | lerp(0);
+        }
+    }
+    const Image enlarged{scaled.data(), dw, {region.rect.x, region.rect.y, dw, dh}};
+    auto result = ocr_.read(enlarged, language_);
+    if (result.status == OcrStatus::pending) throw OcrPending{};
+    if (result.status == OcrStatus::unavailable) throw OcrUnavailable{};
+    std::vector<TextHit> hits;
+    hits.reserve(result.lines.size());
+    for (auto& line : result.lines) {
+        const Rect b{region.rect.x + (line.box.x - region.rect.x) / 2,
+                     region.rect.y + (line.box.y - region.rect.y) / 2,
+                     std::max(1, line.box.w / 2),
+                     std::max(1, line.box.h / 2)};
+        hits.push_back({std::move(line.text), line.confidence, b});
+    }
+    return hits;
 }
 std::vector<TextHit> NativeFrame::readText(Rect area,bool exact) {
     const auto region=read(area);

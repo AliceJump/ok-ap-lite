@@ -1,5 +1,6 @@
 #include "characters.h"
 #include "image_util.h"
+#include "char_portraits.inc"
 
 namespace lite::combat {
 const std::array<CharacterSpec, 24> characters{{{Character::base, "BaseChar", L"默认"},
@@ -70,28 +71,42 @@ Blurred smooth(const Portrait& img) {
             }
     return result;
 }
-} // namespace
-double portraitScore(const Portrait& portrait, const Portrait& reference) {
-    const auto target = smooth(reference);
+struct PreparedTarget {
+    Character character = Character::base;
+    Blurred target{};
+    std::array<double, 3> mean{};
+    double targetVariance{};
+    bool valid{};
+};
+
+PreparedTarget prepareTarget(const Portrait& reference, Character character = Character::base) {
+    PreparedTarget prepared;
+    prepared.character = character;
+    prepared.target = smooth(reference);
     constexpr int side = 42, n = side * side;
-    std::array<double, 3> mean{}, squared{};
+    std::array<double, 3> squared{};
     for (int y = 7; y < 49; ++y)
         for (int x = 7; x < 49; ++x)
             for (int c = 0; c < 3; ++c) {
-                const auto v = target[y * 56 + x][c];
-                mean[c] += v;
+                const auto v = prepared.target[y * 56 + x][c];
+                prepared.mean[c] += v;
                 squared[c] += v * v;
             }
-    double targetVariance = 0, maxVariance = 0;
+    double maxVariance = 0;
     for (int c = 0; c < 3; ++c) {
-        mean[c] /= n;
-        const double v = squared[c] - n * mean[c] * mean[c];
-        targetVariance += v;
+        prepared.mean[c] /= n;
+        const double v = squared[c] - n * prepared.mean[c] * prepared.mean[c];
+        prepared.targetVariance += v;
         maxVariance = std::max(maxVariance, v);
     }
-    if (maxVariance < 9 * n)
+    prepared.valid = maxVariance >= 9 * n;
+    return prepared;
+}
+
+double scorePrepared(const Blurred& source, const PreparedTarget& prepared) {
+    if (!prepared.valid)
         return 0;
-    const auto source = smooth(portrait);
+    constexpr int side = 42, n = side * side;
     double best = 0;
     for (int dy = 0; dy <= 14; ++dy)
         for (int dx = 0; dx <= 14; ++dx) {
@@ -99,7 +114,7 @@ double portraitScore(const Portrait& portrait, const Portrait& reference) {
             long long sumSq = 0, product = 0;
             for (int y = 0; y < side; ++y)
                 for (int x = 0; x < side; ++x) {
-                    const auto &a = source[(dy + y) * 56 + dx + x], &b = target[(7 + y) * 56 + 7 + x];
+                    const auto &a = source[(dy + y) * 56 + dx + x], &b = prepared.target[(7 + y) * 56 + 7 + x];
                     for (int c = 0; c < 3; ++c) {
                         sum[c] += a[c];
                         sumSq += a[c] * a[c];
@@ -108,25 +123,63 @@ double portraitScore(const Portrait& portrait, const Portrait& reference) {
                 }
             double covariance = static_cast<double>(product), variance = static_cast<double>(sumSq);
             for (int c = 0; c < 3; ++c) {
-                covariance -= mean[c] * sum[c];
+                covariance -= prepared.mean[c] * sum[c];
                 variance -= double(sum[c]) * sum[c] / n;
             }
             if (variance > 0)
-                best = std::max(best, covariance / std::sqrt(variance * targetVariance));
+                best = std::max(best, covariance / std::sqrt(variance * prepared.targetVariance));
         }
     return std::min(1., best);
 }
 
+const std::vector<PreparedTarget>& builtinPortraits() {
+    static const std::vector<PreparedTarget> prepared = [] {
+        std::vector<PreparedTarget> list;
+        list.reserve(std::size(kBuiltinPortraits));
+        for (const auto& entry : kBuiltinPortraits) {
+            const Character character = characterByName(entry.name);
+            if (character == Character::base)
+                continue;
+            Portrait portrait{};
+            for (int i = 0; i < 56 * 56; ++i) {
+                const std::uint32_t R = entry.rgb[3 * i + 0];
+                const std::uint32_t G = entry.rgb[3 * i + 1];
+                const std::uint32_t B = entry.rgb[3 * i + 2];
+                portrait.pixels[i] = 0xff000000u | (R << 16) | (G << 8) | B;
+            }
+            list.push_back(prepareTarget(portrait, character));
+        }
+        return list;
+    }();
+    return prepared;
+}
+} // namespace
+double portraitScore(const Portrait& portrait, const Portrait& reference) {
+    const auto prepared = prepareTarget(reference);
+    if (!prepared.valid)
+        return 0;
+    return scorePrepared(smooth(portrait), prepared);
+}
+
 Match CharacterLibrary::match(const Portrait& portrait) const {
+    const auto source = smooth(portrait);
     Match best;
     for (size_t i = 0; i < entries_.size(); ++i) {
         const auto& t = entries_[i];
         if (!t.image)
             continue;
-        auto character = characterByName(t.binding);
-        const double score = portraitScore(portrait, *t.image);
+        const auto character = characterByName(t.binding);
+        const double score = scorePrepared(source, prepareTarget(*t.image, character));
         if (score > best.similarity && score >= (character == Character::base ? .98 : .82))
             best = {static_cast<int>(i), character, score};
+    }
+    if (best.index < 0 && useBuiltins_) {
+        constexpr double kBuiltinMatchThreshold = 0.78;
+        for (const auto& builtin : builtinPortraits()) {
+            const double score = scorePrepared(source, builtin);
+            if (score > best.similarity && score >= kBuiltinMatchThreshold)
+                best = {-1, builtin.character, score};
+        }
     }
     return best;
 }

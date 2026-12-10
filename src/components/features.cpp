@@ -40,7 +40,7 @@ Mask forJob(int job,const TaskOptions& o,CollectionLanguage lang,std::optional<b
         // Account login compares normalized names and masked digits without PCRE.
         if (o.daily.multi || commission) mask |= ocr(lang, commission);
     } else if (job == jobs::commission || job == jobs::runRoute) mask |= ocr(lang, true);
-    else if (job == jobs::homeOrders)
+    else if (job == jobs::homeOrders || job == jobs::homeMill)
         mask |= ocr(lang, false);
     return mask;
 }
@@ -86,6 +86,7 @@ Mask forField(OptionId id,int value,const TaskOptions& o,CollectionLanguage lang
         case TaskGroup::commission:return forJob(jobs::commission,o,lang);
         case TaskGroup::homeOrders:return forJob(jobs::homeOrders,o,lang);
         case TaskGroup::runRoute:return forJob(jobs::runRoute,o,lang);
+        case TaskGroup::homeMill:return forJob(jobs::homeMill,o,lang);
         default:return 0;
     }
 }
@@ -98,7 +99,7 @@ Mask forManagement(int id,CollectionLanguage) {
 }
 Mask missingRow(int id,const TaskOptions& options,const PanelCommands& commands) {
     Mask required=0;
-    if(id>=firstDailyId && id<firstDailyId+jobs::runRoute) {
+    if(id>=firstDailyId && id<firstDailyId+jobs::homeMill) {
         const int job=id-firstDailyId+1;
         if(job==commands.runningOneTime)return 0;
         required=forJob(job,options,commands.componentLanguage);

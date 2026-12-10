@@ -1,9 +1,35 @@
 #include "gameplay.h"
+#include "key_mapping.h"
 #include "realtime/wake.h"
 
 #include <algorithm>
 
 namespace lite {
+namespace {
+combat::CombatConfig buildCombatConfig(const CombatOptions& opt) {
+    combat::CombatConfig cfg{};
+    cfg.enter.barThreshold = std::clamp(opt.barFill / 100.0, 0.0, 1.0);
+    cfg.enter.redThreshold = std::max(0.1, opt.redThreshold / 100.0);
+    cfg.enter.detectTimer = opt.detectTimer;
+    cfg.exit.barThreshold = std::clamp(opt.exitBarFill / 100.0, 0.0, 1.0);
+    cfg.exit.redThreshold = std::max(0.1, opt.exitRedThreshold / 100.0);
+    cfg.exit.detectTimer = opt.detectTimer;
+    cfg.trackTimers = opt.trackTimers;
+    cfg.cathbelleC1 = (opt.preset == 1);
+    if (opt.preset == 2) {
+        cfg.lurukaHeavyMode = combat::LurukaHeavyMode::half;
+        cfg.lurukaSkipActiveShred = true;
+    } else if (opt.preset == 3) {
+        cfg.lurukaHeavyMode = combat::LurukaHeavyMode::full;
+        cfg.lurukaSkipActiveShred = true;
+    }
+    cfg.flashDefense = opt.flashDefense;
+    cfg.flashSampleHz = std::clamp(opt.flashSampleHz, 1, 120);
+    cfg.flashDodgeVk = flashKeyToVk(opt.flashDodgeKey).value_or(VK_LSHIFT);
+    cfg.flashParryVk = flashKeyToVk(opt.flashParryKey).value_or(VK_RBUTTON);
+    return cfg;
+}
+} // namespace
 bool Gameplay::active() const { return session_ != Session::idle; }
 TaskGroup Gameplay::activeGroup() const {
     if(session_==Session::combat)return TaskGroup::combat;
@@ -32,7 +58,7 @@ void Gameplay::setSession(GameKeys& keys, Session next) {
     if (session_ == Session::combat || session_ == Session::jenga) releaseAction(keys);
     if (session_ == Session::jenga) drop_.reset();
     session_ = next;
-    keys.setExclusive(active());
+    keys.setExclusive(active(), next == Session::combat);
 }
 
 void Gameplay::reset(GameKeys& keys) {
@@ -85,11 +111,12 @@ GameplayStep Gameplay::step(HWND, ScreenReader& screen, GameKeys& keys, const Ta
     releaseDue(keys,now);
     if(rhythmOnly && session_!=Session::idle && session_!=Session::rhythm) reset(keys);
     if (!rhythmOnly && tasks.combat && library && (session_ == Session::idle || session_ == Session::combat) && now >= combatAt_) {
-        const auto tick = combat_.step(screen, now, *library, screen.clientHeight() < 1080, extraCombatSignal);
+        const auto combatCfg = buildCombatConfig(options.combat);
+        const auto tick = combat_.step(screen, now, *library, screen.clientHeight() < 1080, extraCombatSignal, combatCfg);
         combatAt_ = realtime::nowMs() + tick.nextMs;
         if (tick.error) result.error = tick.error;
         setSession(keys, tick.active ? Session::combat : Session::idle);
-        if (tick.releaseAttack && held_ == VK_LBUTTON) releaseAction(keys);
+        if (tick.releaseAttack && (held_ == VK_LBUTTON || held_ == VK_RBUTTON || held_ == VK_MBUTTON)) releaseAction(keys);
         if (tick.action) {
             const auto vk = static_cast<WORD>(tick.action->vk);
             const bool sent = !held_ && screen.stillCurrent() && keys.setTaskKey(vk, true);
