@@ -608,7 +608,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
                 visibleSubmenu() == side,
             "editing a blacklist lost text or its side window");
     cycle(PanelPage::daily, L"日常");
-    require(GetDlgItem(root, firstDailyId + 6) && !GetDlgItem(root, 201) && !GetDlgItem(root, firstDailyId + 7),
+    require(GetDlgItem(root, firstDailyId + 7) && !GetDlgItem(root, 201) && !GetDlgItem(root, firstDailyId + 8),
             "production daily page mixed debug jobs or trigger tasks");
     SendDlgItemMessageW(root, firstDailyId+4, WM_KEYDOWN, VK_RIGHT, 0);
     side=visibleSubmenu();
@@ -656,7 +656,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     require(GetDlgItem(root, kCharactersRow) && GetDlgItem(root, kAccountsRow) && GetDlgItem(root, kGeneralRow) &&
                 !GetDlgItem(root, firstDailyId),
             "management content did not replace daily jobs");
-    for (int mgmtId : {kComponentsRow, kCharactersRow, kAccountsRow, kScheduleRow, kRoutesRow, kKeyMappingRow, kImportRow, kExportLogsRow, kGeneralRow}) {
+    for (int mgmtId : {kComponentsRow, kCharactersRow, kAccountsRow, kScheduleRow, kRoutesRow, kPatrolRow, kWorkshopRow, kKeyMappingRow, kImportRow, kExportLogsRow, kGeneralRow}) {
         require(!rowHasLeftMark(root, requiredRow(root, mgmtId)),
                 "management row unexpectedly drew a checkbox or mark");
     }
@@ -695,7 +695,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     require(GetDlgItem(root, firstDailyId) && !GetDlgItem(root, 201), "last category not restored on reopen");
     permanent();
     const auto bounds = windowBounds(root);
-    const auto naturalTail = windowBounds(requiredRow(root, firstDailyId + 6));
+    const auto naturalTail = windowBounds(requiredRow(root, firstDailyId + 7));
     const auto rowSpan = naturalTail.bottom - naturalTail.top;
     SetWindowPos(root, nullptr, 0, 0, bounds.right - bounds.left, (bounds.bottom - bounds.top) - rowSpan * 2,
                  SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER);
@@ -703,7 +703,7 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     RECT headerBefore = windowBounds(header), fixed[4]{};
     for (int i = 0; i < 4; ++i)
         fixed[i] = windowBounds(footer[i]);
-    require(!IsWindowVisible(requiredRow(root, firstDailyId + 6)), "test viewport did not require body scrolling");
+    require(!IsWindowVisible(requiredRow(root, firstDailyId + 7)), "test viewport did not require body scrolling");
     SendMessageW(root, WM_VSCROLL, SB_BOTTOM, 0);
     permanent();
     RECT headerAfter = windowBounds(header);
@@ -712,8 +712,8 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
         auto r = windowBounds(footer[i]);
         require(EqualRect(&fixed[i], &r), "scroll moved permanent command");
     }
-    auto tail = windowBounds(requiredRow(root, firstDailyId + 6));
-    require(IsWindowVisible(requiredRow(root, firstDailyId + 6)) && tail.top >= headerAfter.bottom &&
+    auto tail = windowBounds(requiredRow(root, firstDailyId + 7));
+    require(IsWindowVisible(requiredRow(root, firstDailyId + 7)) && tail.top >= headerAfter.bottom &&
                 tail.bottom <= fixed[0].top,
             "last daily row is obscured by fixed controls");
     SendMessageW(root, WM_MOUSEWHEEL, MAKEWPARAM(0, 8 * WHEEL_DELTA), 0);

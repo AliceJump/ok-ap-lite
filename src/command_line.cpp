@@ -27,6 +27,7 @@ constexpr TaskName oneTimeTasks[]{
     {5, L"home-orders"},
     {6, L"route"},
     {7, L"home-mill"},
+    {8, L"patrol"},
 };
 static_assert(std::size(oneTimeTasks) == std::size(panel::dailyItems));
 
@@ -185,7 +186,7 @@ void showUsage(bool error,bool headless) {
     auto line=[&](const wchar_t* flag,const wchar_t* label){
         message+=flag;message+=L"  ";message+=i18n::tr(label);message+=L"\r\n";
     };
-    line(L"-t, --task",L"使用 1–7 的编号或英文短名选择任务");
+    line(L"-t, --task",L"使用 1–8 的编号或英文短名选择任务");
     line(L"-e, --exit",L"一次性任务完成后退出");
     line(L"-h, --headless",L"无界面运行，可按名称单独启动常驻任务");
     line(L"--timeout-hours N",L"执行时限（0–12 小时，0 表示不限）");

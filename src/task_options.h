@@ -103,7 +103,9 @@ enum class OptionId : int {
     MillUseMax,
     MillLoop,
     MillLoopIntervalSec,
-    MillRelativeDim
+    MillRelativeDim,
+    PatrolQueue = 560,
+    PatrolManager
 };
 
 enum class TaskGroup {
@@ -121,7 +123,8 @@ enum class TaskGroup {
     claim,
     homeOrders,
     runRoute,
-    homeMill
+    homeMill,
+    runPatrol
 };
 enum class EditorKind { value, text, choice, command };
 
@@ -311,6 +314,11 @@ inline constexpr OptionSpec homeMillOptionSpecs[]{
     {OptionId::MillRelativeDim, L"灰卡用相对亮度判定", 0, 1, L"RelativeDim",
      L"开启 HDR 或色彩增强时勾上，改为与同帧其他卡片比亮度判断无料灰卡。"},
 };
+inline constexpr OptionSpec patrolOptionSpecs[]{
+    {OptionId::PatrolQueue, L"_巡游队列", 0, 0, L"Queue", L"按换行分隔的已保存巡游队列。", 1, EditorKind::text, 1, true},
+    {OptionId::PatrolManager, L"巡游管理", 0, 0, L"", L"打开巡游管理窗口，编辑飞行途径点、子路线与巡游队列。", 1,
+     EditorKind::command},
+};
 
 struct OptionChoice {
     int value;
@@ -423,6 +431,9 @@ inline constexpr const OptionSpec* optionSpec(OptionId id) {
     for (const auto& spec : homeMillOptionSpecs)
         if (spec.id == id)
             return &spec;
+    for (const auto& spec : patrolOptionSpecs)
+        if (spec.id == id)
+            return &spec;
     for (const auto& spec : routeOptionSpecs)
         if (spec.id == id)
             return &spec;
@@ -495,6 +506,9 @@ struct RouteOptions {
     bool repeat{};
     std::wstring queue;
 };
+struct PatrolOptions {
+    std::wstring queue;
+};
 
 inline std::vector<std::wstring> splitRouteQueue(std::wstring_view raw) {
     std::vector<std::wstring> out;
@@ -554,6 +568,7 @@ struct TaskOptions {
     daily::ClaimOptions claim;
     bool submitNormalOrders{};
     RouteOptions route;
+    PatrolOptions patrol;
 
     int get(OptionId id) const;
     bool set(OptionId id, int value);
@@ -574,7 +589,8 @@ constexpr std::size_t optionCapacity() {
     for(auto n:{std::size(generalOptionSpecs),std::size(minigameOptionSpecs),
                 std::size(starOptionSpecs),std::size(sprintOptionSpecs),std::size(combatOptionSpecs) + 1,
                 std::size(collectionOptionSpecs),std::size(dailyOptionSpecs),std::size(commissionOptionSpecs),
-                std::size(claimOptionSpecs),std::size(routeOptionSpecs),std::size(homeMillOptionSpecs)})
+                std::size(claimOptionSpecs),std::size(routeOptionSpecs),std::size(homeMillOptionSpecs),
+                std::size(patrolOptionSpecs)})
         if(n>result)result=n;
     return result;
 }
@@ -623,6 +639,9 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
             if (spec.id == OptionId::MillLoopIntervalSec && !options.homeMill.loop) continue;
             append(spec.id);
         }
+    }
+    else if (group == TaskGroup::runPatrol) {
+        append(OptionId::PatrolManager);
     }
     else if (group == TaskGroup::daily)
         for (const auto& spec : dailyOptionSpecs) {

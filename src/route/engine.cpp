@@ -178,8 +178,8 @@ bool RouteEngine::setMounted(bool mounted) {
     return false;
 }
 
-std::unique_ptr<Locator> RouteEngine::positionAt(const Route& route, map::XY origin) {
-    const auto* area = host_.mapCatalog().area(route.areaId);
+std::unique_ptr<Locator> RouteEngine::positionAt(int areaId, map::XY origin) {
+    const auto* area = host_.mapCatalog().area(areaId);
     if (!area)
         throw ErrorSignal{RouteOutcome::navigationError, L"找不到路线对应的地图区域。"};
     auto locator = host_.createLocator(*area, origin);
@@ -289,7 +289,8 @@ void RouteEngine::faceTakeoff(Locator& locator, const std::vector<Pose>& poses) 
 }
 
 bool RouteEngine::followLine(Locator& locator, std::vector<Pose> poses, FlightControl* flight, bool afterTransition,
-                             bool alignDeparture, bool stopAtEnd, std::optional<map::XY> dismountAt) {
+                             bool alignDeparture, bool stopAtEnd, std::optional<map::XY> dismountAt,
+                             double coastSeconds) {
     KeysGuard keysGuard{host_};
     bool landAtRelease = false;
     if (flight && dismountAt.has_value() && !poses.back().lift && poses.size() >= 2) {
@@ -530,7 +531,7 @@ bool RouteEngine::followLine(Locator& locator, std::vector<Pose> poses, FlightCo
                 precise = precise || (!flight && stopAtEnd);
             }
         } else if (flight && course.has_value()) {
-            const double coast = std::max(2.0, speed * 0.48);
+            const double coast = std::max(2.0, speed * coastSeconds);
             if ((line.totalLength() - line.progress()) < coast && remaining < coast) {
                 if (!precise) {
                     cameraYaw = heading;
@@ -825,12 +826,15 @@ map::XY RouteEngine::restingPosition(Locator& locator) {
 }
 
 void RouteEngine::replaySegment(const Route& route, std::size_t index, const std::vector<Pose>& path, Locator* locator,
-                                const std::function<bool()>& takeOff) {
+                                const std::function<bool()>& takeOff, std::size_t subroute) {
     if (path.empty())
         throw ErrorSignal{RouteOutcome::navigationError, L"路段轨迹为空。"};
+    std::vector<SubRoute> fb;
+    const auto& subs = route.effectiveSubroutes(fb);
+    const auto& sub = subs[std::min(subroute, subs.size() - 1)];
     std::unique_ptr<Locator> ownedLocator;
     if (!locator) {
-        ownedLocator = positionAt(route, route.start(index));
+        ownedLocator = positionAt(sub.areaId, sub.start(index));
         locator = ownedLocator.get();
     }
     const Pose& first = path.front();
@@ -1016,13 +1020,17 @@ bool RouteEngine::takeOffBeyondPoint() {
     return true;
 }
 
-void RouteEngine::rejoinSegment(const Route& route, std::size_t index, const std::vector<Pose>& path) {
+void RouteEngine::rejoinSegment(const Route& route, std::size_t index, const std::vector<Pose>& path,
+                                std::size_t subroute) {
     if (path.empty())
         throw ErrorSignal{RouteOutcome::navigationError, L"路段轨迹为空。"};
-    const auto* area = host_.mapCatalog().area(route.areaId);
+    std::vector<SubRoute> fb;
+    const auto& subs = route.effectiveSubroutes(fb);
+    const auto& sub = subs[std::min(subroute, subs.size() - 1)];
+    const auto* area = host_.mapCatalog().area(sub.areaId);
     if (!area)
         throw ErrorSignal{RouteOutcome::navigationError, L"找不到路线对应的地图区域。"};
-    auto locator = host_.createLocator(*area, route.start(index));
+    auto locator = host_.createLocator(*area, sub.start(index));
     if (!locator)
         throw ErrorSignal{RouteOutcome::navigationError, L"未能加载地图小图定位器。"};
     std::optional<map::XY> here;
@@ -1068,7 +1076,7 @@ void RouteEngine::rejoinSegment(const Route& route, std::size_t index, const std
             joinGroundPath(*locator, path[0].xz);
         }
     }
-    replaySegment(route, index, effective, locator.get(), takeOff);
+    replaySegment(route, index, effective, locator.get(), takeOff, subroute);
 }
 
 FrameBuffer RouteEngine::waitForFieldAfterCombat() {
@@ -1243,14 +1251,19 @@ RouteResult RouteEngine::createRoute(std::wstring_view name, std::wstring_view t
 }
 
 RouteResult RouteEngine::editSegment(const Route& route, std::size_t index, const RouteStore& store,
-                                     RecordingControl& control, Route& outRoute) {
+                                     RecordingControl& control, Route& outRoute, std::size_t subroute) {
     try {
         ScopeReset scope(*this, &control, false);
         const auto& catalog = host_.mapCatalog();
-        const auto* area = catalog.area(route.areaId);
+        std::vector<SubRoute> fb;
+        const auto& subs = route.effectiveSubroutes(fb);
+        if (subroute >= subs.size())
+            return {RouteOutcome::navigationError, L"子路线索引超出范围。"};
+        const auto& sub = subs[subroute];
+        const auto* area = catalog.area(sub.areaId);
         if (!area)
             return {RouteOutcome::navigationError, L"找不到路线对应的地图区域。"};
-        const map::XY origin = route.start(index);
+        const map::XY origin = sub.start(index);
         auto locator = host_.createLocator(*area, origin);
         if (!locator)
             return {RouteOutcome::navigationError, L"未能加载地图小图定位器。"};
@@ -1288,7 +1301,7 @@ RouteResult RouteEngine::editSegment(const Route& route, std::size_t index, cons
             const double captured = host_.activeTimeSec();
             const RecordingKeys keys = host_.sampleRecordingKeys();
             const auto position = locator->locate(frame, first ? 42 : 24);
-            if (first && (!position.has_value() || !route.canStart(index, *position, catalog)))
+            if (first && (!position.has_value() || !sub.canStart(index, *position, catalog)))
                 return {RouteOutcome::navigationError, L"请前往所选路段的起点，并确认小地图地形可见。"};
             const auto riding = position.has_value() ? host_.ocrRiding(frame) : std::nullopt;
             const double now = host_.activeTimeSec();
@@ -1363,7 +1376,7 @@ RouteResult RouteEngine::editSegment(const Route& route, std::size_t index, cons
                     const auto finished = recorder.finish();
                     checkCancel();
                     std::wstring err;
-                    const auto res = store.saveSegment(route, index, finished, catalog, outRoute, err);
+                    const auto res = store.saveSegment(route, index, finished, catalog, outRoute, err, nullptr, subroute);
                     if (res == RouteStore::SaveSegmentResult::disconnected)
                         return {RouteOutcome::navigationError, L"新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"};
                     if (res != RouteStore::SaveSegmentResult::ok)
@@ -1378,15 +1391,16 @@ RouteResult RouteEngine::editSegment(const Route& route, std::size_t index, cons
     }
 }
 
-RouteResult RouteEngine::previewSegment(const Route& route, std::size_t index, RecordingControl& control) {
+RouteResult RouteEngine::previewSegment(const Route& route, std::size_t index, RecordingControl& control,
+                                        std::size_t subroute) {
     try {
         ScopeReset scope(*this, &control, false);
         std::vector<Pose> segment;
         std::wstring err;
-        if (!route.loadSegment(index, host_.mapCatalog(), segment, err))
+        if (!route.loadSegment(index, host_.mapCatalog(), segment, err, subroute))
             return {RouteOutcome::navigationError, err};
         manualFrame();
-        replaySegment(route, index, segment);
+        replaySegment(route, index, segment, nullptr, {}, subroute);
         return {RouteOutcome::completed, L""};
     } catch (const ErrorSignal& e) {
         return {e.outcome, e.message};
@@ -1398,17 +1412,29 @@ RouteResult RouteEngine::runRoute(const Route& route, bool retryBlocked) {
     if (!isShiny && route.typeId != kRouteTypeWalk)
         return {RouteOutcome::navigationError, L"暂不支持此路线类型（" + route.typeId + L"）"};
 
-    std::vector<std::vector<Pose>> segments;
-    segments.reserve(route.points.size());
-    for (std::size_t i = 0; i < route.points.size(); ++i) {
-        std::vector<Pose> seg;
-        std::wstring err;
-        if (!route.loadSegment(i, host_.mapCatalog(), seg, err))
-            return {RouteOutcome::navigationError, err};
-        segments.push_back(std::move(seg));
-    }
-    if (segments.empty())
+    std::vector<SubRoute> fb;
+    const auto& subs = route.effectiveSubroutes(fb);
+    if (subs.empty())
         return {RouteOutcome::navigationError, L"请先录制至少一个途径点。"};
+
+    std::vector<std::vector<std::vector<Pose>>> subSegments;
+    subSegments.reserve(subs.size());
+    std::size_t totalSegments = 0;
+    for (std::size_t si = 0; si < subs.size(); ++si) {
+        if (subs[si].points.empty())
+            return {RouteOutcome::navigationError, L"请先录制至少一个途径点。"};
+        std::vector<std::vector<Pose>> segs;
+        segs.reserve(subs[si].points.size());
+        for (std::size_t li = 0; li < subs[si].points.size(); ++li) {
+            std::vector<Pose> seg;
+            std::wstring err;
+            if (!subs[si].loadSegment(li, host_.mapCatalog(), seg, err))
+                return {RouteOutcome::navigationError, err};
+            segs.push_back(std::move(seg));
+            ++totalSegments;
+        }
+        subSegments.push_back(std::move(segs));
+    }
 
     ScopeReset scope(*this, nullptr, isShiny);
     bossProgress_.reset();
@@ -1418,30 +1444,33 @@ RouteResult RouteEngine::runRoute(const Route& route, bool retryBlocked) {
         checkCancel();
         std::optional<std::size_t> movingSegment;
         try {
-            RouteOutcome tpErrKind = RouteOutcome::navigationError;
-            std::wstring tpErr;
-            if (!host_.teleportTo(route.areaId, route.waypointId, tpErrKind, tpErr)) {
-                if (tpErrKind == RouteOutcome::navigationError) {
-                    // Matches BaseScheduler.go_to_start MapLocalizationError fallback when arrow is stacked.
-                    std::wstring hudErr;
-                    if (!host_.returnMapHud(hudErr))
+            std::size_t globalIdx = 0;
+            for (std::size_t si = 0; si < subs.size(); ++si) {
+                const auto& sub = subs[si];
+                RouteOutcome tpErrKind = RouteOutcome::navigationError;
+                std::wstring tpErr;
+                if (!host_.teleportTo(sub.areaId, sub.waypointId, tpErrKind, tpErr)) {
+                    if (tpErrKind == RouteOutcome::navigationError) {
+                        std::wstring hudErr;
+                        if (!host_.returnMapHud(hudErr))
+                            throw ErrorSignal{tpErrKind, tpErr};
+                    } else {
                         throw ErrorSignal{tpErrKind, tpErr};
-                } else {
-                    throw ErrorSignal{tpErrKind, tpErr};
+                    }
                 }
-            }
 
-            bool rejoinNext = false;
-            for (std::size_t idx = 0; idx < segments.size(); ++idx) {
-                movingSegment = idx;
-                host_.onProgressInfo(RouteHost::ProgressKind::waypoint,
-                                     std::to_wstring(idx + 1) + L"/" + std::to_wstring(segments.size()));
-                if (rejoinNext)
-                    rejoinSegment(route, idx, segments[idx]);
-                else
-                    replaySegment(route, idx, segments[idx]);
-                movingSegment.reset();
-                rejoinNext = isShiny ? clearSite() : false;
+                bool rejoinNext = false;
+                for (std::size_t li = 0; li < subSegments[si].size(); ++li, ++globalIdx) {
+                    movingSegment = globalIdx;
+                    host_.onProgressInfo(RouteHost::ProgressKind::waypoint,
+                                         std::to_wstring(globalIdx + 1) + L"/" + std::to_wstring(totalSegments));
+                    if (rejoinNext)
+                        rejoinSegment(route, li, subSegments[si][li], si);
+                    else
+                        replaySegment(route, li, subSegments[si][li], nullptr, {}, si);
+                    movingSegment.reset();
+                    rejoinNext = isShiny ? clearSite() : false;
+                }
             }
             return {RouteOutcome::completed, L""};
         } catch (const ErrorSignal& exc) {

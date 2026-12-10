@@ -23,7 +23,7 @@ void gates() {
     const Mask text=bit(PackId::ocrCore)|bit(PackId::ocrMain)|bit(PackId::ocrRegex);
     for(int id:{kDialogId,kStarId,kPickupId,kSprintId,kComponentsRow,kGeneralRow,kExportLogsRow,kPanelPauseId,kPanelOverlayId})
         check(!row(id),"built-in action has an optional dependency");
-    for(int id:{kCombatId,kMinigameId,kCharactersRow,kAccountsRow,kScheduleRow,kRoutesRow,kImportRow})
+    for(int id:{kCombatId,kMinigameId,kCharactersRow,kAccountsRow,kScheduleRow,kRoutesRow,kPatrolRow,kWorkshopRow,kImportRow})
         check(row(id)==r,"advanced action is not disabled in an empty installation");
     check(row(firstDailyId)==(r|v) && row(firstDailyId+jobs::commission-1)==(r|v|text),"one-time task dependencies");
     check(row(firstDailyId+jobs::runRoute-1)==(r|v|text|bit(PackId::maps)),"runRoute map dependency");
@@ -54,13 +54,14 @@ void executionDependencies() {
     TaskSwitches armed;armed.pickup=armed.minigame=true;
     o.collection.pickup=o.collection.filterNames=o.minigames.jenga=true;
     check(forExecution(0,armed,o,common)==(r|v|cn|regex),"active trigger requirements");
-    check(!forJob(0,o,common) && !forJob(jobs::homeMill+1,o,common),"invalid job claimed package ownership");
+    check(!forJob(0,o,common) && !forJob(jobs::runPatrol+1,o,common),"invalid job claimed package ownership");
     for(int id:{jobs::home,jobs::claim})
         check(forExecution(id,armed,o,korean)==(r|v),"regular navigation requires no text/map/locale package");
     check(forJob(jobs::homeOrders,o,common)==(r|v|cn) &&
           forJob(jobs::homeMill,o,common)==(r|v|cn) &&
-          forJob(jobs::runRoute,o,korean)==(r|v|ko|regex|maps),
-          "orders, mill and route workflows use different text, map and regex resources");
+          forJob(jobs::runRoute,o,korean)==(r|v|ko|regex|maps) &&
+          forJob(jobs::runPatrol,o,korean)==(r|v|ko|regex|maps),
+          "orders, mill, route and patrol workflows use different text, map and regex resources");
     o.daily.multi=true;o.daily.independent=o.daily.commission=false;
     check(forJob(jobs::daily,o,korean)==(r|v|ko) && forField(OptionId::DailyMulti,1,o,korean)==(r|v|ko),
           "plain multi-account login incorrectly required regex");

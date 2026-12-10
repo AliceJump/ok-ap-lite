@@ -1,4 +1,5 @@
 #include "runtime_bridge.h"
+#include "../patrol/scheduler.h"
 
 #include "kibo_hunt.h"
 #include "vision_client.h"
@@ -495,6 +496,13 @@ struct RouteRunner::Impl final : RouteHost {
         return std::nullopt;
     }
 
+    std::vector<MarkerPoint> detectShinyMarkers(const FrameBuffer& frame) override {
+        if (const auto* cnn = vision ? vision.shinyCnn() : nullptr)
+            return cnn->detect(frame.image());
+        const auto view = makeHuntView(frame.image());
+        return specialKiboMarkers(view);
+    }
+
     bool extractSceneJpeg(const FrameBuffer& frame, std::vector<unsigned char>& outJpeg) override {
         return vision && vision.extractSceneJpeg(frame.image(), outJpeg);
     }
@@ -701,7 +709,8 @@ struct RouteRunner::Impl final : RouteHost {
                 if (!store.load(request.routeKey, maps.catalog, loaded, err)) {
                     out = {RouteOutcome::navigationError, err};
                 } else {
-                    out = engine.editSegment(loaded, request.segmentIndex, store, *request.control, updated);
+                    out = engine.editSegment(loaded, request.segmentIndex, store, *request.control, updated,
+                                             request.subrouteIndex);
                     if (out.ok())
                         outRoute = std::move(updated);
                 }
@@ -715,7 +724,26 @@ struct RouteRunner::Impl final : RouteHost {
                 if (!store.load(request.routeKey, maps.catalog, loaded, err)) {
                     out = {RouteOutcome::navigationError, err};
                 } else {
-                    out = engine.previewSegment(loaded, request.segmentIndex, *request.control);
+                    out = engine.previewSegment(loaded, request.segmentIndex, *request.control, request.subrouteIndex);
+                }
+                break;
+            }
+            case RouteRequest::Mode::patrolQueue:
+            case RouteRequest::Mode::patrolSingle: {
+                patrol::PatrolStore pstore;
+                const std::wstring single =
+                    request.mode == RouteRequest::Mode::patrolSingle ? request.routeKey : L"";
+                out = patrol::PatrolScheduler::runQueue(*this, pstore, request.queue, single, request.onPatrolProgress);
+                break;
+            }
+            case RouteRequest::Mode::patrolCapturePoint: {
+                patrol::PatrolPoint captured{};
+                out = patrol::PatrolScheduler::capturePoint(*this, request.patrolAreaId, captured);
+                if (request.onPatrolCaptured) {
+                    if (out.ok())
+                        request.onPatrolCaptured(captured, L"");
+                    else
+                        request.onPatrolCaptured(std::nullopt, out.message);
                 }
                 break;
             }

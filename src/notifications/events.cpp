@@ -24,6 +24,7 @@ std::optional<Message> Events::start(unsigned serial, int job) {
     case jobs::daily: text = i18n::tr(L"开始执行日常任务"); break;
     case jobs::runRoute: text = i18n::tr(L"开始运行路线"); break;
     case jobs::homeMill: text = i18n::tr(L"开始磨坊生产"); break;
+    case jobs::runPatrol: text = i18n::tr(L"开始运行巡游"); break;
     default: text = i18n::tr(L"任务已开始"); break;
     }
     return Message{title(job), std::move(text), false, true};

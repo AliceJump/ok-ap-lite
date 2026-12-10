@@ -95,7 +95,8 @@ bool Session::isRecordingRoute() const {
     if (routeRunner_)
         return routeRunner_->isRecording();
     return pendingRoute_ && (pendingRoute_->mode == route::RouteRequest::Mode::createRoute ||
-                             pendingRoute_->mode == route::RouteRequest::Mode::editSegment);
+                             pendingRoute_->mode == route::RouteRequest::Mode::editSegment ||
+                             pendingRoute_->mode == route::RouteRequest::Mode::patrolCapturePoint);
 }
 bool Session::routeFinished() const { return routeRunner_ && routeRunner_->isFinished(); }
 

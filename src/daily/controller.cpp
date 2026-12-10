@@ -31,8 +31,16 @@ void Controller::startRoute(route::RouteRequest request) {
     next_ = 0;
 }
 
+void Controller::startPatrol(route::RouteRequest request) {
+    session_ = std::make_unique<Session>(jobs::runPatrol);
+    session_->configureRoute(std::move(request));
+    status_ = L"ok-ap · 等待巡游任务";
+    next_ = 0;
+}
+
 bool Controller::pollBackgroundRouteFinish() {
-    return session_ && session_->job() == jobs::runRoute && session_->routeFinished();
+    return session_ && (session_->job() == jobs::runRoute || session_->job() == jobs::runPatrol) &&
+           session_->routeFinished();
 }
 
 void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr) {
@@ -51,7 +59,7 @@ void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gamepla
     gameplay.reset(keys);
     keys.setExclusive(false);
     ocr.cancel();
-    if (session_->job() == jobs::runRoute)
+    if (session_->job() == jobs::runRoute || session_->job() == jobs::runPatrol)
         session_->suspendRoute(keys, screen, gameplay, realtime::nowMs());
     else
         session_->suspend(realtime::nowMs());
@@ -63,7 +71,7 @@ void Controller::suspend(GameKeys& keys, ScreenReader& screen, Gameplay& gamepla
 void Controller::stop(GameKeys& keys, ScreenReader& screen, Gameplay& gameplay, GameOcr& ocr) {
     suspend(keys,screen,gameplay,ocr);
     if (session_) {
-        if (session_->job() == jobs::runRoute)
+        if (session_->job() == jobs::runRoute || session_->job() == jobs::runPatrol)
             session_->cancelRoute(keys, screen, gameplay);
         else
             session_->cancel();
@@ -129,7 +137,7 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
     }
     if(delegated) return {*delegated};
     if (now<next_) return wait(next_);
-    const auto tick = (session_->job() == jobs::runRoute)
+    const auto tick = (session_->job() == jobs::runRoute || session_->job() == jobs::runPatrol)
         ? session_->advanceRoute(owner, game, screen, keys, gameplay, ocr, language, options, library, now)
         : session_->advance(game,screen,ocr,language,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now,options.home,options.homeMill);
     round_ = session_->nextFinishedRound();
@@ -164,7 +172,8 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
         default: break;
     }
     confirmOnRelease_=clicked_ && (session_->job()==jobs::homeOrders || session_->job()==jobs::runRoute ||
-        session_->job()==jobs::home || session_->job()==jobs::homeMill || session_->runningSubtask()==jobs::home);
+        session_->job()==jobs::runPatrol || session_->job()==jobs::home || session_->job()==jobs::homeMill ||
+        session_->runningSubtask()==jobs::home);
     if (!confirmOnRelease_) session_->acknowledge(sent);
     if (held_ || clicked_) { releaseAt_=realtime::nowMs()+a.holdMs; return wait(releaseAt_); }
     return fight_.active() ? ControllerTick{1} : wait(next_);
