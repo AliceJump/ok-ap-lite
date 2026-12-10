@@ -183,7 +183,7 @@ std::optional<Point> starLinkStep(Reader& reader, StarLinkState& state, std::uin
     }
     const bool cooling = state.lastClick && now - *state.lastClick < static_cast<std::uint64_t>(options.cooldownMs);
     // Multi-frame confirmation needs fresh observations even while cooling.
-    if (cooling && options.hitFrames == 1 && !options.drawDebug) return {};
+    if (cooling && options.hitFrames == 1) return {};
 
     Image image = reader.read(roi);
     if (!image.pixels || image.stride < roi.w || image.rect.x != roi.x || image.rect.y != roi.y ||

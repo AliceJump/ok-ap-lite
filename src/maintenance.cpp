@@ -11,7 +11,7 @@ constexpr DWORD signature=0x314d5041;
 struct Packet {
     DWORD signature,bytes,parent,child;
     HWND owner;
-    DWORD pack,action,paused,debug,editing;
+    DWORD pack,action,paused,editing;
 };
 struct View {
     Packet* p;
@@ -35,7 +35,7 @@ bool handOver(HWND owner,const Request& request) {
     if(!view.p)return false;
     auto& p=*view.p;
     p={signature,sizeof(Packet),pid,0,owner,static_cast<DWORD>(request.pack),static_cast<DWORD>(request.action),
-       request.paused,request.debug,request.editing};
+       request.paused,request.editing};
     HANDLE handles[]{mapping.value,parent.value,ready.value};
     auto args=L"\""+exe+L"\" "+prefix;
     for(const auto h:handles)args+=std::to_wstring(reinterpret_cast<std::uintptr_t>(h))+L" ";
@@ -73,14 +73,14 @@ Startup receive(const wchar_t* tail,Request& request,HANDLE& singleton) {
        !p.parent || GetProcessId(parent.value)!=p.parent || !owned::creator(p.parent) ||
        !GetWindowThreadProcessId(p.owner,&ownerPid) || ownerPid!=p.parent ||
        p.pack>static_cast<DWORD>(components::PackId::maps) || !components::componentMaintenanceAction(action) ||
-       p.paused>1 || p.editing>1 || p.debug>1)return Startup::invalid;
+       p.paused>1 || p.editing>1)return Startup::invalid;
     const auto exe=owned::imagePath(GetCurrentProcess()),previous=owned::imagePath(parent.value);
     if(exe.empty() || previous.empty() || CompareStringOrdinal(exe.c_str(),-1,previous.c_str(),-1,TRUE)!=CSTR_EQUAL)
         return Startup::invalid;
     owned::Handle guard{OpenMutexW(SYNCHRONIZE,FALSE,desktopMutexName().c_str())};
     if(!guard.value || !SetEvent(ready.value) || WaitForSingleObject(parent.value,INFINITE)!=WAIT_OBJECT_0)
         return Startup::invalid;
-    request={static_cast<components::PackId>(p.pack),action,p.paused!=0,p.debug!=0,p.editing!=0};
+    request={static_cast<components::PackId>(p.pack),action,p.paused!=0,p.editing!=0};
     singleton=guard.value;
     guard.value=nullptr;
     return Startup::ready;

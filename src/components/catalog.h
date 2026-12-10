@@ -24,6 +24,8 @@ const std::filesystem::path& adjacentComponents();
 std::filesystem::path installedRoot(PackId id);
 std::filesystem::path installedFile(PackId id,const std::filesystem::path& relative);
 bool installed(PackId id);
+void cleanupOldVersions(PackId id);
+void cleanupOldVersions();
 bool removeLocal(PackId id,std::wstring* error=nullptr);
 bool installLocal(PackId id,const std::filesystem::path& source,std::wstring* error=nullptr,
                   const std::atomic<bool>* cancel=nullptr);

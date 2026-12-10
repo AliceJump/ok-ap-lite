@@ -1,5 +1,5 @@
 #include "combat/hud.h"
-#include "diagnostics/templates/project.h"
+#include "../fixture_image.h"
 #include "map/catalog.h"
 #include "route/engine.h"
 #include "route/kibo_hunt.h"
@@ -18,7 +18,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace lite;
 using namespace lite::route;
-using diagnostics::templates::Pixels;
+using lite::test::Pixels;
 
 void check(bool ok, const char* why) {
     if (!ok)
@@ -29,7 +29,7 @@ Image asImage(const Pixels& p) { return {p.bgra.data(), p.width, {0, 0, p.width,
 
 Pixels loadFixture(const fs::path& p) {
     Pixels px;
-    check(diagnostics::templates::readImage(p, px), "read fixture image");
+    check(lite::test::readImage(p, px), "read fixture image");
     return px;
 }
 
@@ -278,9 +278,9 @@ void testKiboHuntFixtures(const fs::path& kiboDir) {
     }
 }
 
-void testRouteVisionDll(const fs::path& dllPath, const fs::path& mapsRoot, const fs::path& fixturesRoot) {
+void testRouteVisionDll(const fs::path& mapsRoot, const fs::path& fixturesRoot) {
     RouteVision vision;
-    check(vision.open(dllPath, mapsRoot), "open RouteVision DLL and maps");
+    check(vision.open(), "open RouteVision DLL and maps");
 
     map::Catalog catalog;
     check(catalog.load(mapsRoot), "load map catalog");
@@ -363,16 +363,15 @@ void testRouteVisionDll(const fs::path& dllPath, const fs::path& mapsRoot, const
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 4) {
-        std::fputs("Usage: route_vision_test <okap-vision.dll> <assets/map> <tests/route/fixtures>\n", stderr);
+    if (argc < 3) {
+        std::fputs("Usage: route_vision_test <assets/map> <tests/route/fixtures>\n", stderr);
         return 2;
     }
     try {
-        const fs::path dllPath(argv[1]);
-        const fs::path mapsRoot(argv[2]);
-        const fs::path fixturesRoot(argv[3]);
+        const fs::path mapsRoot(argv[1]);
+        const fs::path fixturesRoot(argv[2]);
         testKiboHuntFixtures(fixturesRoot / "kibo");
-        testRouteVisionDll(dllPath, mapsRoot, fixturesRoot);
+        testRouteVisionDll(mapsRoot, fixturesRoot);
     } catch (const std::exception& exc) {
         std::fprintf(stderr, "route_vision_test failed: %s\n", exc.what());
         return 1;

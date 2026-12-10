@@ -262,8 +262,7 @@ void inputAndConfirmationTests() {
     game.calibrate();
     require(!game.step(), "key between bands caused click");
     game.offer(middleBand, 580);
-    require(game.state.phase == TreasurePhase::unlocking && game.state.debug.key && game.state.debug.target &&
-            game.state.debug.bands.size() == 3, "unposted action or debug geometry");
+    require(game.state.phase == TreasurePhase::unlocking, "unposted action phase");
     game.screen.key(500);
     require(!game.step(), "unposted click was retained after the key moved");
     treasureClickPosted(game.state, game.now);
@@ -280,12 +279,10 @@ void inputAndConfirmationTests() {
     game.step();
     require(game.state.phase == TreasurePhase::confirmingClick && !game.state.absenceSince,
             "one missing band frame counted as a successful click");
-    game.options.drawDebug = false;
     game.screen.fill(middleBand, background);
     game.step(349);
     game.step(1);
-    require(game.state.remaining.size() == 3 && !game.state.debug.key && game.state.debug.bands.empty(),
-            "settling threshold or debug toggle");
+    require(game.state.remaining.size() == 3, "settling threshold");
     game.step();
     require(game.state.remaining.size() == 2 && game.state.calibrated.size() == 3, "cached layout was rebuilt");
 

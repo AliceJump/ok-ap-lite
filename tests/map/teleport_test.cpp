@@ -1,5 +1,5 @@
 #include "map/teleport.h"
-#include "diagnostics/templates/project.h"
+#include "../fixture_image.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -48,7 +48,7 @@ struct Game final : Frame, Reader {
     int recenterClicks{}, staleDetailEscapes{};
     std::vector<Point> dragOrigins;
     std::vector<std::uint32_t> pixels_;
-    diagnostics::templates::Pixels physical_;
+    lite::test::Pixels physical_;
     int physicalReads{};
     XY world{-1234, -1234};
     void paintButton() {
@@ -519,8 +519,8 @@ void cases(const Catalog& data) {
 }
 void installedMeasurement(const fs::path& fixtures, const Catalog& data) {
     Game game(L"200000/2000001", data, 200000);
-    diagnostics::templates::Pixels crop;
-    check(diagnostics::templates::readImage(fixtures / "village.png", crop), "real positional fixture");
+    lite::test::Pixels crop;
+    check(lite::test::readImage(fixtures / "village.png", crop), "real positional fixture");
     for (int y = 0; y < crop.height; ++y)
         std::copy_n(crop.bgra.data() + y * crop.width, crop.width,
                     game.pixels_.data() + std::size_t(y + 395) * 1920 + 304);

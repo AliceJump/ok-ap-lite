@@ -127,7 +127,58 @@ struct DeletePins {
         for(const auto& f:d.members)if(const DWORD code=take(root/f.path))return code;
         return ERROR_SUCCESS;
     }
+    bool acquireTree(const fs::path& root) {
+        auto walk=[&](auto&& self,const fs::path& dir)->bool {
+            const DWORD da=GetFileAttributesW(dir.c_str());
+            if(da==INVALID_FILE_ATTRIBUTES || !(da&FILE_ATTRIBUTE_DIRECTORY) ||
+               (da&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_READONLY)))
+                return false;
+            std::error_code ec;
+            for(fs::directory_iterator it(dir,ec),end;!ec && it!=end;it.increment(ec)) {
+                const fs::path p=it->path();
+                const DWORD a=GetFileAttributesW(p.c_str());
+                if(a==INVALID_FILE_ATTRIBUTES || (a&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_READONLY)))
+                    return false;
+                if(a&FILE_ATTRIBUTE_DIRECTORY) {
+                    if(!self(self,p))return false;
+                } else {
+                    HANDLE h=CreateFileW(p.c_str(),DELETE,FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
+                                         FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+                    if(h==INVALID_HANDLE_VALUE)return false;
+                    handles.push_back(h);
+                }
+            }
+            return !ec;
+        };
+        return walk(walk,root);
+    }
 };
+bool isLowerHex64(std::wstring_view s) {
+    if(s.size()!=64)return false;
+    for(wchar_t c:s)if(!((c>=L'0' && c<=L'9') || (c>=L'a' && c<=L'f')))return false;
+    return true;
+}
+bool sameInsensitive(std::wstring_view a,std::wstring_view b) {
+    return a.size()==b.size() &&
+           CompareStringOrdinal(a.data(),static_cast<int>(a.size()),b.data(),static_cast<int>(b.size()),TRUE)==CSTR_EQUAL;
+}
+bool hasExactMarker(const fs::path& dir,std::wstring_view name) {
+    const fs::path marker=dir/L".installed";
+    const DWORD attr=GetFileAttributesW(marker.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES ||
+       (attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_READONLY)))
+        return false;
+    Handle file(CreateFileW(marker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                            FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(file.h==INVALID_HANDLE_VALUE)return false;
+    LARGE_INTEGER sz{};
+    if(!GetFileSizeEx(file.h,&sz) || sz.QuadPart!=64)return false;
+    std::array<char,64> buf{};
+    if(!readExact(file.h,buf.data(),64))return false;
+    for(std::size_t i=0;i<64;++i)
+        if(static_cast<unsigned char>(buf[i])!=static_cast<unsigned char>(name[i]))return false;
+    return true;
+}
 }
 
 bool installLocal(PackId id,const fs::path& source,std::wstring* error,const std::atomic<bool>* cancel) {
@@ -154,7 +205,9 @@ bool installLocal(PackId id,const fs::path& source,std::wstring* error,const std
     if(allValid(*d,installedRoot(id))) {
         if(cancelled(cancel))return fail(error,L"已取消安装");
         Handle lease(CreateFileW(leaseFile.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-        return lease.h!=INVALID_HANDLE_VALUE || fail(error,L"无法打开组件使用标记");
+        if(lease.h==INVALID_HANDLE_VALUE)return fail(error,L"无法打开组件使用标记");
+        cleanupOldVersions(id);
+        return true;
     }
     Handle exclusive(CreateFileW(leaseFile.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(exclusive.h==INVALID_HANDLE_VALUE)return fileError(id,GetLastError(),L"无法打开组件使用标记",error);
@@ -200,7 +253,93 @@ bool installLocal(PackId id,const fs::path& source,std::wstring* error,const std
     }
     pins.clear();
     if(replace)discard(group,stale);
+    cleanupOldVersions(id);
     return true;
+}
+
+void cleanupOldVersions(PackId id) {
+    const auto* d=description(id);
+    if(!d)return;
+    const auto root=storePath();
+    if(root.empty())return;
+    const DWORD rootAttr=GetFileAttributesW(root.c_str());
+    if(rootAttr==INVALID_FILE_ATTRIBUTES || !(rootAttr&FILE_ATTRIBUTE_DIRECTORY) ||
+       (rootAttr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_READONLY)))
+        return;
+    if(GetFileAttributesW((root/L".ok-ap-portable").c_str())!=INVALID_FILE_ATTRIBUTES)return;
+    const auto group=root/fs::path(idName(id));
+    const DWORD groupAttr=GetFileAttributesW(group.c_str());
+    if(groupAttr==INVALID_FILE_ATTRIBUTES || !(groupAttr&FILE_ATTRIBUTE_DIRECTORY) ||
+       (groupAttr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_READONLY)))
+        return;
+    const auto currentSha=files::fromUtf8(d->info.sha256);
+    std::vector<std::wstring> staleDirs, orphanLeases;
+    std::error_code ec;
+    for(fs::directory_iterator it(group,ec),end;!ec && it!=end;it.increment(ec)) {
+        const fs::path entry=it->path();
+        const std::wstring name=entry.filename().native();
+        const DWORD attr=GetFileAttributesW(entry.c_str());
+        if(attr==INVALID_FILE_ATTRIBUTES || (attr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_READONLY)))continue;
+        if((attr&FILE_ATTRIBUTE_DIRECTORY) && isLowerHex64(name) && !sameInsensitive(name,currentSha) &&
+           hasExactMarker(entry,name)) {
+            staleDirs.push_back(name);
+        } else if(!(attr&FILE_ATTRIBUTE_DIRECTORY) && name.size()==69 && name.rfind(L".use-",0)==0) {
+            const std::wstring sha=name.substr(5);
+            if(isLowerHex64(sha) && !sameInsensitive(sha,currentSha))orphanLeases.push_back(sha);
+        }
+    }
+    if(ec)return;
+    for(const auto& sha:staleDirs) {
+        const auto key=std::wstring(L"Local\\OkApComponent-")+sha;
+        Handle mutex(CreateMutexW(nullptr,FALSE,key.c_str()));
+        if(!mutex.h)continue;
+        const auto waited=WaitForSingleObject(mutex.h,0);
+        if(waited!=WAIT_OBJECT_0 && waited!=WAIT_ABANDONED)continue;
+        struct Unlock { HANDLE h;~Unlock(){ReleaseMutex(h);} } unlock{mutex.h};
+        const fs::path candidate=group/sha, leaseFile=group/(L".use-"+sha);
+        const DWORD leaseAttr=GetFileAttributesW(leaseFile.c_str());
+        Handle lease(INVALID_HANDLE_VALUE);
+        if(leaseAttr!=INVALID_FILE_ATTRIBUTES) {
+            if(leaseAttr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_READONLY))continue;
+            lease.h=CreateFileW(leaseFile.c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,OPEN_EXISTING,
+                                FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+            if(lease.h==INVALID_HANDLE_VALUE)continue;
+        } else if(GetLastError()!=ERROR_FILE_NOT_FOUND) {
+            continue;
+        }
+        DeletePins pins;
+        if(!pins.acquireTree(candidate))continue;
+        pins.clear();
+        const auto token=files::uniqueId();
+        if(token.empty())continue;
+        const auto stale=group/(L".install-"+files::fromUtf8(token)+L"-stale");
+        if(!MoveFileExW(candidate.c_str(),stale.c_str(),MOVEFILE_WRITE_THROUGH))continue;
+        if(lease.h!=INVALID_HANDLE_VALUE) {
+            CloseHandle(std::exchange(lease.h,INVALID_HANDLE_VALUE));
+            DeleteFileW(leaseFile.c_str());
+        }
+        discard(group,stale);
+    }
+    for(const auto& sha:orphanLeases) {
+        if(GetFileAttributesW((group/sha).c_str())!=INVALID_FILE_ATTRIBUTES)continue;
+        const auto key=std::wstring(L"Local\\OkApComponent-")+sha;
+        Handle mutex(CreateMutexW(nullptr,FALSE,key.c_str()));
+        if(!mutex.h)continue;
+        const auto waited=WaitForSingleObject(mutex.h,0);
+        if(waited!=WAIT_OBJECT_0 && waited!=WAIT_ABANDONED)continue;
+        struct Unlock { HANDLE h;~Unlock(){ReleaseMutex(h);} } unlock{mutex.h};
+        if(GetFileAttributesW((group/sha).c_str())!=INVALID_FILE_ATTRIBUTES)continue;
+        const fs::path leaseFile=group/(L".use-"+sha);
+        Handle lease(CreateFileW(leaseFile.c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,OPEN_EXISTING,
+                                 FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        if(lease.h==INVALID_HANDLE_VALUE)continue;
+        CloseHandle(std::exchange(lease.h,INVALID_HANDLE_VALUE));
+        DeleteFileW(leaseFile.c_str());
+    }
+}
+
+void cleanupOldVersions() {
+    for(const auto& p:catalog())cleanupOldVersions(p.id);
 }
 
 bool removeLocal(PackId id,std::wstring* error) {

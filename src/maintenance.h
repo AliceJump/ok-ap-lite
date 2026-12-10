@@ -6,7 +6,7 @@ namespace lite::maintenance {
 struct Request {
     components::PackId pack{};
     PanelComponentAction action{};
-    bool paused{}, debug{}, editing{};
+    bool paused{}, editing{};
 };
 enum class Startup { ordinary, ready, invalid };
 // The successor owns the desktop singleton before the prior host closes.

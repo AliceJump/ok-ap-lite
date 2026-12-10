@@ -119,21 +119,14 @@ void minigameAndTaskCases() {
     p.task(L"DailyTask", u8R"json({"家园每日":false,"生成汇总文件":false,"多账户独立配置":true})json");
     p.task(L"CommissionDailyTask", u8R"json({"选择委托":"湍流之守","使用游戏内自动战斗":true})json");
     p.task(L"HomeOrderTask",u8R"json({"提交普通订单":true})json");
-    p.task(L"TestTeleportTask",u8R"json({"目标传送点":"701001/70103"})json");
     p.task(L"ClaimDailyTask", u8R"json({"删除已读邮件":false})json");
-    p.task(L"TestScreenshotTask", u8R"json({"截图延迟(秒)":1.25})json");
-    p.task(L"TestInteractionTask", u8R"json({"点击方式":"foreground_post"})json");
-    p.task(L"TestTreasureBandTask",
-           u8R"json({"最小长宽比":1.85,"_检测间隔(秒)":0.31,"目标界面":"page_login"})json");
-    p.task(L"TestUINavigateTask",
-           u8R"json({"目标界面":"page_home_building_crafting_table","超时时间(秒)":1.55})json");
     p.task(
         L"Basic Options",
         R"json({"Auto Start Game When App Starts":true,"Exit App when Game Exits":true,"Mute Game while in Background":true,"Launch with DX11":true,"Start/Stop":"None","Trigger Interval":71,"Enable Blur":true,"Blur Algorithm":"Blur","Blur Interval":1.56,"Enable MCP Server":true,"Discord Webhook":"PRIVATE-SECRET"})json");
     const std::string ini = "[StarLink]\nGreen=1\n[External]\nManual=keep\n";
     p.put(p.destination / L"settings.ini", ini);
     auto draft = p.view();
-    require(draft.kept == 1 && draft.settings > 32 && contents(p.destination / L"settings.ini") == ini,
+    require(draft.kept == 1 && draft.settings > 24 && contents(p.destination / L"settings.ini") == ini,
             "preview counters");
     p.commit(draft);
     auto app = loadAppSettings();
@@ -142,12 +135,10 @@ void minigameAndTaskCases() {
     require(app.options.star.green && app.options.star.holdMs == 12 && app.options.star.cooldownMs == 197,
             "INI explicit default wins");
     const auto& opt = app.options;
-    require(opt.submitNormalOrders && opt.debug.teleportPoint==L"701001/70103" &&
-            std::wstring_view(opt.choiceLabel(OptionId::TeleportPoint))==L"牧场","upstream order option and persistent map ID");
+    require(opt.submitNormalOrders, "upstream order option");
     require(!opt.minigames.jenga && opt.minigames.rhythm && opt.minigames.treasure &&
                 opt.get(OptionId::JengaLead) == 70 && opt.get(OptionId::JengaFall) == 470 &&
-                opt.get(OptionId::JengaDrift) == 300 && opt.minigames.inputDelayMs == 35 &&
-                !opt.get(OptionId::TreasureDebug),
+                opt.get(OptionId::JengaDrift) == 300 && opt.minigames.inputDelayMs == 35,
             "official per-game config/trigger precedence");
     const std::pair<OptionId, int> values[]{{OptionId::TreasureStable, 7},
                                             {OptionId::TreasureTolerance, 4},
@@ -163,12 +154,6 @@ void minigameAndTaskCases() {
                                             {OptionId::SprintCharacters, 3},
                                             {OptionId::SprintInterval, 409},
                                             {OptionId::SwitchInterval, 1000},
-                                            {OptionId::DebugShotDelay, 1250},
-                                            {OptionId::DebugMethod, 1},
-                                            {OptionId::DebugAspect, 1850},
-                                            {OptionId::DebugBandInterval, 310},
-                                            {OptionId::DebugPage, 5},
-                                            {OptionId::DebugTimeout, 1550},
                                             {OptionId::AutoStartGame, 1},
                                             {OptionId::ExitWhenGameExits, 1},
                                             {OptionId::MuteWhenBackground, 1},

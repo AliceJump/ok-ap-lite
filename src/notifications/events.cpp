@@ -15,7 +15,7 @@ std::wstring detail(std::wstring_view text) {
     return i18n::display(text);
 }
 }
-std::optional<Message> Events::start(unsigned serial, int job, const diagnostics::Options& options) {
+std::optional<Message> Events::start(unsigned serial, int job) {
     if (!serial || serial == started_ || serial == ended_ || title(job).empty()) return {};
     started_ = serial;
     round_ = 0;
@@ -23,10 +23,6 @@ std::optional<Message> Events::start(unsigned serial, int job, const diagnostics
     switch (job) {
     case jobs::daily: text = i18n::tr(L"开始执行日常任务"); break;
     case jobs::runRoute: text = i18n::tr(L"开始运行路线"); break;
-    case jobs::screenshot: return {}; // the upstream screenshot task only notifies when saving finishes
-    case jobs::interaction: text = i18n::format(L"测试输入方式：{0}", {optionChoiceLabel(OptionId::DebugMethod, int(options.method))}); break;
-    case jobs::bands: text = i18n::tr(options.autoOverlay ? L"颜色带检测已开始，覆盖层正在画框" : L"颜色带检测已开始，覆盖层未开启"); break;
-    case jobs::navigation: text = i18n::format(L"开始导航前往{0}", {i18n::tr(optionChoiceLabel(OptionId::DebugPage, int(options.target)))}); break;
     default: text = i18n::tr(L"任务已开始"); break;
     }
     return Message{title(job), std::move(text), false, true};
@@ -51,23 +47,12 @@ std::optional<Message> Events::report(unsigned serial, std::wstring_view issue) 
     reported_ = serial;
     return Message{title(1), detail(issue), true, false};
 }
-std::optional<Message> Events::treasure(TreasureEvent event, const std::vector<Rect>* bands) {
+std::optional<Message> Events::treasure(TreasureEvent event) {
     if (event == TreasureEvent::none || event == previous_) return {};
     switch (event) {
     case TreasureEvent::detected:
         previous_ = event;
         return Message{i18n::tr(L"宝箱开锁"),i18n::tr(L"检测到宝箱，进入条带校准阶段"), false, true};
-    case TreasureEvent::calibrated: {
-        previous_ = event;
-        const auto count = bands ? bands->size() : 0;
-        std::wstring ranges;
-        if (bands) for (const auto& rect : *bands) {
-            if (!ranges.empty()) ranges += L", ";
-            ranges += std::to_wstring(rect.y) + L"–" + std::to_wstring(rect.y + rect.h);
-        }
-        return Message{i18n::tr(L"宝箱开锁"), i18n::format(L"条带校准完成，共 {0} 条，Y 区间 [{1}]",
-                                   {std::to_wstring(count), ranges}), false, true};
-    }
     case TreasureEvent::completed:
         previous_ = event;
         return Message{i18n::tr(L"宝箱开锁"),i18n::tr(L"宝箱开锁完成"), false, false};

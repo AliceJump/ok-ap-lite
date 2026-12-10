@@ -57,10 +57,7 @@ $dataFiles = @('src/local_files.cpp','src/native_png.cpp')
 $dailyCore = @('src/daily/home.cpp','src/daily/navigation.cpp','src/daily/claim.cpp','src/daily/commission.cpp')
 $runnerFiles = $dailyCore + @('src/daily/accounts.cpp','src/daily/json.cpp','src/daily/account_login.cpp',
     'src/daily/runner.cpp','src/game_screenshot.cpp')
-$diagnosticFiles = @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/interaction.cpp',
-    'src/diagnostics/logs.cpp','src/diagnostics/threads.cpp','src/diagnostics/manual_analysis.cpp')
-$templateProject = @('src/diagnostics/templates/project.cpp','src/diagnostics/templates/export.cpp','src/diagnostics/templates/image.cpp')
-$templateEditor = $templateProject + @('src/diagnostics/templates/canvas.cpp','src/diagnostics/template_editor.cpp')
+$diagnosticFiles = @('src/diagnostics/logs.cpp')
 $noticeFiles = @('src/notifications/events.cpp','src/notifications/delivery.cpp')
 $importFiles = @('src/import/input.cpp','src/import/tasks.cpp','src/import/accounts.cpp','src/import/portraits.cpp',
                  'src/import/transaction.cpp','src/import/upstream.cpp','src/native_picker.cpp')
@@ -79,7 +76,7 @@ $runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surfa
         'src/management/bridge.cpp','src/management/provider.cpp','src/maintenance.cpp',
         'src/daily/controller.cpp','src/daily/gesture.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
         'src/command_line.cpp','src/components/cli.cpp','src/i18n/text.cpp') + $rhythmFiles + $treasureFiles + $combatFiles + $ocrFiles + $jengaFiles +
-        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles + $templateEditor + $orderFiles + $mapFiles + $routeFiles
+        $runnerFiles + $dataFiles + $diagnosticFiles + $realtimeFiles + $scheduleFiles + $deviceFiles + $packageManager + $importFiles + $noticeFiles + $orderFiles + $mapFiles + $routeFiles
 
 $productionInputs = @('src/main.cpp','src/base/runtime.cpp') + $runtimeFiles
 $productionInputs | Select-Object -Unique | Set-Content -LiteralPath (Join-Path $include 'runtime_sources.txt') -Encoding ascii
@@ -150,7 +147,7 @@ function Get-TargetObject([string]$Relative) {
     return $obj
 }
 
-function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [switch]$Window, [switch]$VisionResource, [switch]$RuntimeObjects) {
+function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [switch]$Window, [switch]$RuntimeObjects) {
     $inputs = @($Files | Select-Object -Unique | ForEach-Object {
         if ($RuntimeObjects -and $_.StartsWith('src/')) {
             # Use the optimized object actually linked into okap-runtime.dll.
@@ -191,12 +188,12 @@ function Build-Target([string]$Name, [string[]]$Files, [string[]]$Libraries, [sw
         elseif ($Name -eq 'map_vision_test') { & $binary (Join-Path $out 'okap-vision.dll') (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
         elseif ($Name -eq 'map_teleport_test') { & $binary (Join-Path $root 'assets/map') (Join-Path $root 'tests/map/fixtures') }
         elseif ($Name -eq 'route_store_test') { & $binary (Join-Path $root 'assets/map') }
-        elseif ($Name -eq 'route_vision_test') { & $binary (Join-Path $out 'okap-vision.dll') (Join-Path $root 'assets/map') (Join-Path $root 'tests/route/fixtures') }
+        elseif ($Name -eq 'route_vision_test') { & $binary (Join-Path $root 'assets/map') (Join-Path $root 'tests/route/fixtures') }
         elseif ($Name -eq 'route_engine_test' -or $Name -eq 'route_integration_test') { & $binary (Join-Path $root 'assets/map') }
         elseif ($Name -eq 'rhythm_test') { & $binary (Join-Path $root 'tests/rhythm/fixtures') }
         elseif ($Name -in @('combat_hud_test','combat_test','character_flyout_test')) { & $binary (Join-Path $root 'tests/combat/fixtures') }
         elseif ($Name -eq 'commission_test') { & $binary (Join-Path $root 'tests/commission/fixtures') }
-        elseif ($Name -eq 'collection_test' -or $Name -eq 'manual_analysis_test') { & $binary (Join-Path $root 'tests/collection/fixtures') }
+        elseif ($Name -eq 'collection_test') { & $binary (Join-Path $root 'tests/collection/fixtures') }
         elseif ($Name -eq 'legacy_menu_test') { & $binary (Join-Path $root 'tests/navigation/fixtures') }
         elseif ($Name -eq 'uid_test') { & $binary (Join-Path $out 'okap-vision.dll') (Join-Path $root 'tests/uid/fixtures') }
         elseif ($Name -eq 'export_test') { & $pythonExe (Join-Path $root 'tests/diagnostics/export_check.py') $binary }
@@ -248,7 +245,7 @@ try {
         Build-Target 'collection_cancel_test' ($ocrFiles + 'tests/collection_cancel_test.cpp') @('user32') -RuntimeObjects
         $dailyTests = $dailyCore + $rulesFiles + @('src/combat/hud.cpp','src/text_button.cpp')
         $frameTests = $ocrFiles + $dataFiles + @('src/daily/frame.cpp','src/device/login_image.cpp','src/jenga/vision_module.cpp')
-        $mapDataTests = $rulesFiles + @('src/daily/json.cpp','src/diagnostics/templates/project.cpp','src/diagnostics/templates/image.cpp')
+        $mapDataTests = $rulesFiles + @('src/daily/json.cpp')
         Build-Target 'map_gesture_test' @('src/daily/gesture.cpp','tests/map/gesture_test.cpp') @()
         Build-Target 'map_vision_test' ($mapDataTests + @('src/map/catalog.cpp','tests/map/vision_test.cpp')) @('user32','gdi32')
         Build-Target 'map_teleport_test' ($mapFiles + $dailyTests + $mapDataTests + @('src/orders/names.cpp','src/jenga/vision_module.cpp','tests/map/teleport_test.cpp')) @('user32','gdi32','gdiplus')
@@ -265,9 +262,6 @@ try {
         Build-Target 'commission_test' ($dailyTests + 'tests/commission/commission_test.cpp') @('gdi32','gdiplus','user32')
         Build-Target 'claim_test' ($dailyTests + 'tests/claim/claim_test.cpp') @('gdi32','user32')
         Build-Target 'runner_test' ($runnerFiles + $dataFiles + $rulesFiles + @('src/daily/accounts_window.cpp','src/text_button.cpp','src/combat/hud.cpp','tests/runner/runner_test.cpp')) @('gdiplus','gdi32','user32')
-        Build-Target 'diagnostics_test' ($dailyTests + $dataFiles + $windowCapture +
-            @('src/diagnostics/tools.cpp','src/diagnostics/band_overlay.cpp','src/diagnostics/interaction.cpp','src/device/tool_window.cpp',
-              'src/treasure_bands.cpp','src/capture.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/diagnostics/tools_test.cpp')) @('gdiplus','gdi32','user32')
         Build-Target 'uid_test' ($dataFiles+@('src/uid_patch.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/uid/uid_test.cpp')) @('gdi32','user32')
         Build-Target 'realtime_guard_test' ($realtimeFiles+'tests/realtime/guard_test.cpp') @('user32')
         Build-Target 'physical_capture_test' ($windowCapture + 'tests/realtime/physical_capture_test.cpp') @('gdi32','user32')
@@ -287,22 +281,10 @@ try {
         Build-Target 'window_capture_test' ($windowCapture+@('src/device/login_image.cpp','tests/device/window_capture_test.cpp')) @('gdi32','user32')
         Build-Target 'login_markers_test' @('src/device/login_image.cpp','src/native_png.cpp','tests/device/login_markers_test.cpp') @('gdi32','user32')
         Build-Target 'verified_file_test' @('src/components/verified_file.cpp','tests/device/verified_file_test.cpp') @()
-        Build-Target 'tool_window_test' ($windowCapture+@('src/diagnostics/interaction.cpp','src/device/tool_window.cpp','src/device/launcher.cpp','src/device/login_image.cpp',
-            'src/capture.cpp','tests/device/tool_window_test.cpp')) @('gdi32','user32')
-        Build-Target 'manual_shot_test' ($componentStore + $dataFiles + @('src/device/login_image.cpp','src/jenga/vision_module.cpp','src/realtime/wake.cpp',
-            'src/game_screenshot.cpp','src/daily/json.cpp','tests/device/manual_shot_test.cpp')) @('user32','gdi32')
-        Build-Target 'template_project_test' ($templateProject + $dataFiles + @('src/daily/json.cpp',
-            'tests/diagnostics/template_project_test.cpp')) @('user32','gdi32')
-        Build-Target 'template_window_test' ($templateEditor + $dataFiles + @('src/daily/json.cpp',
-            'tests/diagnostics/template_window_test.cpp')) @('user32','gdi32')
-        Build-Target 'manual_analysis_test' ($dataFiles + $ocrFiles + $windowCapture + @('src/capture.cpp','src/device/launcher.cpp',
-            'src/device/selected_capture.cpp','src/device/login_image.cpp','src/diagnostics/manual_analysis.cpp','src/game_screenshot.cpp',
-            'src/daily/json.cpp','tests/diagnostics/manual_analysis_test.cpp')) @('user32','gdi32')
         Build-Target 'main_recovery_test' ($dailyTests+@('src/combat/marks.cpp','src/combat/fan.cpp','tests/device/main_recovery_test.cpp')) @('user32','gdi32')
         Build-Target 'legacy_menu_test' ($dailyTests+$ocrFiles+$dataFiles+$componentStore+@('src/daily/frame.cpp','src/device/login_image.cpp',
             'src/jenga/vision_module.cpp','tests/navigation/legacy_menu_test.cpp')) @('user32','gdi32')
         Build-Target 'export_test' ($dataFiles+@('src/diagnostics/logs.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/diagnostics/export_test.cpp')) @('user32','gdi32')
-        Build-Target 'thread_test' @('src/diagnostics/threads.cpp','src/local_files.cpp','tests/diagnostics/thread_test.cpp') @('user32')
         Build-Target 'standalone_test' @('tests/standalone_test.cpp') @('user32','psapi')
         Build-Target 'runtime_handoff_test' @('tests/components/runtime_handoff_test.cpp') @('user32','gdi32')
     }

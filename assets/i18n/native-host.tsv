@@ -77,8 +77,6 @@ source	en	ja	ko	es	zh-TW
 导出诊断日志	Export diagnostic logs	診断ログを出力	진단 로그 내보내기	Exportar diagnóstico	匯出診斷紀錄
 无法开始导出日志	Could not start exporting logs	ログの出力を開始できません	로그 내보내기 시작 실패	No se pudo iniciar la exportación	無法開始匯出紀錄
 恢复已启用的高级任务	Resume enabled advanced tasks	有効な追加タスクを再開	활성화한 고급 작업 재개	Reanudar tareas avanzadas	恢復已啟用的進階任務
-线程诊断已保存	Thread dump saved	スレッド情報を保存しました	스레드 진단 저장됨	Diagnóstico de hilos guardado	已儲存執行緒診斷
-线程诊断保存失败	Could not save thread dump	スレッド情報を保存できません	스레드 진단 저장 실패	No se pudo guardar el diagnóstico de hilos	無法儲存執行緒診斷
 任务已到达计划时限	Scheduled time limit reached	予約の制限時間に達しました	예약 시간 제한 도달	Límite de tiempo alcanzado	已達排程時限
 诊断日志已导出	Diagnostic logs exported	診断ログを出力しました	진단 로그 내보내기 완료	Registros exportados	已匯出診斷紀錄
 诊断日志导出失败	Could not export diagnostic logs	診断ログを出力できません	진단 로그 내보내기 실패	No se pudieron exportar los registros	無法匯出診斷紀錄

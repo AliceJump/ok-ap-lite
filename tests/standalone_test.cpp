@@ -128,7 +128,7 @@ HWND activeJobWindow(const Child& app,WPARAM serial,HWND retiring=nullptr) {
     check(until([&]{
         if(WaitForSingleObject(app.pi.hProcess,0)!=WAIT_TIMEOUT)return true;
         auto window=app.currentWindow(L"OkApLiteOverlay");
-        if(!window || window==retiring || !GetPropW(window,L"OkAp.NativeJobs") ||
+        if(!window || window==retiring ||
            reinterpret_cast<INT_PTR>(GetPropW(window,L"OkAp.JobProtocol"))!=4)return false;
         constexpr UINT status=WM_APP+91,prepare=WM_APP+125;
         constexpr UINT flags=SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT;
@@ -214,75 +214,57 @@ void ordinaryLaunch(const Context& c,const wchar_t* args){
     drainEvents();
     check(!visible && !watching.shows,"secondary process displayed a separate menu");
 }
-enum class Boot { ordinary, debug, legacyDebug };
-void silentLaunch(const Context& c,Boot mode) {
-    const bool debugAtStart=mode==Boot::debug;
-    const auto profile=c.data.parent_path()/(debugAtStart?L"cold-debug":mode==Boot::legacyDebug?L"legacy-debug":L"silent-launch");
+void silentLaunch(const Context& c) {
+    const auto profile=c.data.parent_path()/L"silent-launch";
     fs::create_directories(profile);
     check(SetEnvironmentVariableW(L"LOCALAPPDATA",profile.c_str())!=FALSE,"private launch profile");
-    Child app(c.exe,debugAtStart?L"--debug":L"",c.name,true);
+    Child app(c.exe,L"",c.name,true);
     MenuEvents watch(app.pi.dwProcessId);
     check(ResumeThread(app.pi.hThread)!=DWORD(-1),"resume cold launch");
     HWND owner{};bool flashed=false;
     check(until([&]{
         flashed|=watch.visible();
         auto w=FindWindowW(L"OkApLiteOverlay",nullptr);DWORD pid{};
-        if(w && GetWindowThreadProcessId(w,&pid) && pid==app.pi.dwProcessId && GetPropW(w,L"OkAp.NativeJobs"))owner=w;
+        if(w && GetWindowThreadProcessId(w,&pid) && pid==app.pi.dwProcessId &&
+           reinterpret_cast<INT_PTR>(GetPropW(w,L"OkAp.JobProtocol"))==4)owner=w;
         return owner!=nullptr;
     },6000),"initial tray owner missing");
     check(!flashed,"cold startup briefly displayed a menu");
-    watch.quiet(0,debugAtStart?"cold debug startup displayed a menu":"cold startup displayed a menu");
-    if(mode==Boot::legacyDebug){
-        send(owner,WM_APP+3,1);
-        watch.quiet(0,"historical debug notice opened or flashed a menu");
-    }else if(mode==Boot::ordinary){
-        ordinaryLaunch(c,L"");
-        watch.quiet(0,"a second ordinary launch opened or flashed the existing menu");
-        check(app.window(L"OkApLiteOverlay")==owner,"second launch replaced original tray owner");
-        send(owner,WM_APP+3,0); // old launcher notification; never an explicit tray click
-        watch.quiet(0,"old ordinary launcher notification opened the menu");
-    }
+    watch.quiet(0,"cold startup displayed a menu");
+    ordinaryLaunch(c,L"");
+    watch.quiet(0,"a second ordinary launch opened or flashed the existing menu");
+    check(app.window(L"OkApLiteOverlay")==owner,"second launch replaced original tray owner");
+    send(owner,WM_APP+3,0);
+    watch.quiet(0,"unhandled WM_APP+3 message opened the menu");
     send(owner,kPanelPin);
     clickTray(owner);
     auto root=app.window(L"OkApTaskFlyout"),category=GetDlgItem(root,firstPageId);
     check(IsWindowVisible(root) && until([&]{return watch.shows!=0;},1000),"explicit tray click or SHOW observer failed");
-    send(category,BM_CLICK);
-    constexpr int debugRow=firstDailyId+jobs::screenshot-1;
-    check(bool(GetDlgItem(root,debugRow))==(mode!=Boot::ordinary),"incorrect initial or historical-notice debug visibility");
-    if(mode==Boot::ordinary){
-        send(category,BM_CLICK);send(category,BM_CLICK); // back to the trigger page
-        send(GetDlgItem(root,202),WM_KEYDOWN,VK_RIGHT);
-        auto side=app.window(L"OkApTaskOptions"),green=GetDlgItem(side,static_cast<int>(OptionId::Green)),
-             yellow=GetDlgItem(side,static_cast<int>(OptionId::Yellow));
-        send(green,WM_KEYDOWN,VK_DOWN);
-        GUITHREADINFO initial{};initial.cbSize=sizeof(initial);
-        check(until([&]{
-            return GetGUIThreadInfo(app.pi.dwThreadId,&initial) && initial.hwndFocus==yellow &&
-                   watch.shows>=2;
-        },1000),"keyboard focus or observable second-level popup missing");
-        // Drain accessibility notifications from the explicit keyboard action.
-        until([]{return false;},140);
-        const auto shown=watch.shows,hidden=watch.hides,destroyed=watch.destroys;
-        watch.expectedFocus=yellow;
-        ordinaryLaunch(c,L"");
-        send(owner,WM_APP+3,0);
-        until([]{return false;},230);
-        GUITHREADINFO current{};current.cbSize=sizeof(current);
-        check(app.window(L"OkApLiteOverlay")==owner && GetGUIThreadInfo(app.pi.dwThreadId,&current) &&
-              current.hwndFocus==yellow && current.hwndActive==initial.hwndActive &&
-              app.window(L"OkApTaskFlyout")==root && app.window(L"OkApTaskOptions")==side &&
-              IsWindowVisible(root) && IsWindowVisible(side) && watch.shows==shown && watch.hides==hidden &&
-              watch.destroys==destroyed && !watch.focusChanges && !watch.foregroundChanges,
-              "repeat launch changed the open menu's visibility, identity or focus");
-        watch.expectedFocus=nullptr;
-        closeMenu(app,root,side);until([]{return false;},80);
-        const auto previouslyShown=watch.shows;
-        ordinaryLaunch(c,L"--debug");
-        watch.quiet(previouslyShown,"secondary debug launch displayed a menu");
-        clickTray(owner);root=app.window(L"OkApTaskFlyout");
-        for(int i=0;i<3&&!GetDlgItem(root,firstDailyId);++i)send(GetDlgItem(root,firstPageId),BM_CLICK);
-        check(GetDlgItem(root,debugRow)!=nullptr,"secondary --debug did not enable diagnostic tasks");
-    }
+    send(GetDlgItem(root,202),WM_KEYDOWN,VK_RIGHT);
+    auto side=app.window(L"OkApTaskOptions"),green=GetDlgItem(side,static_cast<int>(OptionId::Green)),
+         yellow=GetDlgItem(side,static_cast<int>(OptionId::Yellow));
+    send(green,WM_KEYDOWN,VK_DOWN);
+    GUITHREADINFO initial{};initial.cbSize=sizeof(initial);
+    check(until([&]{
+        return GetGUIThreadInfo(app.pi.dwThreadId,&initial) && initial.hwndFocus==yellow &&
+               watch.shows>=2;
+    },1000),"keyboard focus or observable second-level popup missing");
+    // Drain accessibility notifications from the explicit keyboard action.
+    until([]{return false;},140);
+    const auto shown=watch.shows,hidden=watch.hides,destroyed=watch.destroys;
+    watch.expectedFocus=yellow;
+    ordinaryLaunch(c,L"");
+    send(owner,WM_APP+3,0);
+    until([]{return false;},230);
+    GUITHREADINFO current{};current.cbSize=sizeof(current);
+    check(app.window(L"OkApLiteOverlay")==owner && GetGUIThreadInfo(app.pi.dwThreadId,&current) &&
+          current.hwndFocus==yellow && current.hwndActive==initial.hwndActive &&
+          app.window(L"OkApTaskFlyout")==root && app.window(L"OkApTaskOptions")==side &&
+          IsWindowVisible(root) && IsWindowVisible(side) && watch.shows==shown && watch.hides==hidden &&
+          watch.destroys==destroyed && !watch.focusChanges && !watch.foregroundChanges,
+          "repeat launch changed the open menu's visibility, identity or focus");
+    watch.expectedFocus=nullptr;
+    closeMenu(app,root,side);until([]{return false;},80);
     check(PostMessageW(owner,WM_CLOSE,0,0) && app.finish()==0,"silent tray fixture did not exit");
     check(SetEnvironmentVariableW(L"LOCALAPPDATA",c.data.c_str())!=FALSE,"restore private default profile");
 }
@@ -461,13 +443,11 @@ DWORD WINAPI work(void* argument) {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         check(!FindWindowW(L"UnityWndClass",nullptr),"the private desktop must have no game");
         shellRecovery(c);
-        silentLaunch(c,Boot::ordinary);
-        silentLaunch(c,Boot::debug);
-        silentLaunch(c,Boot::legacyDebug);
-        std::puts("Cold, repeated and historical debug launches stayed hidden; explicit tray input and the open menu's keyboard focus were preserved.");
+        silentLaunch(c);
+        std::puts("Cold and repeated launches stayed hidden; explicit tray input and the open menu's keyboard focus were preserved.");
         { Child invalid(c.exe,L"-h -t 99",c.name); check(invalid.finish()==2,"invalid CLI succeeded"); }
         { Child help(c.exe,L"-h --help",c.name); check(help.finish()==0,"noninteractive help failed"); }
-        for (const auto* selector:{L"HomeOrderTask",L"TestTeleportTask"}) {
+        for (const auto* selector:{L"home-orders",L"route"}) {
             Child missing(c.exe,std::wstring(L"--headless --exit --task ")+selector,c.name);
             check(missing.finish()==5,"new optional job started without its required component");
         }
@@ -475,8 +455,8 @@ DWORD WINAPI work(void* argument) {
         {
             Child app(c.exe,L"",c.name);
             HWND owner=app.window(L"OkApLiteOverlay");
-            for(int i=0;i<100 && !GetPropW(owner,L"OkAp.NativeJobs");++i) Sleep(20);
-            check(GetPropW(owner,L"OkAp.NativeJobs")!=nullptr,"versioned job API missing");
+            for(int i=0;i<100 && !GetPropW(owner,L"OkAp.JobProtocol");++i) Sleep(20);
+            check(reinterpret_cast<INT_PTR>(GetPropW(owner,L"OkAp.JobProtocol"))==4,"versioned job API missing");
             Sleep(1200);
             app.memory("idle, no selected tasks");
             check(!fs::exists(c.data/L"ok-ap-lite"/L"ocr") && !fs::exists(c.data/L"ok-ap-lite"/L"vision"),
@@ -503,7 +483,7 @@ DWORD WINAPI work(void* argument) {
             closeMenu(app,root,sub);
             send(owner,kPanelToggle,kDialogId);
             {
-                Child trigger(c.exe,L"-h --task AutoSprintTask",c.name);
+                Child trigger(c.exe,L"-h --task sprint",c.name);
                 auto until=GetTickCount64()+4000;
                 while(GetTickCount64()<until && send(owner,WM_APP+91,1)!=0) Sleep(30);
                 check(send(owner,WM_APP+91,1)==0,"named trigger was not leased to the CLI process");
@@ -526,7 +506,7 @@ DWORD WINAPI work(void* argument) {
             Child job(c.exe,args,c.name);
             HWND owner=activeJobWindow(job,1);
             check(!GetPropW(owner,L"OkAp.HasTray") && !FindWindowW(L"OkApTaskFlyout",nullptr),"headless job created UI");
-            check(send(owner,WM_APP+91,1)==0 && send(owner,WM_APP+90,3)==0,"headless job was not exclusive");
+            check(send(owner,WM_APP+91,1)==0 && send(owner,WM_APP+124,3)==0,"headless job was not exclusive");
             send(owner,kPanelPause);
             send(owner,WM_TIMER,7);
             check(send(owner,WM_APP+91,1)==0,"a paused initial game wait expired");
@@ -534,7 +514,7 @@ DWORD WINAPI work(void* argument) {
             send(owner,WM_TIMER,7); // Deliver the re-armed initial game timeout.
             check(job.finish()==1,"failed headless task did not return failure and exit");
         }
-        for(const auto* args:{L"--headless --task HomeDailyTask --exit",L"--headless --task HomeDailyTask"}) {
+        for(const auto* args:{L"--headless --task home --exit",L"--headless --task home"}) {
             Child app(c.exe,L"",c.name);
             const HWND starter=app.window(L"OkApLiteOverlay");
             check(until([&]{return reinterpret_cast<INT_PTR>(GetPropW(starter,L"OkAp.JobProtocol"))==4;},3000),

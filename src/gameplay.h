@@ -1,9 +1,8 @@
 #pragma once
 
+#include "capture.h"
 #include "combat/combat.h"
-#include "debug_boxes.h"
 #include "game_keys.h"
-#include "game_screenshot.h"
 #include "rhythm.h"
 #include "jenga/jenga.h"
 #include "treasure.h"
@@ -14,7 +13,6 @@ struct GameplayStep {
     std::optional<Point> click;
     unsigned nextMs = 250;
     TreasureEvent treasureEvent{};
-    const std::vector<Rect>* calibratedBands{};
     const wchar_t* error{};
 };
 
@@ -29,7 +27,6 @@ public:
     TaskGroup activeGroup() const;
     unsigned releaseDue(GameKeys& keys, std::uint64_t now);
     unsigned pendingFrame(ScreenReader& screen, GameKeys& keys, const TaskOptions& options, std::uint64_t now);
-    std::vector<ScreenshotBox> screenshotBoxes() const;
     bool preciseTiming() const;
 private:
     enum class Session { idle, combat, jenga, rhythm, treasure };
@@ -43,7 +40,6 @@ private:
     std::optional<JengaDrop> drop_;
     TreasureState treasure_;
     combat::Combat combat_;
-    DebugBoxes boxes_;
     std::uint64_t combatAt_{}, minigameAt_{}, releaseAt_{};
     WORD held_{};
 };

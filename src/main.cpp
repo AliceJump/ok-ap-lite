@@ -1,4 +1,5 @@
 #include "capture.h"
+#include "debug_boxes.h"
 #include "base/runtime.h"
 #include "i18n/text.h"
 #if defined(OKAP_STARTER)
@@ -13,7 +14,6 @@
 #include "option_access.h"
 #if !defined(OKAP_STARTER)
 #include "import/upstream.h"
-#include "diagnostics/template_editor.h"
 #include "notifications/delivery.h"
 #include "route/routes_window.h"
 #include "route/runtime_bridge.h"
@@ -29,11 +29,7 @@
 #include "device/runtime_settings.h"
 #include "device/wgc.h"
 #include "device/login_image.h"
-#include "device/manual_shot.h"
-#include "device/tool_window.h"
 #include "diagnostics/logs.h"
-#include "diagnostics/manual_analysis.h"
-#include "diagnostics/threads.h"
 #include "uid_overlay.h"
 #include "schedule/schedule.h"
 #include "local_files.h"
@@ -65,15 +61,12 @@ using namespace lite;
 constexpr wchar_t kClass[] = L"OkApLiteOverlay";
 constexpr UINT kForegroundChanged = WM_APP + 1;
 constexpr UINT kTrayCallback = WM_APP + 2;
-constexpr UINT kLegacyLaunchNotice = WM_APP + 3;
 constexpr UINT kStartMaintenance=WM_APP+0x194, kRestoreComponents=WM_APP+0x195;
-constexpr UINT kEnableDebug = WM_APP + 0x196;
 constexpr UINT kWakeTrayGuide = WM_APP + 0x197;
 constexpr UINT kLayerLayout = WM_APP + 27;
 constexpr UINT kForegroundTransition = WM_APP + 29;
-constexpr UINT kLegacyCliRun=WM_APP+90, kCliStatus=WM_APP+91, kLegacyCliPrepare=WM_APP+92;
+constexpr UINT kCliStatus=WM_APP+91;
 constexpr UINT kCliTrigger=WM_APP+93, kTriggerCallerGone=WM_APP+94;
-constexpr UINT kV3CliRun=WM_APP+122, kV3CliPrepare=WM_APP+123;
 constexpr UINT kCliRun=WM_APP+124, kCliPrepare=WM_APP+125;
 constexpr UINT kRouteAsyncUpdate = WM_APP + 126;
 constexpr INT_PTR cliProtocol=4;
@@ -81,10 +74,10 @@ constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
-constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kManualTimer=12, kAnalysisTimer=13, kWatchForeground=14, kStartupGuideTimer=15, kRadialWheelTimer=16, kRoutePollTimer=17;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kWatchForeground=14, kStartupGuideTimer=15, kRadialWheelTimer=16, kRoutePollTimer=17;
 constexpr unsigned kSettleForegroundSteps = 10;
 constexpr UINT kTrayId = 1;
-constexpr int kLockHotkey = 1, kPauseHotkey = 2, kScreenshotHotkey=3, kDumpHotkey=4;
+constexpr int kLockHotkey = 1, kPauseHotkey = 2;
 enum class LayerMode { off, locked, editing };
 #if defined(OKAP_STARTER)
 bool needsRuntime(const TaskSwitches& tasks,const TaskOptions& options,CollectionLanguage language,components::Mask installed) {
@@ -98,26 +91,6 @@ bool needsRuntime(const TaskSwitches& tasks,const TaskOptions& options,Collectio
 }
 #endif
 struct ResumeAction {UINT message{};WPARAM w{};LPARAM l{};};
-
-void logStarClick(const StarLinkState& state, Point point) {
-    const auto base=files::dataRoot();
-    if(base.empty()) return;
-    const auto dir=base/L"logs";
-    std::error_code error;
-    std::filesystem::create_directories(dir,error);
-    if(error) return;
-    SYSTEMTIME t{}; GetLocalTime(&t);
-    wchar_t file[64]{}, line[230]{};
-    std::swprintf(file,std::size(file),L"star-link-%04u-%02u-%02u.log",t.wYear,t.wMonth,t.wDay);
-    std::swprintf(line,std::size(line),L"%02u:%02u:%02u.%03u  %ls%ls  半径 %.0f px  残差 %.1f px  点击 (%d, %d)\r\n",
-        t.wHour,t.wMinute,t.wSecond,t.wMilliseconds,state.detectedColor==4 ? L"绿色" : state.detectedColor==2 ? L"黄色" : L"红色",
-        state.detectedArc ? L"光圈" : L"色块",state.radius,state.residual,point.x,point.y);
-    HANDLE output=CreateFileW((dir/file).c_str(),FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(output!=INVALID_HANDLE_VALUE) {
-        const auto bytes=files::utf8(line); DWORD written{};
-        WriteFile(output,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr); CloseHandle(output);
-    }
-}
 
 void syncForegroundWatch();
 void recordDetectedGame(HWND w);
@@ -173,7 +146,6 @@ struct Overlay {
     notices::Delivery balloons;
     std::unique_ptr<combat::CharacterLibrary> characters;
     std::unique_ptr<daily::AccountStore> accounts;
-    std::unique_ptr<diagnostics::ManualAnalysis> analysis;
     GameOcr ocr;
     daily::Controller dailyRun;
     std::optional<route::RouteRequest> stagedRouteRequest;
@@ -183,13 +155,12 @@ struct Overlay {
 #endif
     device::LaunchController launcher;
     device::RuntimeSettings general;
-    device::ManualScreenshot manual;
     std::unique_ptr<ScreenReader> launchCapture;
     HWND launchFocus{};
     std::wstring launchStatus, notice, lastAutoPathFailed;
     std::future<diagnostics::ExportResult> exporting;
     CollectionLanguage language = CollectionLanguage::zhCN;
-    bool exitAfterJob{}, headless{}, debug{}, wantStartupGuide{};
+    bool exitAfterJob{}, headless{}, wantStartupGuide{};
     POINT startupCursor{};
     int requestedJob{}, exitCode{};
     unsigned requestedHours{};
@@ -226,7 +197,7 @@ struct Overlay {
     }
     PanelCommands commands() const {
         return {layerMode != LayerMode::off, paused, layerMode == LayerMode::editing,
-                lockKeyReady, pauseKeyReady, settingsDirty, menuPage, dailyRun.job(), debug,launcher.pending(),
+                lockKeyReady, pauseKeyReady, settingsDirty, menuPage, dailyRun.job(), launcher.pending(),
                 runningGroups(),installedComponents,language,components::busyComponent(),
                 [](int id)->const std::wstring& {return components::componentMessage(static_cast<components::PackId>(id));},
                 hasActiveSchedule, gameNon169};
@@ -313,7 +284,7 @@ struct Overlay {
         if(need & components::bit(components::PackId::runtime)) {
             base::Resume resume;
             resume.message=after.message; resume.w=after.w; resume.l=after.l;
-            resume.paused=paused; resume.debug=debug; resume.headless=headless; resume.exitAfter=exitAfterJob;
+            resume.paused=paused; resume.headless=headless; resume.exitAfter=exitAfterJob;
             if(!base::requestTransfer(window,resume)) notify(L"高级任务组件校验失败，请重新安装");
             return false;
         }
@@ -519,9 +490,7 @@ struct Overlay {
         const bool prevNon169 = gameNon169;
         if (binding == BindResult::ready) gameNon169 = false;
         else if (rhythmOnly || binding == BindResult::wrongAspectRatio) gameNon169 = true;
-        const bool qtIndependent=binding==BindResult::capturePending && dailyRun.job()==jobs::interaction &&
-                                 device::hasInteractionChild(game);
-        if(binding==BindResult::capturePending && !qtIndependent) {
+        if(binding==BindResult::capturePending) {
             // The device still owns this target and may be waiting for its next compositor frame.
             // Release due physical input without discarding the asynchronous capture session.
             auto delay=gameplay.pendingFrame(screen,keys,options,now);
@@ -546,7 +515,7 @@ struct Overlay {
             schedule(500);
             return;
         }
-        if (binding != BindResult::ready && !rhythmOnly && !qtIndependent) {
+        if (binding != BindResult::ready && !rhythmOnly) {
             dailyRun.suspend(keys,screen,gameplay,ocr);
             ocr.cancel();
             gameplay.reset(keys);
@@ -564,7 +533,7 @@ struct Overlay {
         GameplayStep activity{};
 #if !defined(OKAP_STARTER)
         if (const auto job=dailyRun.job()) {
-            publishBusiness(business.start(jobSerial,job,options.debug));
+            publishBusiness(business.start(jobSerial,job));
             const auto prior=dailyRun.status();
             const auto result=dailyRun.advance(window,game,screen,keys,gameplay,ocr,language,options,accountStore(),characterLibrary(),now);
             if(const auto& round=dailyRun.roundNotice())publishBusiness(business.round(jobSerial,*round));
@@ -613,7 +582,7 @@ struct Overlay {
             return;
         }
         if(activity.treasureEvent!=TreasureEvent::none)
-            publishBusiness(business.treasure(activity.treasureEvent,activity.calibratedBands));
+            publishBusiness(business.treasure(activity.treasureEvent));
 #endif
         if (rhythmOnly) {
             starBoxes.clear();
@@ -624,11 +593,6 @@ struct Overlay {
         bool fromStar = false, pickupSelected=false;
         if (!activity.exclusive && effective.star && now >= nextStar) {
             action = starLinkStep(screen, star, now, options.star);
-            if(star.inScene && options.star.drawDebug) {
-                std::vector<DebugBox> boxes{{kStarRoi,RGB(45,120,255)}};
-                if(star.targetBox) boxes.push_back({*star.targetBox,RGB(40,220,100)});
-                starBoxes.show(window,screen,boxes);
-            } else starBoxes.clear();
             fromStar = action.has_value();
             nextStar = now + (star.inScene ? 65 : 250);
         }
@@ -648,10 +612,8 @@ struct Overlay {
             } else if (!pickupSelected && (filteredPt.x || filteredPt.y) && now - lastFilteredPulseAt >= 900) {
                 lastFilteredPulseAt = now;
                 layer.pulseTask(kPickupId, RGB(242, 180, 90));
-                if (options.star.drawDebug) {
-                    const RECT r = screen.screenRect({filteredPt.x, filteredPt.y, 1, 1});
-                    starBoxes.pulseFiltered(window, {r.left, r.top});
-                }
+                const RECT r = screen.screenRect({filteredPt.x, filteredPt.y, 1, 1});
+                starBoxes.pulseFiltered(window, {r.left, r.top});
             }
             pickupWaitingForGap = pickupSelected && !sent && effective.sprint;
             nextPickup = realtime::nowMs() + (pickupSelected ? 100 : 250);
@@ -667,16 +629,13 @@ struct Overlay {
                     layer.pulseTask(effective.combat ? kCombatId : kMinigameId);
                 } else if (fromStar) {
                     layer.pulseTask(kStarId);
-                    if (options.star.drawDebug) {
-                        const RECT r = screen.screenRect({action->x, action->y, 1, 1});
-                        const COLORREF c = star.detectedColor == 4 ? RGB(78, 245, 202)
-                            : (star.detectedColor == 2 ? RGB(250, 204, 82) : RGB(252, 129, 129));
-                        starBoxes.pulseLockOn(window, {r.left, r.top}, c);
-                    }
+                    const RECT r = screen.screenRect({action->x, action->y, 1, 1});
+                    const COLORREF c = star.detectedColor == 4 ? RGB(78, 245, 202)
+                        : (star.detectedColor == 2 ? RGB(250, 204, 82) : RGB(252, 129, 129));
+                    starBoxes.pulseLockOn(window, {r.left, r.top}, c);
                 } else {
                     layer.pulseTask(kDialogId);
                 }
-                if (fromStar && options.star.clickLog) logStarClick(star,*action);
                 starClickActive=fromStar;
                 waitAfterRelease = fromStar ? options.star.afterMs : 0;
                 const auto hold = fromStar ? options.star.holdMs : 10;
@@ -1621,7 +1580,7 @@ void manageDevice(OptionId id) {
 }
 
 UINT startJob(int job,bool menuToggle,unsigned hours=0) {
-    if (app.onlyTrigger || !jobs::valid(job) || (menuToggle && jobs::debug(job) && !app.debug)) return 0;
+    if (app.onlyTrigger || !jobs::valid(job)) return 0;
     if (app.dailyRun.job()) {
         if (!menuToggle || app.dailyRun.job()!=job) return 0;
         stopJob(L"任务已停止",3);
@@ -1797,7 +1756,7 @@ UINT runForwardedTrigger(int id,DWORD caller) {
     return app.jobSerial;
 }
 int prepareCli(int jobOrNegativeTrigger) {
-    if(app.handingOver || app.maintenancePack>=0 || !jobOrNegativeTrigger || jobOrNegativeTrigger>jobs::teleport ||
+    if(app.handingOver || app.maintenancePack>=0 || !jobOrNegativeTrigger || jobOrNegativeTrigger>jobs::runRoute ||
        app.dailyRun.job() || app.onlyTrigger || app.launcher.pending())return 3;
     components::Mask need{};
     if(jobOrNegativeTrigger>0)need=components::forJob(jobOrNegativeTrigger,app.options,app.language);
@@ -1812,7 +1771,7 @@ int prepareCli(int jobOrNegativeTrigger) {
     if(!app.hasRequired(need))return 5;
 #if defined(OKAP_STARTER)
     if(need&components::bit(components::PackId::runtime)) {
-        base::Resume resume{};resume.paused=app.paused;resume.debug=app.debug;resume.headless=app.headless;resume.exitAfter=app.exitAfterJob;
+        base::Resume resume{};resume.paused=app.paused;resume.headless=app.headless;resume.exitAfter=app.exitAfterJob;
         return base::requestTransfer(app.window,resume) ? 2 : 5;
     }
 #endif
@@ -1832,13 +1791,6 @@ void exportDiagnostics() {
         app.exporting=std::async(std::launch::async,[destination] { return diagnostics::exportLogs(files::dataRoot(),destination); });
         SetTimer(app.window,kExportTimer,150,nullptr);
     } catch(const std::exception&) { app.notify(L"无法开始导出日志"); }
-}
-
-void enableDebugHotkeys() {
-    if(app.headless || !app.debug) return;
-    constexpr UINT mods=MOD_CONTROL|MOD_ALT|MOD_NOREPEAT;
-    RegisterHotKey(app.window,kScreenshotHotkey,mods,'S');
-    RegisterHotKey(app.window,kDumpHotkey,mods,'D');
 }
 
 bool componentInUse(components::PackId id,components::Mask execution) {
@@ -1864,7 +1816,7 @@ void finishComponentChange(int pack,const std::wstring& result) {
     if(needsRuntime(app.tasks,app.options,app.language,app.installedComponents)) {
         base::Resume resume;
         resume.message=kRestoreComponents;resume.w=static_cast<WPARAM>(pack);
-        resume.paused=app.paused;resume.debug=app.debug;resume.editing=app.restoreEditing || app.layerMode==LayerMode::editing;
+        resume.paused=app.paused;resume.editing=app.restoreEditing || app.layerMode==LayerMode::editing;
         lstrcpynW(resume.feedback,result.c_str(),static_cast<int>(std::size(resume.feedback)));
         if(base::requestTransfer(app.window,resume))return;
     }
@@ -1911,7 +1863,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 s.multiAccount=a.options.daily.multi;s.gameAuto=a.options.commission.gameAuto;s.deleteMail=a.options.claim.deleteReadMail;
                 s.stage=a.options.commission.stage.c_str();s.executable=a.options.gameExecutable.c_str();s.lookup=i18n::lookup;
             },[](void* owner,const std::wstring& message){static_cast<Overlay*>(owner)->notify(message);});
-            SetPropW(hwnd,L"OkAp.NativeJobs",reinterpret_cast<HANDLE>(1));
             SetPropW(hwnd,L"OkAp.JobProtocol",reinterpret_cast<HANDLE>(cliProtocol));
             if(app.onlyTrigger && (components::forTask(app.onlyTrigger,app.options,app.language)&~app.installedComponents)) {
                 app.exitCode=5;PostMessageW(hwnd,WM_CLOSE,0,0);return 0;
@@ -1922,16 +1873,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 if(!app.requestedJob && app.effective.any()) PostMessageW(hwnd,kForegroundChanged,reinterpret_cast<WPARAM>(GetForegroundWindow()),GetTickCount());
                 return 0;
             }
-            enableDebugHotkeys();
             app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
             // The UI may be elevated to match the game, while Explorer is not.
             if (app.taskbarCreated) ChangeWindowMessageFilterEx(hwnd, app.taskbarCreated, MSGFLT_ALLOW, nullptr);
             ChangeWindowMessageFilterEx(hwnd, kTrayCallback, MSGFLT_ALLOW, nullptr);
-            ChangeWindowMessageFilterEx(hwnd, kLegacyLaunchNotice, MSGFLT_ALLOW, nullptr);
-            ChangeWindowMessageFilterEx(hwnd, kEnableDebug, MSGFLT_ALLOW, nullptr);
             ChangeWindowMessageFilterEx(hwnd, kWakeTrayGuide, MSGFLT_ALLOW, nullptr);
             SetPropW(hwnd, L"OkAp.HasTray", reinterpret_cast<HANDLE>(1));
-            SetPropW(hwnd, L"OkAp.TaskOptions", reinterpret_cast<HANDLE>(1));
             const UINT dpi = GetDpiForSystem();
             app.icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1),
                 IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), 0));
@@ -1955,15 +1902,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             triggerTrayGuide(pt, TrayGuideMode::repeatWake, !trayPanelVisible());
             return 0;
         }
-        case kLegacyLaunchNotice:
-        case kEnableDebug:
-            // Older EXEs also send this launch notice when Explorer opens them again.
-            if(w==1 && !app.headless && !app.debug) {
-                app.debug=true;
-                enableDebugHotkeys();
-                app.updateControls();
-            }
-            return 0;
         case kPanelTrackingChanged:
             syncForegroundHook();
             return 0;
@@ -2058,9 +1996,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     app.syncInitialWait();
                     app.detach();
                     if(id==components::PackId::vision){
-                        KillTimer(hwnd,kUidTimer);app.uid.reset();app.manual.cancel();
+                        KillTimer(hwnd,kUidTimer);app.uid.reset();
                     }
-                    if(app.analysis)app.analysis->cancel();
                     std::wstring message;
                     if(components::beginComponentAction(hwnd,id,action,message,true)){
                         app.notify(message);return TRUE;
@@ -2068,16 +2005,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     finishComponentChange(static_cast<int>(id),message.empty()?L"组件状态已刷新。":message);
                     return FALSE;
                 }
-                if(HWND ed=diagnostics::templateEditorWindow()){
-                    SendMessageW(ed,WM_CLOSE,0,0);
-                    if(IsWindow(ed))return FALSE;
-                }
                 if(HWND rm=route::routesWindow()){
                     SendMessageW(rm,WM_CLOSE,0,0);
                     if(IsWindow(rm))return FALSE;
                 }
 #endif
-                if(!maintenance::handOver(hwnd,{id,action,app.paused,app.debug,app.layerMode==LayerMode::editing})){
+                if(!maintenance::handOver(hwnd,{id,action,app.paused,app.layerMode==LayerMode::editing})){
                     app.notify(L"无法重载助手，组件操作未开始。");return FALSE;
                 }
                 app.handingOver=true;
@@ -2105,7 +2038,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             if(w==kComponentsRow || w==kAccountsRow || w==kScheduleRow)return openCompactManagement(static_cast<int>(w));
             if(w==static_cast<WPARAM>(OptionId::AccountList) || w==static_cast<WPARAM>(OptionId::AccountOverrides))
                 return optionLocked(static_cast<OptionId>(w))?0:openCompactManagement(kAccountsRow);
-            if((w==kFullOcrRow || w==kTemplateShotRow || w==kTemplateEditorRow) && !app.debug)return 0;
             if(w==kCharactersRow)return SendMessageW(hwnd,kOpenCharacters,w,l);
             if(!app.allow(components::forManagement(static_cast<int>(w),app.language),{kManageSettings,w,l}))return 0;
             if(w==kRoutesRow || w==static_cast<WPARAM>(OptionId::RouteManager)) {
@@ -2139,35 +2071,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 }
 #endif
             }
-            else if(w==kTemplateEditorRow && app.debug) {
-#if !defined(OKAP_STARTER)
-                if(!diagnostics::showTemplateEditor(hwnd))app.notify(L"无法打开模板标注窗口");
-#endif
-            }
-            else if((w==kTemplateShotRow || w==kFullOcrRow) && app.debug) {
-#if !defined(OKAP_STARTER)
-                if(!app.analysis)app.analysis=std::make_unique<diagnostics::ManualAnalysis>();
-                const auto action=w==kTemplateShotRow ? diagnostics::ManualAction::templateShot : diagnostics::ManualAction::fullOcr;
-                if(app.analysis->begin(action,app.game,app.options.gameExecutable,app.options.captureMode,app.language,
-                                       app.dailyRun.job() || app.gameplay.active(),app.paused))
-                    SetTimer(hwnd,kAnalysisTimer,100,nullptr);
-                else app.notify(app.analysis->result().message);
-#endif
-            }
             else if(w==kExportLogsRow) exportDiagnostics();
             else if(w==static_cast<WPARAM>(OptionId::GameExecutable) || w==static_cast<WPARAM>(OptionId::LaunchGame))
                 manageDevice(static_cast<OptionId>(w));
             return 0;
         case kRunOneTime: return startJob(static_cast<int>(w),true);
         case kCliRun: return l>=0 && l<=12 ? startJob(static_cast<int>(w),false,static_cast<unsigned>(l)) : 0;
-        case kV3CliRun:
-            return l>=0 && l<=12 ? startJob(jobs::fromProtocol3(static_cast<int>(w)),false,static_cast<unsigned>(l)) : 0;
-        case kLegacyCliRun:
-            return l>=0 && l<=12 ? startJob(jobs::fromLegacy(static_cast<int>(w)),false,static_cast<unsigned>(l)) : 0;
-        case kLegacyCliPrepare:
-            return prepareCli(jobs::fromLegacy(static_cast<int>(static_cast<INT_PTR>(w))));
-        case kV3CliPrepare:
-            return prepareCli(jobs::fromProtocol3(static_cast<int>(static_cast<INT_PTR>(w))));
         case kCliPrepare: return prepareCli(static_cast<int>(static_cast<INT_PTR>(w)));
         case kRouteAsyncUpdate: {
 #if !defined(OKAP_STARTER)
@@ -2249,17 +2158,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             else if (w == kLockHotkey && app.lockKeyReady)
                 changeLayer(app.layerMode==LayerMode::editing ? LayerMode::locked : LayerMode::editing);
             else if (w == kPauseHotkey && app.pauseKeyReady) togglePause();
-            else if(w==kScreenshotHotkey && app.debug && !app.manual.pending()) {
-                auto boxes=app.gameplay.screenshotBoxes();
-                if(app.star.inScene && app.options.star.drawDebug) {
-                    boxes.push_back({kStarRoi,"glow_roi",0,{45,120,255,255}});
-                    if(app.star.targetBox) boxes.push_back({*app.star.targetBox,"glow_target",0,{40,220,100,255}});
-                }
-                if(app.manual.begin(app.game,app.options.gameExecutable,app.options.captureMode,std::move(boxes)))
-                    SetTimer(hwnd,kManualTimer,100,nullptr);
-                else app.notify(app.manual.message());
-            }
-            else if(w==kDumpHotkey && app.debug) app.notify(diagnostics::writeThreadDump(files::dataRoot()) ? L"线程诊断已保存" : L"线程诊断保存失败");
             return 0;
         case kPanelOverlay:
             if (w == 1) {
@@ -2390,18 +2288,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             else if(w==kUidTimer) refreshLayer(true);
             else if(w==kLaunchTimer) launchTick();
-            else if(w==kManualTimer && !app.manual.pending()) {
-                KillTimer(hwnd,kManualTimer); app.notify(app.manual.message());
-            }
-#if !defined(OKAP_STARTER)
-            else if(w==kAnalysisTimer && app.analysis && !app.analysis->pending()) {
-                KillTimer(hwnd,kAnalysisTimer);
-                const auto result=app.analysis->result();
-                app.notify(result.message);
-                if(result.state==diagnostics::AnalysisState::done)diagnostics::openAnalysisFolder(hwnd,result);
-                app.analysis.reset();
-            }
-#endif
             else if(w==kJobLimit) { KillTimer(hwnd,kJobLimit); stopJob(L"任务已到达计划时限",1); }
             else if(w==kRoutePollTimer) {
 #if !defined(OKAP_STARTER)
@@ -2509,24 +2395,23 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case WM_DESTROY: {
             app.general.reset();
-            KillTimer(hwnd,kAnalysisTimer);
 #if !defined(OKAP_STARTER)
-            if(app.analysis)app.analysis->cancel();
             app.balloons.close();
             if(HWND rm=route::routesWindow())DestroyWindow(rm);
 #endif
             releaseTriggerLease();RemovePropW(hwnd,L"OkAp.JobProtocol");
             components::closeManager();
-            KillTimer(hwnd,kManualTimer); app.manual.cancel();
+            KillTimer(hwnd, kRadialWheelTimer);
+            app.radialWheel.close();
+            app.radialOpen = false;
+            app.radialHoldVk = 0;
             KillTimer(hwnd,kJobLimit); KillTimer(hwnd,kNoticeTimer); KillTimer(hwnd,kExportTimer); KillTimer(hwnd,kRoutePollTimer);
             app.launcher.cancel(); clearLaunch();
-            if(app.debug) { UnregisterHotKey(hwnd,kScreenshotHotkey); UnregisterHotKey(hwnd,kDumpHotkey); }
             KillTimer(hwnd,kUidTimer); app.clearInitialWait();
 #if !defined(OKAP_STARTER)
             app.uid.reset();
 #endif
             app.dailyRun.stop(app.keys,app.screen,app.gameplay,app.ocr);
-            RemovePropW(hwnd,L"OkAp.NativeJobs");
             if (app.lockKeyReady) UnregisterHotKey(hwnd,kLockHotkey);
             if (app.pauseKeyReady) UnregisterHotKey(hwnd,kPauseHotkey);
             app.layerMode = LayerMode::off;
@@ -2551,7 +2436,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             if (app.icon) DestroyIcon(app.icon);
             RemovePropW(hwnd, L"OkAp.HasTray");
-            RemovePropW(hwnd, L"OkAp.TaskOptions");
             PostQuitMessage(app.exitCode);
             return 0;
         }
@@ -2559,24 +2443,25 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
     return DefWindowProcW(hwnd, message, w, l);
 }
 int forwardJob(HWND first,const StartOptions& startup) {
-    const auto protocol=reinterpret_cast<INT_PTR>(GetPropW(first,L"OkAp.JobProtocol"));
-    if(protocol!=2 && protocol!=3 && protocol!=cliProtocol)return 3;
-    const int peerJob=protocol==2 ? jobs::toLegacy(startup.job)
-        : (protocol==3 ? jobs::toProtocol3(startup.job) : startup.job);
-    if(startup.job && !peerJob)return 3;
+    if (reinterpret_cast<INT_PTR>(GetPropW(first, L"OkAp.JobProtocol")) != cliProtocol) {
+        i18n::selectLanguage(loadTaskOptions().uiLanguage);
+        writeCommandResult(std::wstring(i18n::tr(L"当前已有其他版本的 ok-ap-lite 正在运行，请先退出后再重试。")) + L"\r\n",
+                           true, startup.headless);
+        return 3;
+    }
     DWORD pid{};GetWindowThreadProcessId(first,&pid);
     HANDLE owner=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
     if(!owner)return 1;
     struct Close {HANDLE h;~Close(){CloseHandle(h);}} close{owner};
     AllowSetForegroundWindow(pid);
-    const int selection=peerJob ? peerJob : -startup.triggerId;
+    const int selection=startup.job ? startup.job : -startup.triggerId;
     const auto deadline=GetTickCount64()+15000;
-    const UINT prepMsg=protocol==2 ? kLegacyCliPrepare : (protocol==3 ? kV3CliPrepare : kCliPrepare);
     HWND target=first;
     for(;;) {
         DWORD current{};DWORD_PTR ready{};
-        if(target && GetWindowThreadProcessId(target,&current) && current==pid && reinterpret_cast<INT_PTR>(GetPropW(target,L"OkAp.JobProtocol"))==protocol &&
-           SendMessageTimeoutW(target,prepMsg,static_cast<WPARAM>(static_cast<INT_PTR>(selection)),0,SMTO_ABORTIFHUNG,2000,&ready)) {
+        if(target && GetWindowThreadProcessId(target,&current) && current==pid &&
+           reinterpret_cast<INT_PTR>(GetPropW(target,L"OkAp.JobProtocol"))==cliProtocol &&
+           SendMessageTimeoutW(target,kCliPrepare,static_cast<WPARAM>(static_cast<INT_PTR>(selection)),0,SMTO_ABORTIFHUNG,2000,&ready)) {
             if(ready==1)break;
             if(ready!=2)return ready==5 ? 5 : 3;
         }
@@ -2584,8 +2469,8 @@ int forwardJob(HWND first,const StartOptions& startup) {
         target=FindWindowW(kClass,nullptr);
     }
     DWORD_PTR serial{};
-    const UINT msg=peerJob ? (protocol==2?kLegacyCliRun:(protocol==3?kV3CliRun:kCliRun)) : kCliTrigger;
-    const WPARAM id=static_cast<WPARAM>(peerJob ? peerJob : startup.triggerId);
+    const UINT msg=startup.job ? kCliRun : kCliTrigger;
+    const WPARAM id=static_cast<WPARAM>(startup.job ? startup.job : startup.triggerId);
     const LPARAM parameter=startup.job ? startup.timeoutHours : GetCurrentProcessId();
     if(!SendMessageTimeoutW(target,msg,id,parameter,SMTO_ABORTIFHUNG,5000,&serial) || !serial)return 3;
     if(startup.job && !startup.exitAfter && !startup.headless)return 0;
@@ -2609,7 +2494,7 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
     if(resume) {
         app.paused=resume->paused!=FALSE;
         if(resume->editing)app.restoreEditing=true;
-        startup.debug=resume->debug!=FALSE; startup.headless=resume->headless!=FALSE;
+        startup.headless=resume->headless!=FALSE;
         startup.exitAfter=resume->exitAfter!=FALSE;
     } else app.paused=startup.startPaused;
     if(!startup.valid || startup.help || startup.listComponents || !startup.installComponent.empty())
@@ -2621,7 +2506,6 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
         return result;
     }
     app.headless=startup.headless;
-    app.debug=startup.debug;
     app.requestedJob=startup.job;
     app.onlyTrigger=startup.triggerId;
     app.requestedHours=startup.timeoutHours;
@@ -2641,9 +2525,14 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
         while(!existing && GetTickCount64()<until) {
             Sleep(25);existing=FindWindowW(kClass,nullptr);
         }
-        if(!existing)return (!taskRequest && !startup.debug) ? 0 : 1;
+        if(!existing)return !taskRequest ? 0 : 1;
         if(!taskRequest) {
-            if(startup.debug) return PostMessageW(existing,kEnableDebug,1,0) ? 0 : 1;
+            if (reinterpret_cast<INT_PTR>(GetPropW(existing, L"OkAp.JobProtocol")) != cliProtocol) {
+                i18n::selectLanguage(loadTaskOptions().uiLanguage);
+                writeCommandResult(std::wstring(i18n::tr(L"当前已有其他版本的 ok-ap-lite 正在运行，请先退出后再重试。")) + L"\r\n",
+                                   true, startup.headless);
+                return 3;
+            }
             DWORD pid{};
             GetWindowThreadProcessId(existing, &pid);
             if (pid) AllowSetForegroundWindow(pid);
@@ -2656,6 +2545,7 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
         if(code==5)writeCommandResult(L"尚未安装所需组件。请使用 --list-components 或打开「管理 → 功能组件」。\r\n",true,startup.headless);
         return code;
     }
+    if (!resume && app.maintenancePack < 0) components::cleanupOldVersions();
     if (!app.headless && !app.requestedJob && !app.onlyTrigger) {
         if (!resume) {
             GetCursorPos(&app.startupCursor);
@@ -2690,10 +2580,6 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
             if(app.interval) { SetTimer(hwnd,kScanTimer,app.interval,nullptr); continue; }
             CloseHandle(singleton); return 1;
         }
-#if !defined(OKAP_STARTER)
-        if (HWND editor=lite::diagnostics::templateEditorWindow(); editor && (msg.hwnd==editor || IsChild(editor,msg.hwnd)) &&
-            IsDialogMessageW(editor,&msg)) continue;
-#endif
         if (HWND editor = app.layer.editorWindow(); editor && (msg.hwnd==editor || IsChild(editor,msg.hwnd)) &&
             IsDialogMessageW(editor,&msg)) continue;
         if (HWND panel = trayPanelWindow(); panel && IsDialogMessageW(panel, &msg)) continue;
@@ -2731,7 +2617,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR tail, int) {
     if(maintenanceStart==maintenance::Startup::ready) {
         app.maintenancePack=static_cast<int>(request.pack);
         app.maintenanceAction=request.action;
-        pending.message=kStartMaintenance;pending.paused=request.paused;pending.debug=request.debug;
+        pending.message=kStartMaintenance;pending.paused=request.paused;
         pending.editing=request.editing;pending.singleton=inherited;
         restart=&pending;
     } else {

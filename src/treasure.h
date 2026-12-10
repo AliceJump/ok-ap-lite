@@ -62,7 +62,6 @@ struct TreasureOptions {
     std::uint32_t completionMs = 2500;
     int retryLimit = 3;
     std::uint32_t keyTimeoutMs = 3000, runTimeoutMs = 25000, intervalMs = 80;
-    bool drawDebug = true;
 };
 
 enum class TreasurePhase { waiting, calibrating, unlocking, confirmingClick, checkingCompletion };
@@ -71,15 +70,9 @@ enum class TreasureEvent {
     bandDisappeared, checkingCompletion, bandReturned, keyLost, closed, completed, timedOut
 };
 
-struct TreasureDebug {
-    std::vector<Rect> bands;
-    std::optional<Rect> key, target;
-};
-
 struct TreasureState {
     TreasurePhase phase = TreasurePhase::waiting;
     TreasureEvent event{};
-    TreasureDebug debug;
     bool active() const { return phase != TreasurePhase::waiting; }
 
     TreasureMatcher matcher;

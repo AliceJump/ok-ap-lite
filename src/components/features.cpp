@@ -33,16 +33,15 @@ Mask forJob(int job,const TaskOptions& o,CollectionLanguage lang,std::optional<b
     if(!jobs::valid(job))return 0;
     Mask mask=runtime();
     // Frame navigation and the daily/shop indicators live in the vision pack.
-    if(job<=jobs::runRoute || job==jobs::navigation || job==jobs::teleport)mask|=bit(PackId::vision);
-    if(job==jobs::runRoute || job==jobs::teleport)mask|=bit(PackId::maps);
-    if(job==jobs::daily) {
-        const bool commission=o.daily.multi && o.daily.independent ? plannedCommission.value_or(true) : o.daily.commission;
+    mask |= bit(PackId::vision);
+    if (job == jobs::runRoute) mask |= bit(PackId::maps);
+    if (job == jobs::daily) {
+        const bool commission = o.daily.multi && o.daily.independent ? plannedCommission.value_or(true) : o.daily.commission;
         // Account login compares normalized names and masked digits without PCRE.
-        if(o.daily.multi || commission)mask|=ocr(lang,commission);
-    }else if(job==jobs::commission || job==jobs::runRoute || job==jobs::teleport)mask|=ocr(lang,true);
-    else if(job==jobs::homeOrders || (job==jobs::interaction &&
-            o.debug.method!=diagnostics::Method::post && o.debug.method!=diagnostics::Method::foregroundPost))
-        mask|=ocr(lang,false);
+        if (o.daily.multi || commission) mask |= ocr(lang, commission);
+    } else if (job == jobs::commission || job == jobs::runRoute) mask |= ocr(lang, true);
+    else if (job == jobs::homeOrders)
+        mask |= ocr(lang, false);
     return mask;
 }
 Mask forExecution(int job,const TaskSwitches& triggers,const TaskOptions& o,CollectionLanguage lang,
@@ -78,33 +77,28 @@ Mask forField(OptionId id,int value,const TaskOptions& o,CollectionLanguage lang
             return 0;
         case OptionId::DailyMulti:return runtime()|bit(PackId::vision)|ocr(lang,o.daily.commission || o.daily.independent);
         case OptionId::DailyCommission:return runtime()|bit(PackId::vision)|ocr(lang,true);
-        case OptionId::DebugMethod:
-            return value==static_cast<int>(diagnostics::Method::post) || value==static_cast<int>(diagnostics::Method::foregroundPost)
-                ? runtime() : runtime()|ocr(lang,false);
         default:break;
     }
     switch(optionGroup(id)) {
-        case TaskGroup::minigame:case TaskGroup::combat:case TaskGroup::debugScreenshot:case TaskGroup::debugBands:
+        case TaskGroup::minigame:case TaskGroup::combat:
             return runtime();
-        case TaskGroup::daily:case TaskGroup::claim:case TaskGroup::debugNavigation:return runtime()|bit(PackId::vision);
+        case TaskGroup::daily:case TaskGroup::claim:return runtime()|bit(PackId::vision);
         case TaskGroup::commission:return forJob(jobs::commission,o,lang);
         case TaskGroup::homeOrders:return forJob(jobs::homeOrders,o,lang);
         case TaskGroup::runRoute:return forJob(jobs::runRoute,o,lang);
-        case TaskGroup::debugTeleport:return forJob(jobs::teleport,o,lang);
         default:return 0;
     }
 }
-Mask forManagement(int id,CollectionLanguage language) {
+Mask forManagement(int id,CollectionLanguage) {
     switch(id) {
-        case kCharactersRow:case kAccountsRow:case kScheduleRow:case kRoutesRow:case kImportRow:case kTemplateShotRow:case kTemplateEditorRow:
+        case kCharactersRow:case kAccountsRow:case kScheduleRow:case kRoutesRow:case kImportRow:
             return runtime();
-        case kFullOcrRow:return runtime()|ocr(language,false);
         default:return 0;
     }
 }
 Mask missingRow(int id,const TaskOptions& options,const PanelCommands& commands) {
     Mask required=0;
-    if(id>=firstDailyId && id<firstDailyId+jobs::teleport) {
+    if(id>=firstDailyId && id<firstDailyId+jobs::runRoute) {
         const int job=id-firstDailyId+1;
         if(job==commands.runningOneTime)return 0;
         required=forJob(job,options,commands.componentLanguage);

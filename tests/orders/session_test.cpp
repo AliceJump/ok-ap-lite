@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
         int scrolls = 0;
         while (GetTickCount64() < deadline) {
             const auto now = GetTickCount64();
-            const auto t = session.advance(nullptr, board, ocr, CollectionLanguage::jaJP, {}, {}, {}, {},
+            const auto t = session.advance(nullptr, board, ocr, CollectionLanguage::jaJP, {}, {}, {},
                                            false, unused, now);
             if (t.status == daily::Status::failed) {
                 std::fwprintf(stderr, L"Order session: %ls\n", t.detail);

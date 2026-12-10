@@ -148,7 +148,6 @@ const TaskEntry* taskForRow(int id) {
 const panel::PageItem* extraItem(int id) {
     for(const auto& item:panel::dailyItems) if(item.id==id) return &item;
     for(const auto& item:panel::management) if(item.id==id) return &item;
-    for(const auto& item:panel::debugManagement) if(item.id==id) return &item;
     return nullptr;
 }
 TaskGroup groupFor(int id) {
@@ -161,17 +160,13 @@ bool hasOptions(int id) {
     return groupFor(id)!=TaskGroup::none || panel::compactManager(id) || id == kPanelOverlayId;
 }
 int bodyCount() {
-    if(page==PanelPage::daily) return static_cast<int>(panel::dailyItemCount(commands.debug));
-    if(page==PanelPage::manage)
-        return static_cast<int>(std::size(panel::management)+(commands.debug?std::size(panel::debugManagement):0));
+    if(page==PanelPage::daily) return static_cast<int>(std::size(panel::dailyItems));
+    if(page==PanelPage::manage) return static_cast<int>(std::size(panel::management));
     return taskRows;
 }
 int bodyId(int i) {
     if(page==PanelPage::daily) return panel::dailyItems[i].id;
-    if(page==PanelPage::manage) {
-        constexpr int ordinary=static_cast<int>(std::size(panel::management));
-        return i<ordinary ? panel::management[i].id : panel::debugManagement[i-ordinary].id;
-    }
+    if(page==PanelPage::manage) return panel::management[i].id;
     return dialogRow+i;
 }
 bool isJob(int id) { return id>=firstDailyId && id<firstDailyId+static_cast<int>(std::size(panel::dailyItems)); }
@@ -465,7 +460,7 @@ void computePageErrors(bool out[3]) {
     for (int i = 0; i < taskRows; ++i) {
         if (rowHasError(dialogRow + i)) { out[0] = true; break; }
     }
-    for (int i = 0; i < static_cast<int>(panel::dailyItemCount(commands.debug)); ++i) {
+    for (int i = 0; i < static_cast<int>(std::size(panel::dailyItems)); ++i) {
         if (rowHasError(panel::dailyItems[i].id)) { out[1] = true; break; }
     }
     out[2] = commands.settingsSaveFailed || !commands.lockKeyAvailable || !commands.pauseKeyAvailable;
@@ -826,8 +821,7 @@ int measureWidth(const Popup& pane) {
             auto include=[&](const panel::PageItem& row) {
                 maxRowW=std::max(maxRowW,ui::textWidth(pane.font,row.name)+px(pane.hwnd,hasOptions(row.id)?35+splitWidth:38));
             };
-            const std::size_t visible=panel::dailyItemCount(commands.debug);
-            for(std::size_t i=0;i<visible;++i)include(panel::dailyItems[i]);
+            for(const auto& row:panel::dailyItems)include(row);
             for(const auto& row:panel::management)include(row);
         }
         maxRowW = std::max(maxRowW, px(pane.hwnd, 118));

@@ -397,13 +397,11 @@ void testTaskSubmenus(HWND host, TestHost& state) {
     SendDlgItemMessageW(root, 205, WM_KEYDOWN, VK_RIGHT, 0);
     sub = visibleSubmenu();
     require(sub && rowsIn(sub) == 3 && GetDlgItem(sub,static_cast<int>(OptionId::Jenga)) &&
-            !GetDlgItem(sub,static_cast<int>(OptionId::InputDelay)) &&
-            !GetDlgItem(sub,static_cast<int>(OptionId::TreasureDebug)), "hidden minigame settings leaked");
+            !GetDlgItem(sub,static_cast<int>(OptionId::InputDelay)), "hidden minigame settings leaked");
     SendDlgItemMessageW(sub, static_cast<int>(OptionId::Rhythm), BM_CLICK, 0, 0);
-    require(state.options.minigames.rhythm && !GetDlgItem(sub, static_cast<int>(OptionId::InputDelay)) &&
-            !GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)), "INI-only rhythm option leaked");
+    require(state.options.minigames.rhythm && !GetDlgItem(sub, static_cast<int>(OptionId::InputDelay)),
+            "INI-only rhythm option leaked");
     SendDlgItemMessageW(sub, static_cast<int>(OptionId::Treasure), BM_CLICK, 0, 0);
-    require(!GetDlgItem(sub, static_cast<int>(OptionId::TreasureDebug)), "INI-only treasure debug option leaked");
     state.options = {};
     refreshHost(state);
     hideTrayPanel();
@@ -683,7 +681,6 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     require(GetDlgItem(root, 201) && !GetDlgItem(root, kCharactersRow), "category wraparound failed");
     cycle(PanelPage::daily, L"日常");
     hideTrayPanel();
-    state.commands.debug = true; // Debug is selected at process launch.
     require(showTrayPanel(host, {500, 400}, state.tasks, L"ok-ap", false, state.options, nullptr, state.commands),
             "category reopen");
     root = trayPanelWindow();
@@ -693,13 +690,15 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
     require(GetDlgItem(root, firstDailyId) && !GetDlgItem(root, 201), "last category not restored on reopen");
     permanent();
     const auto bounds = windowBounds(root);
-    SetWindowPos(root, nullptr, 0, 0, bounds.right - bounds.left, MulDiv(206, GetDpiForWindow(root), 96),
+    const auto naturalTail = windowBounds(requiredRow(root, firstDailyId + 5));
+    const auto rowSpan = naturalTail.bottom - naturalTail.top;
+    SetWindowPos(root, nullptr, 0, 0, bounds.right - bounds.left, (bounds.bottom - bounds.top) - rowSpan * 2,
                  SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER);
     SendMessageW(root, WM_VSCROLL, SB_TOP, 0);
     RECT headerBefore = windowBounds(header), fixed[4]{};
     for (int i = 0; i < 4; ++i)
         fixed[i] = windowBounds(footer[i]);
-    require(!IsWindowVisible(requiredRow(root, firstDailyId + 10)), "test viewport did not require body scrolling");
+    require(!IsWindowVisible(requiredRow(root, firstDailyId + 5)), "test viewport did not require body scrolling");
     SendMessageW(root, WM_VSCROLL, SB_BOTTOM, 0);
     permanent();
     RECT headerAfter = windowBounds(header);
@@ -708,24 +707,10 @@ void testCategoriesAndChoices(HWND host, TestHost& state) {
         auto r = windowBounds(footer[i]);
         require(EqualRect(&fixed[i], &r), "scroll moved permanent command");
     }
-    auto tail = windowBounds(requiredRow(root, firstDailyId + 10));
-    require(IsWindowVisible(requiredRow(root, firstDailyId + 10)) && tail.top >= headerAfter.bottom &&
+    auto tail = windowBounds(requiredRow(root, firstDailyId + 5));
+    require(IsWindowVisible(requiredRow(root, firstDailyId + 5)) && tail.top >= headerAfter.bottom &&
                 tail.bottom <= fixed[0].top,
             "last daily row is obscured by fixed controls");
-    SendDlgItemMessageW(root,firstDailyId+10,WM_KEYDOWN,VK_RIGHT,0);
-    side=visibleSubmenu();
-    sideClick(static_cast<int>(OptionId::TeleportPoint));
-    const auto waypoints=optionChoices(OptionId::TeleportPoint);
-    const auto home=std::find_if(waypoints.begin(),waypoints.end(),[](auto& p){return std::wstring_view(p.group)==L"家园";});
-    require(home!=waypoints.end(),"home map group missing");
-    HWND mapGroups = FindWindowW(L"OkApTaskChoices", nullptr);
-    require(mapGroups && !rowHasLeftMark(mapGroups, requiredRow(mapGroups, groupBase + home->value)),
-            "teleport group cascade row unexpectedly drew a checkbox or mark");
-    sideClick(groupBase+home->value);
-    sideClick(valueBase+home->value);
-    require(state.options.debug.teleportPoint==lite::waypoints::destinations[home->value].key &&
-            std::wstring_view(state.options.choiceLabel(OptionId::TeleportPoint))==home->label,"teleport did not retain stable ID");
-    SendDlgItemMessageW(side,static_cast<int>(OptionId::TeleportPoint),WM_KEYDOWN,VK_ESCAPE,0);
     SendMessageW(root, WM_MOUSEWHEEL, MAKEWPARAM(0, 8 * WHEEL_DELTA), 0);
     require(IsWindowVisible(requiredRow(root, firstDailyId)), "body did not scroll back to beginning");
     state.commands.runningOneTime = 2;
