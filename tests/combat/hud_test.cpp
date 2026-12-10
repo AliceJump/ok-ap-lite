@@ -23,6 +23,18 @@ void checkHud(const std::filesystem::path& fixtures, int width) {
     f.clear();
     f.place(fixtures / "enemy_bar.png", 1, 0, 936, 440);
     check(battleVisible(f), "enemy");
+    // Removing the nearby element badge above the bar must reject a lone red bar.
+    for (int y = 462; y < 488; ++y)
+        for (int x = 936; x < 964; ++x)
+            f.pixels[y * 1920 + x] = 0;
+    f.changed = true;
+    check(!battleVisible(f), "enemy bar without element badge");
+    f.clear();
+    f.place(fixtures / "wood_enemy_bar.png", 1, 0, 637, 313);
+    check(battleVisible(f), "wood enemy bar");
+    f.clear();
+    f.place(fixtures / "bright_enemy_badges.png", 1, 0, 648, 400);
+    check(battleVisible(f), "bright enemy badges");
     f.clear();
     f.place(fixtures / "distant_enemy.png", 1, 0, 862, 444);
     check(battleVisible(f), "distant enemy");

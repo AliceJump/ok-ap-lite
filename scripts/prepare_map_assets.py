@@ -75,6 +75,9 @@ def stage(areas, languages, build):
         (new / "lang").mkdir()
         for name in ("map_ui.json", "map_names.json"):
             shutil.copy2(languages / name, new / "lang" / name)
+        shiny_model = areas[0][0].parent / "shiny_cnn.bin"
+        if shiny_model.is_file():
+            shutil.copy2(shiny_model, new / "shiny_cnn.bin")
         shutil.copy2(ROOT / "LICENSE", new / "LICENSE.txt")
         previous = scratch / "previous"
         if dest.exists():

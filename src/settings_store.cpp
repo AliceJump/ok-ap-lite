@@ -157,8 +157,14 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
     case OptionId::MuteWhenBackground:visit(o.muteWhenBackground);return true;
     case OptionId::StartStopKey:visit(o.startStopKey);return true;
     case OptionId::TriggerInterval:visit(o.triggerIntervalMs);return true;
+    case OptionId::ConfirmPopup:
+        visit(o.confirmPopup);
+        return true;
     case OptionId::DailyHome:
         visit(o.daily.home);
+        return true;
+    case OptionId::HomeHatch:
+        visit(o.home.hatch);
         return true;
     case OptionId::DailyCommission:
         visit(o.daily.commission);
@@ -277,6 +283,7 @@ namespace {
 template<class Visit> void groupFields(TaskGroup group,Visit visit) {
     auto scan=[&](const auto& specs){for(const auto& spec:specs)if(*spec.key)visit(spec);};
     switch(group) {
+    case TaskGroup::dialog: scan(dialogOptionSpecs);break;
     case TaskGroup::starLink: scan(starOptionSpecs);break;
     case TaskGroup::sprint: scan(sprintOptionSpecs);break;
     case TaskGroup::minigame: scan(minigameOptionSpecs);break;
@@ -287,6 +294,7 @@ template<class Visit> void groupFields(TaskGroup group,Visit visit) {
                 visit(spec);
         break;
     case TaskGroup::daily: scan(dailyOptionSpecs);break;
+    case TaskGroup::home: scan(homeOptionSpecs);break;
     case TaskGroup::commission: scan(commissionOptionSpecs);break;
     case TaskGroup::claim: scan(claimOptionSpecs);break;
     case TaskGroup::homeOrders: scan(orderOptionSpecs);break;
@@ -300,8 +308,8 @@ TaskGroup optionGroup(OptionId id) {
     if(id==OptionId::AccountList || id==OptionId::AccountOverrides)return TaskGroup::daily;
     if(id==OptionId::RouteManager)return TaskGroup::runRoute;
     if(id==OptionId::LaunchGame || id==OptionId::ThemePack)return TaskGroup::general;
-    for(auto group:{TaskGroup::starLink,TaskGroup::sprint,TaskGroup::minigame,TaskGroup::collection,
-                     TaskGroup::general,TaskGroup::daily,TaskGroup::commission,TaskGroup::claim,TaskGroup::homeOrders,TaskGroup::runRoute}) {
+    for(auto group:{TaskGroup::dialog,TaskGroup::starLink,TaskGroup::sprint,TaskGroup::minigame,TaskGroup::collection,
+                     TaskGroup::general,TaskGroup::daily,TaskGroup::home,TaskGroup::commission,TaskGroup::claim,TaskGroup::homeOrders,TaskGroup::runRoute}) {
         bool found=false;groupFields(group,[&](const OptionSpec& s){found|=s.id==id;});
         if(found)return group;
     }
@@ -701,10 +709,10 @@ struct SettingsSection {
     const OptionSpec* end() const { return last; }
 };
 constexpr SettingsSection sections[]{
-    {L"StarLink", starOptionSpecs}, {L"Sprint", sprintOptionSpecs}, {L"Minigame", minigameOptionSpecs},
-    {L"Collection", collectionOptionSpecs}, {L"General", generalOptionSpecs}, {L"Daily", dailyOptionSpecs},
-    {L"Commission", commissionOptionSpecs}, {L"Claim", claimOptionSpecs}, {L"HomeOrders", orderOptionSpecs},
-    {L"Routes", routeOptionSpecs}
+    {L"Dialog", dialogOptionSpecs}, {L"StarLink", starOptionSpecs}, {L"Sprint", sprintOptionSpecs},
+    {L"Minigame", minigameOptionSpecs}, {L"Collection", collectionOptionSpecs}, {L"General", generalOptionSpecs},
+    {L"Daily", dailyOptionSpecs}, {L"Home", homeOptionSpecs}, {L"Commission", commissionOptionSpecs},
+    {L"Claim", claimOptionSpecs}, {L"HomeOrders", orderOptionSpecs}, {L"Routes", routeOptionSpecs}
 };
 struct SwitchField {
     const wchar_t* key;

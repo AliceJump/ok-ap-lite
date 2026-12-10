@@ -2,6 +2,7 @@
 #include "../vision.h"
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <vector>
 
 namespace lite::route {
@@ -21,6 +22,28 @@ struct MarkerPoint {
     int x{};
     int y{};
     bool operator==(const MarkerPoint& o) const { return x == o.x && y == o.y; }
+};
+
+class ShinyCnn {
+  public:
+    bool load(const std::filesystem::path& path);
+    void reset();
+    explicit operator bool() const { return !layers_.empty(); }
+    // Detects verified shiny Kibo markers (minimap first, then field) in 960x540 coordinates.
+    std::vector<MarkerPoint> detect(const Image& frame) const;
+
+  private:
+    struct Layer {
+        int inC{}, outC{}, k{}, stride{}, pad{}, dilation{};
+        bool relu{};
+        std::vector<float> bias;
+        std::vector<float> weight; // [k*k*inC][outC] for contiguous SSE2 inner loops
+    };
+    void inferHeatmap(const float* inNHWC, int inW, int inH, std::vector<float>& out, int& outW, int& outH) const;
+    float verificationScore(const std::uint32_t* bgra, int imgW, int imgH, int cx, int cy) const;
+    void badgePeaks(const std::uint32_t* bgra, int imgW, int imgH, bool minimap,
+                    std::vector<std::pair<double, double>>& accepted) const;
+    std::vector<Layer> layers_;
 };
 
 HuntView makeHuntView(const Image& frame);

@@ -6,7 +6,7 @@ namespace lite::panel {
 struct PageItem { int id; const wchar_t* name; const wchar_t* help; TaskGroup group; };
 inline constexpr PageItem dailyItems[]{
     {firstDailyId,L"一键日常",L"按账号和任务清单执行日常，可生成汇总报告。",TaskGroup::daily},
-    {firstDailyId+1,L"家园每日",L"前往家园收取产出，完成后回到主界面。",TaskGroup::none},
+    {firstDailyId+1,L"家园每日",L"前往家园收取产出，完成后回到主界面。",TaskGroup::home},
     {firstDailyId+2,L"委托每日",L"按所选关卡完成每日委托，体力不足时结束。",TaskGroup::commission},
     {firstDailyId+3,L"每日收菜",L"依次领取邮件、每日惊喜盒子、日周活跃和大月卡奖励。",TaskGroup::claim},
     {firstDailyId+4,L"一键家园订单",L"提交家园订单，并在材料充足时安排建筑并行制作。",TaskGroup::homeOrders},

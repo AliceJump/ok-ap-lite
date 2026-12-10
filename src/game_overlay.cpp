@@ -270,7 +270,7 @@ void applyWin10BlurRegion(HWND hwnd, int w, int h, float scale) {
         bb.fEnable = TRUE;
         bb.hRgnBlur = rgn;
         api.enableBlurBehind(hwnd, &bb);
-        if (rgn) SetWindowRgn(hwnd, rgn, FALSE);
+        if (rgn && !SetWindowRgn(hwnd, rgn, FALSE)) DeleteObject(rgn);
     }
 }
 
@@ -1539,7 +1539,7 @@ struct GameOverlay::View {
             return contextualHelp.c_str();
         }
         if (id == pauseId) return L"暂停或继续全部任务。Ctrl+Alt+F11";
-        if (id == lockId || id == headerLockId) return L"锁定面板并恢复操作游戏。Ctrl+Alt+F10";
+        if (id == lockId || id == headerLockId) return L"锁定面板并恢复操作游戏。Ctrl+Alt+F9";
         if (id == closeId) return L"关闭游戏内浮层。";
         return nullptr;
     }
@@ -2843,6 +2843,10 @@ struct GameOverlay::View {
             self->invalidate();
             return 0;
         case kHudManageRow:
+            if (static_cast<int>(wp) == kRoutesRow) {
+                PostMessageW(self->owner, kManageSettings, kRoutesRow, 0);
+                return 0;
+            }
             if (self->editing && self->selectPage(PanelPage::manage, false)) {
                 SendMessageW(self->owner, kPanelPageChanged, static_cast<WPARAM>(PanelPage::manage), 0);
                 if (auto* entry = self->entryFor(static_cast<int>(wp)))

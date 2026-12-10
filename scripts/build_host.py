@@ -41,7 +41,8 @@ def build(variant, build_dir, output, zig, work_dir):
     work_dir.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     if zig:
-        compile_flags = [zig, "c++", "-target", "x86_64-windows-gnu", "-std=c++17", "-Oz", "-flto",
+        lto = "-flto" if starter else "-flto=thin"
+        compile_flags = [zig, "c++", "-target", "x86_64-windows-gnu", "-std=c++17", "-Oz", lto,
                          "-ffunction-sections", "-fdata-sections", "-DUNICODE", "-D_UNICODE", "-D" + definition,
                          "-I" + str(SOURCE), "-I" + str(include)]
     else:

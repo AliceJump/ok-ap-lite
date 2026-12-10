@@ -215,6 +215,13 @@ void stagesAndScroll(const fs::path& fixtures) {
     expect(c.step(f, n, opts, 6000).status == Status::failed, "invalid stage");
 }
 void chestSettlementAndPower(const fs::path& fixtures) {
+    for (const auto& stage : commissionStages) {
+        expect(commissionStageMatches(stage, stage.traditional), "Traditional Chinese stage name did not match");
+    }
+    expect(commissionStageMatches(*commissionStage(L"千锤百炼"), L"千錘百錬"), "zh_TW variant 錬 did not match");
+    expect(commissionStageMatches(*commissionStage(L"千锤百炼"), L"千錘百煉"), "zh_TW variant 煉 did not match");
+    expect(commissionStageMatches(*commissionStage(L"急炽之御"), L"急熾之禦"), "zh_TW variant 禦 did not match");
+
     struct PowerCase {
         const wchar_t* text;
         std::optional<int> expected;

@@ -7,7 +7,7 @@
 namespace lite::daily {
 enum class Filter { color, gray, white, inverseWhite, red, contrast };
 enum class Page { unknown, main, menu, home, buildings, crafting, pot, restaurant, commission,
-                  material, boss, equipment, mail, shop, activity, pass, login, homeOrder, count };
+                  material, boss, equipment, mail, shop, activity, pass, login, smallMonthCard, homeOrder, count };
 
 struct TextHit { std::wstring text; double confidence; Rect box; };
 struct OcrPending {};

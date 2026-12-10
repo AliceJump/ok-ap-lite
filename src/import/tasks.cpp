@@ -167,7 +167,9 @@ bool collectTasks(Input& input, Value& daily) {
             }
         }
     };
-    taskSwitch(L"Dialogs", input.task(L"SkipDialogTask"));
+    const auto dialogs = input.task(L"SkipDialogTask");
+    taskSwitch(L"Dialogs", dialogs);
+    options(dialogs, dialogOptionSpecs);
     taskSwitch(L"Combat", input.task(L"AutoCombatTask"));
     const auto star = input.task(L"StarLinkAssistTask");
     taskSwitch(L"StarLink", star);

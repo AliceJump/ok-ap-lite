@@ -172,8 +172,12 @@ Goal readObjective(Frame& frame) {
 } // namespace
 bool commissionStageMatches(const CommissionStage& stage, std::wstring_view input) {
     const auto hit = compact(input);
-    if(ocrfix::literal(stage.name,hit) || ocrfix::literal(stage.japanese,hit))return true;
-    return stage.name==View(L"千锤百炼") && ocrfix::search(L"^千[錘鍾]百錬$",hit);
+    if (ocrfix::literal(stage.name, hit) || ocrfix::literal(stage.traditional, hit) ||
+        ocrfix::literal(stage.japanese, hit))
+        return true;
+    if (stage.name == View(L"千锤百炼") && ocrfix::search(L"^千[錘鍾]百[鍊錬煉]$", hit))
+        return true;
+    return stage.name == View(L"急炽之御") && ocrfix::search(L"^急熾之[御禦]$", hit);
 }
 bool commissionPageFallback(Frame& frame, Page page) {
     if (page != Page::material && page != Page::boss && page != Page::equipment)

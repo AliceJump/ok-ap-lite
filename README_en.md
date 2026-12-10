@@ -22,8 +22,8 @@ Grab the latest build from [GitHub Releases](https://github.com/AliceJump/ok-ap-
 | **`ok-ap-lite-*-full-windows-x64.zip` (Offline Full ZIP)** | `~17 MiB` | Portable bundle with all 8 SHA-256 verified `.okpkg` packs pre-installed (`runtime`, `vision`, `ocr-core`, `ocr-main`, `ocr-ko`, `ocr-regex`, `ui-locales`, `maps`; OCR uses 2 recognition models: CJK+Latin and Korean) |
 
 1. **Setup**: Run the game in a **`16:9` windowed or borderless resolution** (`1920×1080` recommended, `1280×720` minimum). Run `ok-ap-tray.exe` as **Administrator** if the game runs elevated.
-2. **In-Game HUD**: Press `Ctrl + Alt + F10` to unlock or re-lock the frosted HUD capsule (drag to reposition or edit tasks directly over gameplay).
-3. **Pause & Radial Wheel**: Press `Ctrl + Alt + F11` (or tap configured `F9–F12`) to pause/resume; **hold `F9–F12` for `≥ 180 ms`** in-game to summon the 6-sector Quick Radial Wheel at your cursor.
+2. **In-Game HUD**: Press `Ctrl + Alt + F9` to toggle unlocking or re-locking the frosted HUD capsule (drag to reposition or edit tasks directly over gameplay).
+3. **Pause & Radial Wheel**: Press `Ctrl + Alt + F11` (or tap `F9–F12`, configurable in General Settings) to pause/resume; **hold `F9–F12` for `≥ 180 ms`** while the game is in the foreground to summon the 6-sector Quick Radial Wheel at your cursor.
 
 ## Live In-Game & UI Effects
 
@@ -55,11 +55,11 @@ Install, inspect, or remove all 8 SHA-256 verified `.okpkg` packs in **Manage �
 
 | Category | Feature | Highlights |
 | :--- | :--- | :--- |
-| **Resident Triggers** | **Skip Dialog & Star Link** | Detects dialog skip prompts and red/yellow/green Star-Link rings with sub-frame arc fitting (built into Minimal EXE) |
+| **Resident Triggers** | **Skip Dialog & Star Link** | Detects dialog skip prompts (with optional system Confirm popup handling) and red/yellow/green Star-Link rings with sub-frame arc fitting (built into Minimal EXE) |
 | **Resident Triggers** | **Auto Gather & Auto Sprint** | Matches `F` mining/logging/pickup icons with optional SIMD OCR + PCRE2 regex blacklists; cycles 1–3 team members while sprinting |
 | **Resident Triggers** | **Auto Minigames & Combat** | Covers Zuzanka's Ladder, Rhythm Game (input lead compensation), and Chest Lockpick; executes skill/combo rotations per captured character portrait |
-| **One-Time Jobs** | **Daily & Homeland (`CLI 1–5`)** | `1` All-in-One Daily (multi-account rotation & summary report), `2` Homeland, `3` Commissions, `4` Claim Rewards, `5` Homeland Orders |
-| **One-Time Jobs** | **World Routes & Shiny Hunt (`CLI 6`)** | SIFT/ORB minimap localization across 4 world maps & 44 waypoints (see [`docs/map-assets.md`](docs/map-assets.md)) with automatic Shiny Kibo encounter pause |
+| **One-Time Jobs** | **Daily & Homeland (`CLI 1–5`)** | `1` All-in-One Daily (multi-account rotation & 5-state summary), `2` Homeland (harvest & hatched Kibo claim), `3` Commissions, `4` Claim Rewards, `5` Homeland Orders |
+| **One-Time Jobs** | **World Routes & Shiny Hunt (`CLI 6`)** | SIFT/ORB minimap localization across 4 world maps & 44 waypoints (see [`docs/map-assets.md`](docs/map-assets.md)) with a native 55×55 CNN Shiny Kibo encounter detector |
 
 ## CLI & Building from Source
 
@@ -84,6 +84,6 @@ Install, inspect, or remove all 8 SHA-256 verified `.okpkg` packs in **Manage �
 
 ## Credits & License
 
-* Automation workflows, vision thresholds, and map waypoint datasets adapted from [longer-sausage/ok-ap](https://github.com/longer-sausage/ok-ap/tree/350cfa7) and [ok-oldking/ok-script](https://github.com/ok-oldking/ok-script).
+* Automation workflows, vision thresholds, and map waypoint datasets adapted from [longer-sausage/ok-ap](https://github.com/longer-sausage/ok-ap/tree/908d044) and [ok-oldking/ok-script](https://github.com/ok-oldking/ok-script).
 * Multi-agent engineering workflow inspired by [AliceJump/codex-muti](https://github.com/AliceJump/codex-muti).
 * Licensed under **[GNU AGPL v3.0](LICENSE)**; see **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for third-party library and model attributions.

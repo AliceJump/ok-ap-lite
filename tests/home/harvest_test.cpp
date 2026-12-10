@@ -346,6 +346,84 @@ void composite(Frames& images, NativeFrame& frame, const fs::path& root) {
               runner.rounds()[0].marks[1] == RunMark::skipped && runner.rounds()[0].marks[2] == RunMark::skipped,
           "one-click daily did not preserve its harvest result");
 }
+void hatchFlow() {
+    struct HatchFrame final : Frame, Reader {
+        std::vector<std::uint32_t> buf = std::vector<std::uint32_t>(1920 * 1080, 0x303030);
+        bool homeHud{}, buildingManage{}, buildingsHud{}, stationVisible{}, tutorialClose{}, collectBtn{}, resultPage{}, mainHud{};
+        std::optional<Rect> find(const char* f, Rect area, Filter, double) override {
+            auto match = [&](Rect r) -> std::optional<Rect> {
+                if (area.w > 0 && (r.x < area.x || r.y < area.y || r.x + r.w > area.x + area.w || r.y + r.h > area.y + area.h))
+                    return {};
+                return r;
+            };
+            if (homeHud && !std::strcmp(f, "home_kibo_manage")) return match({1776, 943, 30, 30});
+            if (buildingManage && !std::strcmp(f, "home_building_manage")) return match({23, 652, 146, 128});
+            if (buildingsHud && !std::strcmp(f, "home_building_check")) return match({1689, 157, 40, 30});
+            if (stationVisible && !std::strcmp(f, "home_hatch_station")) return match({220, 220, 79, 77});
+            if (tutorialClose && !std::strcmp(f, "tutorial_close")) return match({1220, 860, 40, 30});
+            if (collectBtn && !std::strcmp(f, "home_hatch_collect")) return match({380, 600, 45, 40});
+            if (resultPage && !std::strcmp(f, "home_hatch_result")) return match({592, 917, 32, 28});
+            if (mainHud && !std::strcmp(f, "char_button")) return match({1842, 32, 23, 31});
+            return {};
+        }
+        std::vector<TextHit> ocr(Rect) override { return {}; }
+        Reader& pixels() override { return *this; }
+        bool loading() override { return false; }
+        Image read(Rect r) override {
+            if (r.x < 0 || r.y < 0 || r.x + r.w > 1920 || r.y + r.h > 1080) return {};
+            return {buf.data() + static_cast<std::size_t>(r.y) * 1920 + r.x, 1920, r};
+        }
+    } hf;
+    Home home;
+    Navigation nav;
+    hf.homeHud = true;
+    hf.buildingManage = true;
+    // Empty harvest waits 1s then opens home_building_manage.
+    check(home.step(hf, nav, 0, true).action.kind == Action::Kind::none, "hatch harvest idle start");
+    const auto openBld = home.step(hf, nav, 1100, true);
+    check(openBld.action.kind == Action::Kind::click && openBld.action.position.x == 96,
+          "hatch did not click home_building_manage");
+    hf.homeHud = hf.buildingManage = false;
+    hf.buildingsHud = true;
+    hf.stationVisible = true;
+    // Scan row 2s -> clicks station in col 0.
+    home.step(hf, nav, 2200, true);
+    const auto openSt = home.step(hf, nav, 4300, true);
+    check(openSt.action.kind == Action::Kind::click && openSt.action.position.x == 259,
+          "hatch did not click detected station");
+    hf.buildingsHud = hf.stationVisible = false;
+    hf.tutorialClose = true;
+    hf.collectBtn = true;
+    const auto claimClick = home.step(hf, nav, 5400, true);
+    check(claimClick.action.kind == Action::Kind::click && claimClick.action.position.x == 402,
+          "hatch did not click home_hatch_collect");
+    hf.tutorialClose = hf.collectBtn = false;
+    hf.resultPage = true;
+    const auto closeRes = home.step(hf, nav, 6500, true);
+    check(closeRes.action.kind == Action::Kind::click && closeRes.action.position.x == 960 &&
+              closeRes.action.position.y == 1004,
+          "hatch result did not click safe bottom close hint");
+    // While neither tutorial_close nor home_hatch_result is visible, do not click blindly.
+    hf.resultPage = false;
+    check(home.step(hf, nav, 7600, true).action.kind == Action::Kind::none,
+          "hatch clicked blindly when result page was not visible");
+    hf.tutorialClose = true;
+    check(home.step(hf, nav, 7800, true).action.kind == Action::Kind::none, "returned to station");
+    const auto escSt = home.step(hf, nav, 9900, true);
+    check(escSt.action.kind == Action::Kind::key && escSt.action.value == 0x1b, "hatch did not Esc out of station");
+    hf.tutorialClose = false;
+    hf.buildingsHud = true;
+    const auto scrollTick = home.step(hf, nav, 11000, true);
+    check(scrollTick.action.kind == Action::Kind::scroll && scrollTick.action.value == -9,
+          "hatch did not scroll building list");
+    // Unchanged frame hash -> end of list -> scans last two rows -> leaves to Page::main.
+    home.step(hf, nav, 11300, true);
+    home.step(hf, nav, 13400, true);
+    home.step(hf, nav, 15500, true);
+    hf.buildingsHud = false;
+    hf.mainHud = true;
+    check(home.step(hf, nav, 17000, true).status == Status::done, "hatch did not finish cleanly on main");
+}
 } // namespace
 int main(int argc, char** argv) {
     if (argc != 2)
@@ -368,6 +446,7 @@ int main(int argc, char** argv) {
         unresponsiveAndMissing(images, frame);
         visibleGuards(images, frame);
         composite(images, frame, temp);
+        hatchFlow();
         std::puts("Three recorded home views passed ribbon and harvest detection, acknowledged clicks, transitions "
                   "and one-click daily recovery.");
     } catch (const std::exception& e) {

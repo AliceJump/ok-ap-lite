@@ -37,7 +37,8 @@ const Edge edges[]{
     key(Page::main,Page::shop,0x75), key(Page::shop,Page::main,0x1b),
     key(Page::main,Page::activity,0x74), key(Page::activity,Page::main,0x1b),
     key(Page::main,Page::pass,0x71), key(Page::pass,Page::main,0x1b),
-    click(Page::login,Page::main,.4786,.8722,.5245,.9120)
+    click(Page::login,Page::main,.4786,.8722,.5245,.9120),
+    click(Page::smallMonthCard,Page::main,.4786,.8722,.5245,.9120)
 };
 
 std::array<const Edge*,size> routes(Page destination) {
@@ -59,7 +60,7 @@ std::array<const Edge*,size> routes(Page destination) {
 
 const wchar_t* Navigation::name(Page page) {
     constexpr const wchar_t* names[]{L"未知",L"主界面",L"菜单",L"家园",L"家园建筑",L"制作台",L"烹饪锅",L"餐厅",
-        L"委托",L"材料委托",L"首领委托",L"装备委托",L"邮件",L"商店",L"活跃",L"大月卡",L"登录",L"家园订单"};
+        L"委托",L"材料委托",L"首领委托",L"装备委托",L"邮件",L"商店",L"活跃",L"大月卡",L"登录",L"小月卡",L"家园订单"};
     static_assert(std::size(names)==size);
     return static_cast<std::size_t>(page)<size ? names[static_cast<std::size_t>(page)] : names[0];
 }
@@ -81,7 +82,7 @@ bool Navigation::visible(Frame& f,Page page) {
         case Page::material: return seen("commission_daily_material_check") || commissionPageFallback(f,page);
         case Page::boss: return seen("commission_daily_boss_check") || commissionPageFallback(f,page);
         case Page::equipment: return seen("commission_daily_equipment_check") || commissionPageFallback(f,page);
-        case Page::mail: return seen("mail_button_claim_all",{},Filter::white);
+        case Page::mail: return seen("mail_all_icon",{},Filter::white) || seen("mail_button_claim_all",{},Filter::white);
         case Page::shop: return seen("shop_check",{},Filter::white);
         case Page::activity: return seen("active_check");
         case Page::pass:
@@ -92,6 +93,7 @@ bool Navigation::visible(Frame& f,Page page) {
             }
             return false;
         case Page::login: return seen("login_out");
+        case Page::smallMonthCard: return seen("small_month_card");
         default: return false;
     }
 }
@@ -113,8 +115,35 @@ Tick Navigation::advance(Frame& frame,Page dest,std::uint64_t now,unsigned timeo
         return {Status::failed,{},0,recoverMain ? L"返回主界面超时" : L"切换界面超时"};
     }
     if (now<next_) return {Status::running,{},static_cast<unsigned>(next_-now),name(dest)};
-    if (frame.loading()) { unknownSince_.reset(); return {Status::running,{},100,L"游戏加载中"}; }
-    if (visible(frame,dest)) { reset(); return {Status::done,{},0,name(dest)}; }
+    if (frame.loading()) {
+        unknownSince_.reset();
+        mainSince_.reset();
+        return {Status::running,{},100,L"游戏加载中"};
+    }
+    if (recoverMain && dest == Page::main && awaitingReward_) {
+        if (frame.find("claim_popup", {}, Filter::color, .97)) {
+            awaitingReward_ = false;
+            settlingLogin_ = true;
+            mainSince_.reset();
+            unknownSince_.reset();
+            next_ = now + settleMs;
+            return {Status::running, Action::click(center(relative(.4786, .8722, .5245, .9120))), settleMs, name(dest)};
+        }
+        return {Status::running, {}, 100, name(dest)};
+    }
+    if (visible(frame,dest)) {
+        if (recoverMain && dest == Page::main && settlingLogin_) {
+            unknownSince_.reset();
+            if (!mainSince_ || now < lastMain_ || now - lastMain_ >= 1500)
+                mainSince_ = now;
+            lastMain_ = now;
+            if (now - *mainSince_ < 1500)
+                return {Status::running, {}, 100, name(dest)};
+        }
+        reset();
+        return {Status::done,{},0,name(dest)};
+    }
+    mainSince_.reset();
     const auto next=routes(dest);
     for (std::size_t i=1; i<size; ++i) {
         const auto* edge=next[i];
@@ -127,6 +156,14 @@ Tick Navigation::advance(Frame& frame,Page dest,std::uint64_t now,unsigned timeo
             continue;
         }
         unknownSince_.reset();
+        if (recoverMain && dest == Page::main) {
+            if (edge->from == Page::login)
+                settlingLogin_ = true;
+            else if (edge->from == Page::smallMonthCard) {
+                settlingLogin_ = true;
+                awaitingReward_ = true;
+            }
+        }
         Action action=edge->action;
         if (edge->from==Page::menu && edge->to==Page::home) {
             // In the earlier public menu frame the next slot is the handbook.

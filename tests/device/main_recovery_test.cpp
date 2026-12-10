@@ -122,6 +122,41 @@ int main() {
         check(shortTimeout.ensureMain(realMain, 0, false, 5000).status == Status::running, "short start");
         check(shortTimeout.ensureMain(realMain, 5000, false, 5000).status == Status::failed,
               "shorter caller timeout did not apply during loading");
+
+        // Small month card -> waits through brief main flash until claim_popup -> settles on main.
+        struct MonthCardScene final : Frame, private Reader {
+            bool card{}, reward{}, mainHud{};
+            std::optional<Rect> find(const char* f, Rect, Filter, double) override {
+                if (card && !std::strcmp(f, "small_month_card")) return Rect{886, 135, 166, 96};
+                if (reward && !std::strcmp(f, "claim_popup")) return Rect{936, 402, 43, 12};
+                if (mainHud && !std::strcmp(f, "char_button")) return Rect{1842, 32, 23, 31};
+                return {};
+            }
+            std::vector<TextHit> ocr(Rect) override { return {}; }
+            Reader& pixels() override { return *this; }
+            bool loading() override { return false; }
+            Image read(Rect) override { return {}; }
+        } mc;
+        Navigation mcNav;
+        mc.card = true;
+        auto mcClick = mcNav.ensureMain(mc, 0, false, 90000);
+        check(mcClick.action.kind == Action::Kind::click && mcClick.action.position.y > 920,
+              "small month card did not click bottom blank");
+        mc.card = false;
+        mc.mainHud = true; // brief main flash before claim_popup appears must NOT complete early
+        check(mcNav.ensureMain(mc, 1600, false, 90000).status == Status::running,
+              "small month card completed prematurely on brief main flash");
+        mc.mainHud = false;
+        mc.reward = true;
+        auto rwClick = mcNav.ensureMain(mc, 2000, false, 90000);
+        check(rwClick.action.kind == Action::Kind::click && rwClick.action.position.y > 920,
+              "small month card reward popup was not dismissed");
+        mc.reward = false;
+        mc.mainHud = true;
+        check(mcNav.ensureMain(mc, 3600, false, 90000).status == Status::running, "main settle start");
+        check(mcNav.ensureMain(mc, 4400, false, 90000).status == Status::running, "main settle mid");
+        check(mcNav.ensureMain(mc, 5200, false, 90000).status == Status::done,
+              "small month card did not complete once main stabilized");
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Main recovery regression: %s\n", e.what());
         return 1;

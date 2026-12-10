@@ -268,7 +268,9 @@ void runs(const fs::path& root) {
     opts.home = true;
     canceled.step(f, opts, {}, {}, accounts, 0);
     canceled.cancel();
-    check(!canceled.reportFile().empty(), "cancel captured active task");
+    check(!canceled.reportFile().empty() && canceled.rounds()[0].marks[0] == RunMark::aborted &&
+              bytes(canceled.reportFile()).find("已中止") != std::string::npos,
+          "cancel did not record aborted state in 5-state summary");
     DailyRunner failing(root);
     f.screen = Game::Screen::unknown;
     f.ambiguous = false;

@@ -1,3 +1,4 @@
+#include "i18n/text.h"
 #include "job_numbers.h"
 #include "notifications/delivery.h"
 #include "task_options.h"
@@ -34,6 +35,23 @@ void businessEvents() {
           "terminal status/failure dedup");
     check(state.report(1,L"写入日常汇总失败").has_value() && !state.report(1,L"写入日常汇总失败"),"report warning once");
     check(state.start(5,2) && state.finish(5,2,false,L"完成"),"standalone daily task");
+    {
+        auto prevLookup = i18n::lookup;
+        auto prevCompose = i18n::compose;
+        i18n::lookup = [](const wchar_t* s) -> const wchar_t* {
+            if (std::wcscmp(s, L"完成") == 0) return L"Complete";
+            if (std::wcscmp(s, L"任务已完成") == 0) return L"Task completed";
+            return s;
+        };
+        i18n::compose = [](std::wstring_view s) -> std::wstring {
+            return s == L"完成" ? L"Complete" : std::wstring(s);
+        };
+        const auto translated = state.finish(6, 2, false, L"ok-ap · 完成");
+        i18n::lookup = prevLookup;
+        i18n::compose = prevCompose;
+        check(translated && translated->body == L"Task completed",
+              "localized completion fallback skipped when '完成' was translated before checking");
+    }
     using Event=TreasureEvent;
     for(int i=0;i<10000;++i) check(!state.treasure(Event::none),"idle treasure notification");
     check(state.treasure(Event::detected)->transient && !state.treasure(Event::detected),"treasure start once");

@@ -26,7 +26,8 @@ public:
     const std::wstring& reportIssue() const { return runner_.reportError(); }
     Tick advance(HWND target, Reader& screen, GameOcr& ocr, CollectionLanguage language,
                  const DailyOptions& daily, const CommissionOptions& commission,
-                 const ClaimOptions& claim, bool submitNormalOrders, AccountStore& accounts, std::uint64_t now);
+                 const ClaimOptions& claim, bool submitNormalOrders, AccountStore& accounts, std::uint64_t now,
+                 const HomeOptions& home = {false});
     void configureRoute(route::RouteRequest request);
     void notifyRouteControl();
     bool isRecordingRoute() const;

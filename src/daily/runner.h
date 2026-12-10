@@ -4,7 +4,7 @@
 #include "../notifications/round.h"
 
 namespace lite::daily {
-enum class RunMark { pending, success, failed, skipped };
+enum class RunMark { pending, success, failed, skipped, aborted };
 struct RoundResult {
     unsigned round{};
     std::wstring accountId;
@@ -18,7 +18,8 @@ class DailyRunner {
     DailyRunner(const DailyRunner&) = delete;
     DailyRunner& operator=(const DailyRunner&) = delete;
     Tick step(Frame& frame, const DailyOptions& options, const CommissionOptions& commission,
-              const ClaimOptions& claim, AccountStore& accounts, std::uint64_t activeMs);
+              const ClaimOptions& claim, AccountStore& accounts, std::uint64_t activeMs,
+              const HomeOptions& home = {false});
     int runningSubtask() const; // task registry number while a daily subtask is executing
     void acknowledge(bool sent);
     void missingFrame();

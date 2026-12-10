@@ -30,9 +30,12 @@ std::optional<Message> Events::start(unsigned serial, int job) {
 std::optional<Message> Events::finish(unsigned serial, int job, bool failed, std::wstring_view status) {
     if (!serial || serial == ended_ || title(job).empty()) return {};
     ended_ = serial;
-    auto text = detail(status);
-    if (text.empty() || text == L"完成")
-        text = i18n::tr(failed ? L"任务执行失败" : (job == 1 ? L"所有任务均成功完成" : L"任务已完成"));
+    std::wstring_view raw = status;
+    constexpr std::wstring_view prefix = L"ok-ap · ";
+    if (raw.substr(0, prefix.size()) == prefix) raw.remove_prefix(prefix.size());
+    std::wstring text = (raw.empty() || raw == L"完成")
+        ? std::wstring(i18n::tr(failed ? L"任务执行失败" : (job == 1 ? L"所有任务均成功完成" : L"任务已完成")))
+        : detail(raw);
     return Message{title(job), std::move(text), failed, false};
 }
 std::optional<Message> Events::round(unsigned serial, const Round& result) {

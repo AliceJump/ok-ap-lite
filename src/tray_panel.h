@@ -80,7 +80,7 @@ struct TaskEntry {
 };
 
 inline constexpr TaskEntry trayTasks[]{
-    {kDialogId, L"跳剧情", L"跳剧情", &TaskSwitches::dialogs, L"跳过剧情触发式任务：自动点击跳过对话框和确认按钮。"},
+    {kDialogId, L"跳剧情", L"跳剧情", &TaskSwitches::dialogs, L"跳过剧情触发式任务：自动点击跳过对话框和确认按钮。", TaskGroup::dialog},
     {kStarId, L"辅助星结", L"星结", &TaskSwitches::star, L"星结辅助触发式任务：缔结星结时，光标指向目标出现可射击光圈，自动点击屏幕准心完成射击。", TaskGroup::starLink},
     {kPickupId, L"自动收集", L"收集", &TaskSwitches::pickup, L"按已启用的类别自动拾取、挖矿或砍树。", TaskGroup::collection},
     {kSprintId, L"自动冲刺", L"冲刺", &TaskSwitches::sprint, L"按住 Shift 半秒后自动冲刺，松开即停止。", TaskGroup::sprint},

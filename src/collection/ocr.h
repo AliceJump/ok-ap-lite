@@ -40,6 +40,8 @@ public:
     OcrResult readExact(Image crop, CollectionLanguage language, double scale = 1.);
     // Cancel output across a focus/task/profile change, including in-flight inference.
     void cancel();
+    // Stop and join the worker before DLL_PROCESS_DETACH to avoid loader-lock deadlocks.
+    void shutdown();
 
 private:
     OcrResult readSource(Image crop, CollectionLanguage language, double scale, bool exact);

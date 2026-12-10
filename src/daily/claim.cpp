@@ -12,6 +12,31 @@ const Rect passTaskTab = relative(.5437, .9519, .5792, .9898),
 const Point safe = center(relative(.4786, .8722, .5245, .9120));
 constexpr auto freeButton = goldTextButton(.12, .88, 3.0);
 bool rewardPopup(Frame& frame) { return frame.find("claim_popup", {}, Filter::color, .97).has_value(); }
+bool isEmptyMailbox(Frame& frame) {
+    // An empty inbox shows the grey envelope hint and a uniform pale footer; missing buttons alone can mean loading.
+    if (!frame.find("mail_all_icon", {}, Filter::white))
+        return false;
+    const Image hint = frame.pixels().read(relative(.25, .45, .38, .52));
+    const Image footer = frame.pixels().read(relative(.21, .74, .42, .78));
+    if (!hint || !footer || hint.rect.w <= 0 || hint.rect.h <= 0 || footer.rect.w <= 0 || footer.rect.h <= 0)
+        return false;
+    auto gray = [](unsigned p) -> int {
+        const int b = static_cast<int>(p & 255u), g = static_cast<int>((p >> 8) & 255u), r = static_cast<int>((p >> 16) & 255u);
+        return (4899 * r + 9617 * g + 1868 * b + 8192) >> 14;
+    };
+    std::size_t darkHint = 0, hintTotal = static_cast<std::size_t>(hint.rect.w) * hint.rect.h;
+    for (int y = 0; y < hint.rect.h; ++y)
+        for (int x = 0; x < hint.rect.w; ++x)
+            darkHint += gray(hint.pixels[static_cast<std::size_t>(y) * hint.stride + x]) < 170;
+    const double hintInkRatio = static_cast<double>(darkHint) / static_cast<double>(hintTotal);
+    if (!(hintInkRatio > 0.01 && hintInkRatio < 0.30))
+        return false;
+    std::size_t lightFooter = 0, footerTotal = static_cast<std::size_t>(footer.rect.w) * footer.rect.h;
+    for (int y = 0; y < footer.rect.h; ++y)
+        for (int x = 0; x < footer.rect.w; ++x)
+            lightFooter += gray(footer.pixels[static_cast<std::size_t>(y) * footer.stride + x]) > 190;
+    return static_cast<double>(lightFooter) / static_cast<double>(footerTotal) > 0.98;
+}
 std::pair<std::optional<Rect>, bool> limited(Frame& frame) {
     auto tab = frame.find("shop_limited_tab_icon", shopBar, Filter::gray, .73);
     if (!tab || tab->w <= 0 || tab->h <= 0)
@@ -116,6 +141,10 @@ Tick Claim::step(Frame& f, Navigation& nav, const ClaimOptions& options, std::ui
                 }
                 return click(center(*all), 1000, L"领取邮件");
             }
+            if (isEmptyMailbox(f)) {
+                enter(Phase::shopPage, now);
+                break;
+            }
             if (auto confirm = f.find("confirm_button_3")) {
                 confirmed_ = true;
                 return click(center(*confirm));
@@ -135,6 +164,10 @@ Tick Claim::step(Frame& f, Navigation& nav, const ClaimOptions& options, std::ui
                     break;
                 }
                 return click(center(relative(.2401, .7546, .2484, .7750)), 100, L"删除已读邮件");
+            }
+            if (isEmptyMailbox(f)) {
+                enter(Phase::shopPage, now);
+                break;
             }
             if (auto confirm = f.find("confirm_button_3", relative(.55, .58, .65, .66))) {
                 confirmed_ = true;

@@ -4,6 +4,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
+#include <emmintrin.h>
+#include <fstream>
 #include <numeric>
 #include <vector>
 
@@ -251,9 +254,13 @@ HuntView makeHuntView(Reader& reader) {
 bool hasKiboTargetLock(const HuntView& view) {
     if (!view)
         return false;
-    constexpr int x0 = 108, y0 = 48, x1 = 850, y1 = 465;
+    constexpr int x0 = 108, y0 = 0, x1 = 850, y1 = 465;
     const auto comps = connectedComponents(x1 - x0, y1 - y0, [&](int lx, int ly) {
-        const auto p = view.at(x0 + lx, y0 + ly);
+        const int gx = x0 + lx, gy = y0 + ly;
+        // Flying targets can reach the top edge. Exclude the flanking HUD icons there.
+        if (gy < 48 && (gx < 215 || gx >= 605))
+            return false;
+        const auto p = view.at(gx, gy);
         return b(p) >= 189 && g(p) >= 205 && r(p) >= 245;
     });
     std::vector<int> haloRed, haloGB, outsideRed;
@@ -265,7 +272,7 @@ bool hasKiboTargetLock(const HuntView& view) {
             continue;
         const int x = static_cast<int>(std::llround(c.cx)) + x0;
         const int y = static_cast<int>(std::llround(c.cy)) + y0;
-        if (x < 11 || y < 11 || x + 11 >= HuntView::kWidth || y + 11 >= HuntView::kHeight)
+        if (x < 11 || x + 11 >= HuntView::kWidth || y + 11 >= HuntView::kHeight)
             continue;
         std::array<int, 23 * 23> green{};
         haloRed.clear();
@@ -273,8 +280,9 @@ bool hasKiboTargetLock(const HuntView& view) {
         outsideRed.clear();
         int haloStrong = 0;
         for (int dy = -11; dy <= 11; ++dy) {
+            const int sy = std::max(0, y + dy);
             for (int dx = -11; dx <= 11; ++dx) {
-                const auto p = view.at(x + dx, y + dy);
+                const auto p = view.at(x + dx, sy);
                 const int B = b(p), G = g(p), R = r(p);
                 green[(dy + 11) * 23 + (dx + 11)] = G;
                 const int r2 = dx * dx + dy * dy;
@@ -484,6 +492,404 @@ Rect markerDistanceBox(int x, int y) {
     const int right = std::min(HuntView::kWidth, x + 30) * 2;
     const int bottom = std::min(HuntView::kHeight, y + 48) * 2;
     return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+}
+
+namespace {
+
+float fp16ToF32(std::uint16_t h) {
+    const std::uint32_t sign = static_cast<std::uint32_t>(h >> 15) << 31;
+    std::uint32_t exp = (h >> 10) & 0x1fu;
+    std::uint32_t frac = h & 0x3ffu;
+    std::uint32_t bits = 0;
+    if (exp == 0) {
+        if (frac != 0) {
+            exp = 113;
+            while ((frac & 0x400u) == 0) {
+                frac <<= 1;
+                --exp;
+            }
+            bits = sign | (exp << 23) | ((frac & 0x3ffu) << 13);
+        } else {
+            bits = sign;
+        }
+    } else if (exp == 31) {
+        bits = sign | (0xffu << 23) | (frac << 13);
+    } else {
+        bits = sign | ((exp + 112u) << 23) | (frac << 13);
+    }
+    float out{};
+    std::memcpy(&out, &bits, sizeof(out));
+    return out;
+}
+
+bool onMinimapCircle(double x, double y) {
+    const double dx = x - 2.6 - 72.5;
+    const double dy = y + 1.3 - 61.5;
+    return dx * dx + dy * dy <= 47.0 * 47.0;
+}
+
+void bgraToBgrNormalized(const std::uint32_t* bgra, int w, int h, std::vector<float>& out) {
+    out.resize(static_cast<std::size_t>(w) * h * 3);
+    constexpr float kScale = 1.0f / 127.5f;
+    float* dst = out.data();
+    const std::size_t n = static_cast<std::size_t>(w) * h;
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::uint32_t p = bgra[i];
+        dst[3 * i + 0] = (static_cast<float>(b(p)) - 127.5f) * kScale;
+        dst[3 * i + 1] = (static_cast<float>(g(p)) - 127.5f) * kScale;
+        dst[3 * i + 2] = (static_cast<float>(r(p)) - 127.5f) * kScale;
+    }
+}
+
+void resizeBilinearBgra(const Image& src, int cropW, int cropH, int dstW, int dstH, std::vector<std::uint32_t>& dst) {
+    dst.resize(static_cast<std::size_t>(dstW) * dstH);
+    for (int y = 0; y < dstH; ++y) {
+        const double sy = std::clamp((y + 0.5) * cropH / dstH - 0.5, 0.0, static_cast<double>(cropH - 1));
+        const int y0 = static_cast<int>(std::floor(sy));
+        const int y1 = std::min(cropH - 1, y0 + 1);
+        const double fy = sy - y0;
+        const std::uint32_t* row0 = src.pixels + static_cast<std::size_t>(y0) * src.stride;
+        const std::uint32_t* row1 = src.pixels + static_cast<std::size_t>(y1) * src.stride;
+        std::uint32_t* outRow = dst.data() + static_cast<std::size_t>(y) * dstW;
+        for (int x = 0; x < dstW; ++x) {
+            const double sx = std::clamp((x + 0.5) * cropW / dstW - 0.5, 0.0, static_cast<double>(cropW - 1));
+            const int x0 = static_cast<int>(std::floor(sx));
+            const int x1 = std::min(cropW - 1, x0 + 1);
+            const double fx = sx - x0;
+            const std::uint32_t p00 = row0[x0], p01 = row0[x1], p10 = row1[x0], p11 = row1[x1];
+            const auto mix = [&](int shift) -> unsigned {
+                const double v00 = (p00 >> shift) & 255u, v01 = (p01 >> shift) & 255u;
+                const double v10 = (p10 >> shift) & 255u, v11 = (p11 >> shift) & 255u;
+                const double v = (v00 + fx * (v01 - v00)) * (1.0 - fy) + (v10 + fx * (v11 - v10)) * fy;
+                return static_cast<unsigned>(std::clamp(static_cast<int>(std::llround(v)), 0, 255));
+            };
+            outRow[x] = 0xff000000u | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+        }
+    }
+}
+
+void warpTileNormalized(const std::uint32_t* bgra, int imgW, int imgH, double cx, double cy, double scale, int dx,
+                        int dy, float* outNHWC) {
+    constexpr int kTile = 64;
+    constexpr float kInv = 1.0f / 127.5f;
+    const double invScale = 1.0 / scale;
+    const double tx = 32.0 + dx - cx * scale;
+    const double ty = 32.0 + dy - cy * scale;
+    for (int y = 0; y < kTile; ++y) {
+        const double sy = std::clamp((y - ty) * invScale, 0.0, static_cast<double>(imgH - 1));
+        const int y0 = static_cast<int>(std::floor(sy));
+        const int y1 = std::min(imgH - 1, y0 + 1);
+        const double fy = sy - y0;
+        const std::uint32_t* row0 = bgra + static_cast<std::size_t>(y0) * imgW;
+        const std::uint32_t* row1 = bgra + static_cast<std::size_t>(y1) * imgW;
+        float* dst = outNHWC + static_cast<std::size_t>(y) * kTile * 3;
+        for (int x = 0; x < kTile; ++x) {
+            const double sx = std::clamp((x - tx) * invScale, 0.0, static_cast<double>(imgW - 1));
+            const int x0 = static_cast<int>(std::floor(sx));
+            const int x1 = std::min(imgW - 1, x0 + 1);
+            const double fx = sx - x0;
+            const std::uint32_t p00 = row0[x0], p01 = row0[x1], p10 = row1[x0], p11 = row1[x1];
+            const auto sampleCh = [&](int shift) -> float {
+                const double v00 = (p00 >> shift) & 255u, v01 = (p01 >> shift) & 255u;
+                const double v10 = (p10 >> shift) & 255u, v11 = (p11 >> shift) & 255u;
+                const double v = (v00 + fx * (v01 - v00)) * (1.0 - fy) + (v10 + fx * (v11 - v10)) * fy;
+                return (static_cast<float>(v) - 127.5f) * kInv;
+            };
+            dst[3 * x + 0] = sampleCh(0);
+            dst[3 * x + 1] = sampleCh(8);
+            dst[3 * x + 2] = sampleCh(16);
+        }
+    }
+}
+
+} // namespace
+
+void ShinyCnn::reset() { layers_.clear(); }
+
+bool ShinyCnn::load(const std::filesystem::path& path) {
+    reset();
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return false;
+    char magic[8]{};
+    std::uint32_t count{};
+    if (!in.read(magic, 8) || std::memcmp(magic, "OKSHNY1", 8) != 0 ||
+        !in.read(reinterpret_cast<char*>(&count), sizeof(count)) || count == 0 || count > 16)
+        return false;
+    std::vector<Layer> loaded;
+    loaded.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint16_t inC{}, outC{}, k{}, stride{};
+        std::uint8_t pad{}, dilation{}, relu{}, reserved[3]{};
+        if (!in.read(reinterpret_cast<char*>(&inC), 2) || !in.read(reinterpret_cast<char*>(&outC), 2) ||
+            !in.read(reinterpret_cast<char*>(&k), 2) || !in.read(reinterpret_cast<char*>(&stride), 2) ||
+            !in.read(reinterpret_cast<char*>(&pad), 1) || !in.read(reinterpret_cast<char*>(&dilation), 1) ||
+            !in.read(reinterpret_cast<char*>(&relu), 1) || !in.read(reinterpret_cast<char*>(reserved), 3))
+            return false;
+        if (inC == 0 || outC == 0 || outC > 64 || (k != 1 && k != 3) || stride == 0 || dilation == 0)
+            return false;
+        Layer layer;
+        layer.inC = inC;
+        layer.outC = outC;
+        layer.k = k;
+        layer.stride = stride;
+        layer.pad = pad;
+        layer.dilation = dilation;
+        layer.relu = relu != 0;
+        layer.bias.resize(outC);
+        if (!in.read(reinterpret_cast<char*>(layer.bias.data()), static_cast<std::streamsize>(outC * sizeof(float))))
+            return false;
+        const std::size_t nWeights = static_cast<std::size_t>(outC) * inC * k * k;
+        std::vector<std::uint16_t> raw(nWeights);
+        if (!in.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(nWeights * sizeof(std::uint16_t))))
+            return false;
+        // Reorder [outC, inC, kH, kW] -> [kH * kW * inC, outC] for sequential SIMD reads.
+        layer.weight.resize(nWeights);
+        const std::size_t kk = static_cast<std::size_t>(k) * k;
+        for (int oc = 0; oc < outC; ++oc) {
+            for (int ic = 0; ic < inC; ++ic) {
+                for (int ky = 0; ky < k; ++ky) {
+                    for (int kx = 0; kx < k; ++kx) {
+                        const std::size_t srcIdx =
+                            ((static_cast<std::size_t>(oc) * inC + ic) * kk) + static_cast<std::size_t>(ky) * k + kx;
+                        const std::size_t dstRow = (static_cast<std::size_t>(ky) * k + kx) * inC + ic;
+                        layer.weight[dstRow * outC + oc] = fp16ToF32(raw[srcIdx]);
+                    }
+                }
+            }
+        }
+        loaded.push_back(std::move(layer));
+    }
+    if (loaded.back().outC != 1)
+        return false;
+    layers_ = std::move(loaded);
+    return true;
+}
+
+void ShinyCnn::inferHeatmap(const float* inNHWC, int inW, int inH, std::vector<float>& out, int& outW,
+                            int& outH) const {
+    std::vector<float> bufA, bufB;
+    const float* cur = inNHWC;
+    int cw = inW, ch = inH;
+    for (std::size_t li = 0; li < layers_.size(); ++li) {
+        const auto& L = layers_[li];
+        const int ow = (cw + 2 * L.pad - L.dilation * (L.k - 1) - 1) / L.stride + 1;
+        const int oh = (ch + 2 * L.pad - L.dilation * (L.k - 1) - 1) / L.stride + 1;
+        std::vector<float>& dstBuf = (li + 1 == layers_.size()) ? out : ((li & 1u) ? bufB : bufA);
+        dstBuf.resize(static_cast<std::size_t>(ow) * oh * L.outC);
+        float* dst = dstBuf.data();
+        const float* bias = L.bias.data();
+        const float* weight = L.weight.data();
+        const int inC = L.inC, outC = L.outC, k = L.k, stride = L.stride, pad = L.pad, dil = L.dilation;
+
+        if (outC == 1 && k == 1 && stride == 1 && pad == 0) {
+            const float b0 = bias[0];
+            const std::size_t n = static_cast<std::size_t>(ow) * oh;
+            for (std::size_t idx = 0; idx < n; ++idx) {
+                const float* p = cur + idx * inC;
+                __m128 sum = _mm_setzero_ps();
+                int ic = 0;
+                for (; ic + 4 <= inC; ic += 4)
+                    sum = _mm_add_ps(sum, _mm_mul_ps(_mm_loadu_ps(p + ic), _mm_loadu_ps(weight + ic)));
+                float tmp[4]{};
+                _mm_storeu_ps(tmp, sum);
+                float acc = b0 + tmp[0] + tmp[1] + tmp[2] + tmp[3];
+                for (; ic < inC; ++ic)
+                    acc += p[ic] * weight[ic];
+                dst[idx] = L.relu ? std::max(0.0f, acc) : acc;
+            }
+        } else if ((outC & 3) == 0 && outC <= 64) {
+            const int blocks = outC / 4;
+            const __m128 zero = _mm_setzero_ps();
+            for (int oy = 0; oy < oh; ++oy) {
+                const int iyBase = oy * stride - pad;
+                for (int ox = 0; ox < ow; ++ox) {
+                    const int ixBase = ox * stride - pad;
+                    __m128 acc[16];
+                    for (int bIdx = 0; bIdx < blocks; ++bIdx)
+                        acc[bIdx] = _mm_loadu_ps(bias + bIdx * 4);
+                    for (int ky = 0; ky < k; ++ky) {
+                        const int iy = iyBase + ky * dil;
+                        if (static_cast<unsigned>(iy) >= static_cast<unsigned>(ch))
+                            continue;
+                        const float* rowBase = cur + static_cast<std::size_t>(iy) * cw * inC;
+                        const std::size_t kyRow = static_cast<std::size_t>(ky) * k;
+                        for (int kx = 0; kx < k; ++kx) {
+                            const int ix = ixBase + kx * dil;
+                            if (static_cast<unsigned>(ix) >= static_cast<unsigned>(cw))
+                                continue;
+                            const float* pix = rowBase + static_cast<std::size_t>(ix) * inC;
+                            const float* wBase = weight + (kyRow + kx) * inC * outC;
+                            for (int ic = 0; ic < inC; ++ic) {
+                                const __m128 v = _mm_set1_ps(pix[ic]);
+                                const float* wRow = wBase + static_cast<std::size_t>(ic) * outC;
+                                for (int bIdx = 0; bIdx < blocks; ++bIdx)
+                                    acc[bIdx] = _mm_add_ps(acc[bIdx], _mm_mul_ps(v, _mm_loadu_ps(wRow + bIdx * 4)));
+                            }
+                        }
+                    }
+                    float* outPix = dst + (static_cast<std::size_t>(oy) * ow + ox) * outC;
+                    if (L.relu) {
+                        for (int bIdx = 0; bIdx < blocks; ++bIdx)
+                            _mm_storeu_ps(outPix + bIdx * 4, _mm_max_ps(zero, acc[bIdx]));
+                    } else {
+                        for (int bIdx = 0; bIdx < blocks; ++bIdx)
+                            _mm_storeu_ps(outPix + bIdx * 4, acc[bIdx]);
+                    }
+                }
+            }
+        } else {
+            for (int oy = 0; oy < oh; ++oy) {
+                const int iyBase = oy * stride - pad;
+                for (int ox = 0; ox < ow; ++ox) {
+                    const int ixBase = ox * stride - pad;
+                    float* outPix = dst + (static_cast<std::size_t>(oy) * ow + ox) * outC;
+                    std::copy_n(bias, outC, outPix);
+                    for (int ky = 0; ky < k; ++ky) {
+                        const int iy = iyBase + ky * dil;
+                        if (static_cast<unsigned>(iy) >= static_cast<unsigned>(ch))
+                            continue;
+                        for (int kx = 0; kx < k; ++kx) {
+                            const int ix = ixBase + kx * dil;
+                            if (static_cast<unsigned>(ix) >= static_cast<unsigned>(cw))
+                                continue;
+                            const float* pix = cur + (static_cast<std::size_t>(iy) * cw + ix) * inC;
+                            const float* wBase = weight + ((static_cast<std::size_t>(ky) * k + kx) * inC) * outC;
+                            for (int ic = 0; ic < inC; ++ic) {
+                                const float v = pix[ic];
+                                const float* wRow = wBase + static_cast<std::size_t>(ic) * outC;
+                                for (int oc = 0; oc < outC; ++oc)
+                                    outPix[oc] += v * wRow[oc];
+                            }
+                        }
+                    }
+                    if (L.relu)
+                        for (int oc = 0; oc < outC; ++oc)
+                            outPix[oc] = std::max(0.0f, outPix[oc]);
+                }
+            }
+        }
+        cur = dst;
+        cw = ow;
+        ch = oh;
+    }
+    outW = cw;
+    outH = ch;
+}
+
+float ShinyCnn::verificationScore(const std::uint32_t* bgra, int imgW, int imgH, int cx, int cy) const {
+    static constexpr double kScales[3]{0.88, 1.0, 1.14};
+    static constexpr int kShifts[3][2]{{0, 0}, {2, 1}, {1, 3}};
+    std::array<float, 9> peaks{};
+    std::vector<float> tile(64 * 64 * 3), logits;
+    int idx = 0;
+    for (double scale : kScales) {
+        for (const auto& shift : kShifts) {
+            warpTileNormalized(bgra, imgW, imgH, cx, cy, scale, shift[0], shift[1], tile.data());
+            int lw = 0, lh = 0;
+            inferHeatmap(tile.data(), 64, 64, logits, lw, lh);
+            float peak = -1e30f;
+            for (int y = 7; y < std::min(10, lh); ++y)
+                for (int x = 7; x < std::min(10, lw); ++x)
+                    peak = std::max(peak, logits[static_cast<std::size_t>(y) * lw + x]);
+            peaks[static_cast<std::size_t>(idx++)] = peak;
+        }
+    }
+    std::nth_element(peaks.begin(), peaks.begin() + 4, peaks.end());
+    return peaks[4];
+}
+
+void ShinyCnn::badgePeaks(const std::uint32_t* bgra, int imgW, int imgH, bool minimap,
+                          std::vector<std::pair<double, double>>& accepted) const {
+    constexpr int kStride = 4;
+    const float threshold = minimap ? 1.00f : 1.20f;
+    const float medianGate = minimap ? 1.80f : 2.00f;
+    std::vector<float> input, logits;
+    bgraToBgrNormalized(bgra, imgW, imgH, input);
+    int lw = 0, lh = 0;
+    inferHeatmap(input.data(), imgW, imgH, logits, lw, lh);
+    struct Peak {
+        float score;
+        int x, y;
+    };
+    std::vector<Peak> cands;
+    for (int y = 0; y < lh; ++y) {
+        for (int x = 0; x < lw; ++x) {
+            const float val = logits[static_cast<std::size_t>(y) * lw + x];
+            if (val < threshold)
+                continue;
+            bool isMax = true;
+            for (int dy = -1; dy <= 1 && isMax; ++dy) {
+                const int ny = y + dy;
+                if (ny < 0 || ny >= lh)
+                    continue;
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = x + dx;
+                    if (nx < 0 || nx >= lw)
+                        continue;
+                    if (logits[static_cast<std::size_t>(ny) * lw + nx] > val) {
+                        isMax = false;
+                        break;
+                    }
+                }
+            }
+            if (isMax)
+                cands.push_back({val, x, y});
+        }
+    }
+    std::sort(cands.begin(), cands.end(), [](const Peak& a, const Peak& b) { return a.score > b.score; });
+    accepted.clear();
+    for (const auto& c : cands) {
+        if (verificationScore(bgra, imgW, imgH, c.x * kStride, c.y * kStride) < medianGate)
+            continue;
+        const int left = std::max(c.x - 1, 0), right = std::min(c.x + 2, lw);
+        const int top = std::max(c.y - 1, 0), bottom = std::min(c.y + 2, lh);
+        double m00 = 0.0, m10 = 0.0, m01 = 0.0;
+        for (int ny = top; ny < bottom; ++ny) {
+            for (int nx = left; nx < right; ++nx) {
+                const double w = std::exp(static_cast<double>(logits[static_cast<std::size_t>(ny) * lw + nx] - c.score));
+                m00 += w;
+                m10 += w * (nx - left);
+                m01 += w * (ny - top);
+            }
+        }
+        const double px = kStride * (left + (m00 > 0.0 ? m10 / m00 : 0.0));
+        const double py = kStride * (top + (m00 > 0.0 ? m01 / m00 : 0.0));
+        bool dup = false;
+        for (const auto& [u, v] : accepted) {
+            if ((px - u) * (px - u) + (py - v) * (py - v) <= 144.0) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup)
+            accepted.emplace_back(px, py);
+    }
+}
+
+std::vector<MarkerPoint> ShinyCnn::detect(const Image& frame) const {
+    std::vector<MarkerPoint> out;
+    if (layers_.empty() || !frame || frame.rect.w < 90 || frame.rect.h < 90 || frame.stride < frame.rect.w)
+        return out;
+    const int cornerW = std::max(1, static_cast<int>(std::llround(frame.rect.w * 128.0 / 960.0)));
+    const int cornerH = std::max(1, static_cast<int>(std::llround(frame.rect.h * 116.0 / 540.0)));
+    std::vector<std::uint32_t> minimap;
+    resizeBilinearBgra(frame, std::min(frame.rect.w, cornerW), std::min(frame.rect.h, cornerH), 256, 232, minimap);
+    std::vector<std::pair<double, double>> peaks;
+    badgePeaks(minimap.data(), 256, 232, true, peaks);
+    for (const auto& [x, y] : peaks) {
+        if (onMinimapCircle(x * 0.5, y * 0.5))
+            out.push_back({static_cast<int>(std::llround(x * 0.5)), static_cast<int>(std::llround(y * 0.5))});
+    }
+    const HuntView field = makeHuntView(frame);
+    if (field) {
+        badgePeaks(field.bgra.data(), HuntView::kWidth, HuntView::kHeight, false, peaks);
+        for (const auto& [x, y] : peaks) {
+            if (!onMinimapCircle(x, y))
+                out.push_back({static_cast<int>(std::llround(x)), static_cast<int>(std::llround(y))});
+        }
+    }
+    return out;
 }
 
 } // namespace lite::route
