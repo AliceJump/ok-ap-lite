@@ -127,8 +127,10 @@ class RouteHost {
     virtual CombatOnceResult runCombatOnce(ShinyBossProgress& progress,
                                            const std::function<void(const FrameBuffer&)>& inspectFrameFn) = 0;
 
+    enum class ProgressKind { waypoint, cycle, route };
+
     virtual void onRecordingState(std::wstring_view phase, std::wstring_view text) {}
-    virtual void onProgressInfo(std::wstring_view key, std::wstring_view value) {}
+    virtual void onProgressInfo(ProgressKind kind, std::wstring_view value) {}
     virtual void onShinyPaused(std::wstring_view message, const FrameBuffer& frame) {}
 };
 

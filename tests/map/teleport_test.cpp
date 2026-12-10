@@ -348,6 +348,8 @@ void cases(const Catalog& data) {
         Teleport job(std::make_unique<MockObservation>(data, g));
         auto r = drive(g, job);
         check(r.status == Status::failed && !g.travelClicks, "region lock rejection");
+        check(job.lastFailure() == (scenario == 2 ? Teleport::Failure::localization : Teleport::Failure::lockedMap),
+              "structured teleport failure reason should classify locked area without string matching");
         check(contains(r.detail, scenario == 2 ? L"地图或玩家位置" : L"尚未解锁"),
               "only a new explicit notice classifies an area as locked");
     }

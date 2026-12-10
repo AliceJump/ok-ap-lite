@@ -119,9 +119,9 @@ inline constexpr OptionSpec starOptionSpecs[] = {
     {OptionId::RequireArc, L"要求环形", 0, 1, L"RequireArc", L"识别彩色圆环或弧形光效。关闭后可匹配实心色块。"},
     {OptionId::MinArea, L"_最小面积", 20, 15744, L"MinArea"},
     {OptionId::HitFrames, L"_连续命中帧数", 1, 9999, L"HitFrames"},
-    {OptionId::CooldownMs, L"_点击冷却(秒)", 0, 600000, L"CooldownMs"},
-    {OptionId::HoldMs, L"_按下时长(秒)", 0, 600000, L"HoldMs"},
-    {OptionId::AfterMs, L"_点击后等待(秒)", 0, 600000, L"AfterMs"},
+    {OptionId::CooldownMs, L"_点击冷却(秒)", 0, 600000, L"CooldownMs", {}, 1, EditorKind::value, 1000},
+    {OptionId::HoldMs, L"_按下时长(秒)", 0, 600000, L"HoldMs", {}, 1, EditorKind::value, 1000},
+    {OptionId::AfterMs, L"_点击后等待(秒)", 0, 600000, L"AfterMs", {}, 1, EditorKind::value, 1000},
 };
 
 inline constexpr OptionSpec sprintOptionSpecs[] = {
@@ -147,16 +147,16 @@ inline constexpr OptionSpec minigameOptionSpecs[] = {
     {OptionId::JengaDrift, L"_drift_time_ms", 0, maxSettingValue, L"JengaDriftTimeMs"},
     {OptionId::TreasureStable, L"_校准稳定帧数", 1, maxSettingValue, L"TreasureStableFrames"},
     {OptionId::TreasureTolerance, L"_校准位置容差", 1, maxSettingValue, L"TreasurePositionTolerance"},
-    {OptionId::TreasureCalibration, L"_校准超时(秒)", 0, maxSettingValue, L"TreasureCalibrationTimeoutMs"},
-    {OptionId::TreasureDisappear, L"_消失确认时长(秒)", 0, maxSettingValue, L"TreasureDisappearanceMs"},
+    {OptionId::TreasureCalibration, L"_校准超时(秒)", 0, maxSettingValue, L"TreasureCalibrationTimeoutMs", {}, 1, EditorKind::value, 1000},
+    {OptionId::TreasureDisappear, L"_消失确认时长(秒)", 0, maxSettingValue, L"TreasureDisappearanceMs", {}, 1, EditorKind::value, 1000},
     {OptionId::TreasureDisappearTimeout, L"_消失确认超时(秒)", 0, maxSettingValue,
-     L"TreasureDisappearanceTimeoutMs"},
+     L"TreasureDisappearanceTimeoutMs", {}, 1, EditorKind::value, 1000},
     {OptionId::TreasurePresence, L"_条带存在阈值", 0, 1000000, L"TreasurePresenceThreshold"},
-    {OptionId::TreasureCompletion, L"_完成确认时长(秒)", 0, maxSettingValue, L"TreasureCompletionMs"},
+    {OptionId::TreasureCompletion, L"_完成确认时长(秒)", 0, maxSettingValue, L"TreasureCompletionMs", {}, 1, EditorKind::value, 1000},
     {OptionId::TreasureRetries, L"_点击重试上限", 0, maxSettingValue, L"TreasureRetryLimit"},
-    {OptionId::TreasureKeyTimeout, L"_钥匙丢失超时(秒)", 0, maxSettingValue, L"TreasureKeyTimeoutMs"},
-    {OptionId::TreasureRunTimeout, L"_单次运行时长上限(秒)", 0, maxSettingValue, L"TreasureRunTimeoutMs"},
-    {OptionId::TreasureInterval, L"_检测间隔(秒)", 20, maxSettingValue, L"TreasureIntervalMs"},
+    {OptionId::TreasureKeyTimeout, L"_钥匙丢失超时(秒)", 0, maxSettingValue, L"TreasureKeyTimeoutMs", {}, 1, EditorKind::value, 1000},
+    {OptionId::TreasureRunTimeout, L"_单次运行时长上限(秒)", 0, maxSettingValue, L"TreasureRunTimeoutMs", {}, 1, EditorKind::value, 1000},
+    {OptionId::TreasureInterval, L"_检测间隔(秒)", 20, maxSettingValue, L"TreasureIntervalMs", {}, 1, EditorKind::value, 1000},
 };
 
 inline constexpr OptionSpec characterLibraryRow{

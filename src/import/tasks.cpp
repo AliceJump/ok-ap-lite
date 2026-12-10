@@ -133,9 +133,7 @@ bool importValue(MissingSettings& settings, const OptionSpec& spec, const Value&
     _free_locale(numericLocale);
     if (end != v.scalar.data() + v.scalar.size() || !std::isfinite(value))
         return false;
-    const bool fractionalSeconds = spec.divisor == 1000 ||
-                                   std::wstring_view(spec.label).find(L"(秒)") != std::wstring_view::npos;
-    const int scale = fractionalSeconds ? 1000 : 1;
+    const int scale = spec.divisor == 1000 ? 1000 : 1;
     value *= scale;
     if (sprint)
         value = std::clamp(value, double(spec.min), double(spec.max));

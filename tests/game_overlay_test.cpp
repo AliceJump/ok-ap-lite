@@ -1084,6 +1084,11 @@ void testDailyStatusAndConfigBootstrap(Host& state, HWND owner, HWND game, const
     RemoveDirectoryW((folder + L"\\themes").c_str());
     DeleteFileW(themeIni.c_str());
     DeleteFileW(settingsIni.c_str());
+    require(!hasSavedSettingsFile(), "deleting settings.ini did not clear first-launch state");
+    ensureSettingsGuide();
+    require(hasSavedSettingsFile(), "ensureSettingsGuide did not create settings.ini for first-launch tracking");
+    DeleteFileW(settingsIni.c_str());
+    require(!hasSavedSettingsFile(), "cleanup did not remove settings.ini");
     (void)theme::current();
 }
 

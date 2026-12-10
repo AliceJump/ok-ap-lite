@@ -123,8 +123,10 @@ TaskSwitches switches{};
 PanelCommands commands{};
 bool pinned{}, keyboard{};
 MenuDensity menuDensity = MenuDensity::compact;
+enum class StatusKind { idle, connected, waitingGame, waitingFrame, paused, editing, warning, active };
 wchar_t status[80]{};
 menu::StatusTone statusTone{menu::StatusTone::muted};
+StatusKind statusKind{StatusKind::idle};
 
 int px(HWND w, int dips) { return MulDiv(dips, GetDpiForWindow(w), 96); }
 
@@ -273,20 +275,20 @@ const wchar_t* rowHelp(HWND targetRow, int id) {
         std::wstring val;
         if (d && !d->value.empty()) val = d->value;
         else if (spec && !spec->isToggle()) {
-            if (spec->editor == EditorKind::choice) val = options.choiceLabel(spec->id);
+            if (spec->editor == EditorKind::choice) val = i18n::tr(options.choiceLabel(spec->id));
             else if (spec->editor == EditorKind::text) {
                 const auto* t = options.text(spec->id);
-                val = t && !t->empty() ? L"已设置" : L"未设置";
+                val = i18n::tr(t && !t->empty() ? L"已设置" : L"未设置");
             } else if (spec->editor == EditorKind::value) val = optionNumberText(*spec, options.get(spec->id));
         }
         if (!squeezed && !errorWhy) return body;
         helpText.clear();
         const wchar_t* title = rowText(id);
         if (title && *title) {
-            helpText += title;
             if (!val.empty()) {
-                helpText += L"：";
-                helpText += val;
+                helpText += i18n::format(L"{0}：{1}", {title, val});
+            } else {
+                helpText += title;
             }
             if ((errorWhy && *errorWhy) || (body && *body)) helpText += L"\n";
         }
@@ -305,9 +307,7 @@ const wchar_t* rowHelp(HWND targetRow, int id) {
     if(const auto* d=detail(id))return decorate(d->help.empty()?nullptr:d->help.c_str());
     if(id==firstPageId) {
         static constexpr const wchar_t* next[]{L"当前为常驻任务，点击切换到日常。",L"当前为日常任务，点击切换到管理。",L"当前为管理，点击切换到常驻任务。"};
-        helpText = i18n::tr(L"状态");
-        helpText += L"：";
-        helpText += i18n::tr(*status ? status : L"待机");
+        helpText = i18n::format(L"{0}：{1}", {i18n::tr(L"状态"), i18n::tr(*status ? status : L"待机")});
         if (!commands.lockKeyAvailable || !commands.pauseKeyAvailable) {
             helpText += L" · ";
             helpText += i18n::tr(L"快捷键被占用");
@@ -511,9 +511,8 @@ bool showStatusBanner() {
     if (commands.settingsSaveFailed || !commands.lockKeyAvailable || !commands.pauseKeyAvailable) return true;
     if (statusTone == menu::StatusTone::warn || commands.runningOneTime != 0) return true;
     if (!*status) return false;
-    return std::wcscmp(status, L"待机") != 0 && std::wcscmp(status, L"已连接") != 0 &&
-           std::wcscmp(status, L"等待游戏") != 0 && std::wcscmp(status, L"已暂停") != 0 &&
-           std::wcscmp(status, L"正在编辑浮层") != 0;
+    return statusKind == StatusKind::waitingFrame || statusKind == StatusKind::warning ||
+           statusKind == StatusKind::active;
 }
 
 const wchar_t* bannerText() {
@@ -1009,8 +1008,6 @@ bool componentDetails(int owner,std::vector<TrayDetailRow>& out) {
                 const auto& fb=commands.componentFeedback(static_cast<int>(pack.id));
                 if(!fb.empty()) {
                     helpStr+=L" · "+i18n::display(fb);
-                    if (fb.find(L"更新") != std::wstring::npos || fb.find(L"升级") != std::wstring::npos)
-                        badge = static_cast<std::uint8_t>(menu::RightBadge::updateDot);
                 }
             }
             std::wstring val;
@@ -2296,30 +2293,43 @@ void parseStatus(const wchar_t* title) {
     if (!*message) {
         lstrcpynW(status,L"待机",static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::muted;
+        statusKind = StatusKind::idle;
     } else if(std::wcscmp(message,L"已连接")==0) {
         lstrcpynW(status,message,static_cast<int>(std::size(status)));
         statusTone=menu::StatusTone::connected;
-    } else if (std::wcscmp(message, L"等待游戏") == 0 || std::wcscmp(message, L"等待画面") == 0) {
+        statusKind = StatusKind::connected;
+    } else if (std::wcscmp(message, L"等待游戏") == 0) {
         lstrcpynW(status, message, static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::muted;
+        statusKind = StatusKind::waitingGame;
+    } else if (std::wcscmp(message, L"等待画面") == 0) {
+        lstrcpynW(status, message, static_cast<int>(std::size(status)));
+        statusTone = menu::StatusTone::muted;
+        statusKind = StatusKind::waitingFrame;
     } else if (std::wcscmp(message, L"全部任务已暂停") == 0) {
         lstrcpynW(status, L"已暂停", static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::muted;
+        statusKind = StatusKind::paused;
     } else if (std::wcscmp(message, L"正在编辑浮层") == 0) {
         lstrcpynW(status, L"正在编辑浮层", static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::accent;
+        statusKind = StatusKind::editing;
     } else if (std::wcsstr(message, L"16:9")) {
         lstrcpynW(status, L"需 16:9 窗口", static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::warn;
+        statusKind = StatusKind::warning;
     } else if (std::wcsstr(message, L"管理员")) {
         lstrcpynW(status, L"需管理员权限", static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::warn;
+        statusKind = StatusKind::warning;
     } else if (menu::isErrorStatusText(message)) {
         lstrcpynW(status, message, static_cast<int>(std::size(status)));
         statusTone = menu::StatusTone::warn;
+        statusKind = StatusKind::warning;
     } else {
         lstrcpynW(status, message, static_cast<int>(std::size(status)));
         statusTone = commands.runningOneTime != 0 ? menu::StatusTone::accent : menu::StatusTone::muted;
+        statusKind = StatusKind::active;
     }
 }
 

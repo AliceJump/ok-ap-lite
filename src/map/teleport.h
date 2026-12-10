@@ -6,6 +6,7 @@ namespace lite::map {
 // releases held input on suspend. The active clock excludes foreground suspension.
 class Teleport {
   public:
+    enum class Failure { none, unavailable, lockedMap, lockedPoint, localization };
     Teleport();
     explicit Teleport(std::unique_ptr<Observation> source);
     ~Teleport();
@@ -17,6 +18,7 @@ class Teleport {
     daily::Tick openRegion(daily::Frame& frame, int areaId, std::uint64_t activeMs);
     std::optional<Position> playerPosition() const;
     std::optional<View> regionView() const;
+    Failure lastFailure() const;
     void acknowledge(bool sent);
     void suspend();
     void cancel();

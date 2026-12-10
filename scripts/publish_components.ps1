@@ -109,11 +109,11 @@ $changelogBlock = Build-CommitChangelog $Tag
 {7}### 下载说明 / Downloads
 
 * **[最简版 · Minimal EXE (`ok-ap-tray.exe`)]({0}/ok-ap-tray.exe)**（{1}）
-  * **中文**：单文件即点即用，内置跳剧情、辅助星结、图标拾取与连续冲刺；其余高级模块可在「管理 → 功能组件」按需安装至 `%LOCALAPPDATA%\ok-ap-lite\components`。
-  * **EN**: Standalone single-file executable with Skip Dialog, Star Link, Icon Pickup, and Auto Sprint built in. Additional modules can be installed on demand via `Manage -> Components`.
+  * **中文**：单文件即点即用，内置跳剧情、辅助星结、基础自动收集与自动冲刺；其余高级模块可在「管理 → 功能组件」按需安装至 `%LOCALAPPDATA%\ok-ap-lite\components`。
+  * **EN**: Standalone single-file executable with Skip Dialog, Star Link, basic Auto Gather, and Auto Sprint built in (defaults to Simplified Chinese UI until `ui-locales` is installed). Additional modules can be installed on demand via `Manage -> Components`.
 * **[完整版 · Offline Full ZIP (`{2}`)]({0}/{2})**（{3}，解压约 / unpacked ~{4}）
-  * **中文**：预置全部 8 个离线组件（高级任务、路线与刷闪、视觉与地图定位、原生 SIMD 多语种 OCR、正则匹配与多语言包），完整解压到可写目录后双击 `ok-ap-tray.exe` 即可运行。
-  * **EN**: All 8 verified `.okpkg` components pre-bundled for offline use (Advanced Runtime, Route & Shiny Kibo Hunt, Vision & Map Navigation, Native SIMD Multilingual OCR, Regex, and UI Locales). Extract to a writable folder and run `ok-ap-tray.exe`.
+  * **中文**：预置全部 8 个离线组件（高级任务、路线与刷闪、视觉与地图定位、原生 SIMD OCR（中英日拉丁 / 韩文双模型）、正则匹配与多语言包），完整解压到可写目录后双击 `ok-ap-tray.exe` 即可运行。
+  * **EN**: All 8 verified `.okpkg` components pre-bundled for offline use (Advanced Runtime, Route & Shiny Kibo Hunt, Vision & Map Navigation, Native SIMD OCR with CJK+Latin and Korean models, Regex, and UI Locales). Extract to a writable folder and run `ok-ap-tray.exe`.
 
 [历史版本 / Releases](https://github.com/{5}/releases) · [源码快照 / Source Tree](https://github.com/{5}/tree/{6}) · [组件清单 / Manifest (`components.json`)]({0}/components.json) · [第三方声明 / Notices]({0}/THIRD_PARTY_NOTICES.zip)
 '@ -f $base,(Size-Label $starter.Length),$full.Name,(Size-Label $full.Length),(Size-Label $expandedBytes),$repo,$Tag,$changelogBlock |

@@ -1417,7 +1417,8 @@ RouteResult RouteEngine::runRoute(const Route& route, bool retryBlocked) {
             bool rejoinNext = false;
             for (std::size_t idx = 0; idx < segments.size(); ++idx) {
                 movingSegment = idx;
-                host_.onProgressInfo(L"途径点", std::to_wstring(idx + 1) + L"/" + std::to_wstring(segments.size()));
+                host_.onProgressInfo(RouteHost::ProgressKind::waypoint,
+                                     std::to_wstring(idx + 1) + L"/" + std::to_wstring(segments.size()));
                 if (rejoinNext)
                     rejoinSegment(route, idx, segments[idx]);
                 else
@@ -1488,9 +1489,10 @@ RouteResult RouteEngine::runQueue(const RouteStore& store, const std::vector<std
                 return {RouteOutcome::navigationError,
                         L"无法加载队列第 " + std::to_wstring(pos + 1) + L" 项「" + effective[pos] + L"」。" + err};
             }
-            host_.onProgressInfo(L"轮次", std::to_wstring(cycle));
-            host_.onProgressInfo(L"路线", std::to_wstring(pos + 1) + L"/" + std::to_wstring(effective.size()) +
-                                              L" · " + route.name);
+            host_.onProgressInfo(RouteHost::ProgressKind::cycle, std::to_wstring(cycle));
+            host_.onProgressInfo(RouteHost::ProgressKind::route,
+                                 std::to_wstring(pos + 1) + L"/" + std::to_wstring(effective.size()) +
+                                     L" · " + route.name);
             const RouteResult res = runRoute(route);
             if (!res.ok())
                 return res;

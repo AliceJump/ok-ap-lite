@@ -11,7 +11,12 @@ concurrency:
 
 jobs:
   test:
+    name: Test (${{ matrix.toolchain }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [msvc, zig]
     permissions:
       contents: read
 
@@ -35,6 +40,7 @@ jobs:
           fetch-tags: true
 
       - name: Run actionlint
+        if: matrix.toolchain == 'msvc'
         shell: pwsh
         run: |
           $version = "1.7.12"
@@ -81,4 +87,17 @@ jobs:
 
       - name: Build and run native tests
         shell: pwsh
-        run: ./build.ps1 -Test
+        env:
+          TOOLCHAIN: ${{ matrix.toolchain }}
+        run: |
+          $buildArgs = @{
+            Test = $true
+          }
+          if ($env:TOOLCHAIN -eq 'zig') {
+            python -m pip install --only-binary=:all: ziglang==0.14.1
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $compiler = (python -c "from pathlib import Path; import ziglang; print(Path(ziglang.__file__).with_name('zig.exe'))" | Out-String).Trim()
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $buildArgs.Zig = $compiler
+          }
+          ./build.ps1 @buildArgs
