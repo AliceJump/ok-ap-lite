@@ -1985,7 +1985,9 @@ void choose(HWND w, int id) {
                 PostMessageW(hud.editor,kHudManageRow,manageRow,0);return;
             }
             if(!hud.editor)hideTrayPanel();
-            const WPARAM manageTarget = spec->id==OptionId::RouteManager ? static_cast<WPARAM>(kRoutesRow) : static_cast<WPARAM>(id);
+            const WPARAM manageTarget = spec->id==OptionId::RouteManager ? static_cast<WPARAM>(kRoutesRow)
+                                      : spec->id==OptionId::KeyMapping ? static_cast<WPARAM>(kKeyMappingRow)
+                                      : static_cast<WPARAM>(id);
             PostMessageW(owner,spec->id==OptionId::CharacterLibrary?kOpenCharacters:kManageSettings,manageTarget,0);
         }else if(spec->isToggle())SendMessageW(host,kPanelOption,id,!checked(id));
         else startField(*pane,id);

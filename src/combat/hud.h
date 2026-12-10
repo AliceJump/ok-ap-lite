@@ -12,7 +12,12 @@ struct TeamHud {
     explicit operator bool() const { return current >= 0 && current < count; }
 };
 struct BossHud {
-    bool fury{}, breakPrompt{}, broken{};
+    bool fury{}, breakPrompt{}, broken{}, present{};
+};
+struct BattleEvidenceOptions {
+    double barThreshold = 0.55;
+    double redThreshold = 1.0;
+    bool detectTimer = true;
 };
 struct Fan {
     int angle{};
@@ -24,7 +29,7 @@ using Marks = std::array<int, static_cast<int>(Element::count)>;
 
 inline constexpr int kBossBarWidth = 610;
 
-bool battleVisible(Reader& reader);
+bool battleVisible(Reader& reader, BattleEvidenceOptions options = {});
 bool onFootAttackVisible(Reader& reader);
 std::optional<int> bossHealthWidth(Reader& reader);
 std::array<double, 3> badgeContrasts(Reader& reader);

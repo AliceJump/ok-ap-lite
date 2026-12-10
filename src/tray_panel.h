@@ -33,6 +33,7 @@ inline constexpr int kScheduleRow = 828, kExportLogsRow = 829;
 inline constexpr int kComponentsRow = 830;
 inline constexpr int kImportRow = 833;
 inline constexpr int kRoutesRow = 835;
+inline constexpr int kKeyMappingRow = 836;
 inline constexpr UINT kComponentsChanged = WM_APP+104, kEnableInstalledTask = WM_APP+105;
 inline constexpr UINT kPrepareTextField = WM_APP+106, kResumeTextField = WM_APP+107;
 inline constexpr LPARAM kEditFromTray = 1;

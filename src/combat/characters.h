@@ -64,7 +64,8 @@ double portraitScore(const Portrait& portrait, const Portrait& reference);
 std::filesystem::path defaultCharacterDirectory();
 class CharacterLibrary {
   public:
-    explicit CharacterLibrary(std::filesystem::path directory = defaultCharacterDirectory());
+    CharacterLibrary();
+    explicit CharacterLibrary(std::filesystem::path directory, bool useBuiltins = false);
     // An empty path is unavailable. A directory without bindings is an empty library.
     bool reload();
     void unload(); // discard decoded images when the feature closes
@@ -82,6 +83,7 @@ class CharacterLibrary {
 
   private:
     std::filesystem::path directory_;
+    bool useBuiltins_{};
     std::vector<Template> entries_;
     std::unique_ptr<RecentTeam> recent_;
     bool loaded_{};

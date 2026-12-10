@@ -13,6 +13,7 @@ public:
                              double threshold = .8) override;
     std::vector<TextHit> ocr(Rect area) override;
     std::vector<TextHit> ocrExact(Rect area) override;
+    std::vector<TextHit> ocrEnlarged(Rect area) override;
     Reader& pixels() override { return *this; }
     bool maskSnapshotLogin(const Image& image) override;
     bool loading() override;

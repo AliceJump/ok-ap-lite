@@ -10,6 +10,21 @@ struct DailyOptions {
 struct HomeOptions {
     bool hatch = true;
 };
+struct HomeMillOptions {
+    bool salt = true;
+    bool wheatFlour = true;
+    bool moonPotato = true;
+    bool wolfPepper = true;
+    bool tomatoSauce = true;
+    bool cornFlour = true;
+    bool pieFlour = true;
+    bool preferHighQuality = false;
+    bool claimHomeFirst = true;
+    bool useMax = true;
+    bool loop = false;
+    int loopIntervalSec = 0;
+    bool relativeDim = false;
+};
 struct CommissionOptions {
     std::wstring stage = L"银光闪闪";
     bool gameAuto = false;

@@ -32,7 +32,16 @@ enum class OptionId : int {
     JengaLead,
     JengaFall,
     JengaDrift,
+    CombatPreset = 340,
+    CombatRedThreshold,
+    CombatBarFill,
+    CombatDetectTimer,
+    CombatForceOnKey,
     CharacterLibrary = 345,
+    CombatExitRedThreshold,
+    CombatExitBarFill,
+    CombatTrackTimers,
+    CombatFlashDefense,
     CollectMining = 350,
     CollectLogging,
     CollectPickup,
@@ -60,8 +69,11 @@ enum class OptionId : int {
     TreasureKeyTimeout,
     TreasureRunTimeout,
     TreasureInterval,
+    CombatFlashSampleHz = 385,
+    CombatFlashDodgeKey,
+    CombatFlashParryKey,
     AutoStartGame = 390, ExitWhenGameExits, MuteWhenBackground, StartStopKey, TriggerInterval, SystemNotifications, ThemePack,
-    AutoRecordGamePath,
+    AutoRecordGamePath, KeyMapping,
     DailyHome = 510,
     DailyCommission,
     DailyClaim,
@@ -78,7 +90,20 @@ enum class OptionId : int {
     HomeOrderNormal,
     RouteRepeat = 530,
     RouteQueue,
-    RouteManager
+    RouteManager,
+    MillSalt = 540,
+    MillWheatFlour,
+    MillMoonPotato,
+    MillWolfPepper,
+    MillTomatoSauce,
+    MillCornFlour,
+    MillPieFlour,
+    MillPreferHighQuality,
+    MillClaimHomeFirst,
+    MillUseMax,
+    MillLoop,
+    MillLoopIntervalSec,
+    MillRelativeDim
 };
 
 enum class TaskGroup {
@@ -95,7 +120,8 @@ enum class TaskGroup {
     commission,
     claim,
     homeOrders,
-    runRoute
+    runRoute,
+    homeMill
 };
 enum class EditorKind { value, text, choice, command };
 
@@ -172,6 +198,33 @@ inline constexpr OptionSpec characterLibraryRow{
     OptionId::CharacterLibrary, L"角色管理", 0, 0, L"", L"采集队伍头像，为识别到的角色绑定战斗策略。", 1,
     EditorKind::command};
 
+inline constexpr OptionSpec combatOptionSpecs[]{
+    {OptionId::CombatPreset, L"战斗策略预设", 0, 3, L"Preset",
+     L"选择内置角色连招预设，如姬瑟贝露 1 命或璐璐卡减防重击档位。", 1, EditorKind::choice},
+    {OptionId::CombatForceOnKey, L"按 E/R 强制进入战斗", 0, 1, L"ForceOnKey",
+     L"开启后按下物理 E/R 会强制启动并维持自动战斗 3 秒，防止技能演出遮挡 HUD 导致脱战。"},
+    {OptionId::CombatDetectTimer, L"启用倒计时检测", 0, 1, L"DetectTimer",
+     L"关闭后不再通过战斗倒计时数字进入战斗，可减少倒计时残留画面导致的误触发。"},
+    {OptionId::CombatFlashDefense, L"自动闪避与弹反", 0, 1, L"FlashDefense",
+     L"检测敌人红光与黄光十字提示，自动按下闪避或弹反键。"},
+    {OptionId::CombatFlashSampleHz, L"闪光采样频率 (Hz)", 1, 120, L"FlashSampleHz",
+     L"闪光采样的目标帧率，实际帧率取决于游戏和截图方式。", 5},
+    {OptionId::CombatFlashDodgeKey, L"红光闪避键", 0, 0, L"FlashDodgeKey",
+     L"红光闪避按键。鼠标键填 mouse_left、mouse_right 或 mouse_middle。", 1, EditorKind::text},
+    {OptionId::CombatFlashParryKey, L"黄光弹反键", 0, 0, L"FlashParryKey",
+     L"黄光弹反按键。鼠标键填 mouse_left、mouse_right 或 mouse_middle。", 1, EditorKind::text},
+    {OptionId::CombatRedThreshold, L"红条灵敏度 (%)", 50, 200, L"RedThreshold",
+     L"入战红条检测灵敏度百分比；数值越高要求红色越纯，100 为默认。", 5},
+    {OptionId::CombatBarFill, L"红条填充要求 (%)", 10, 100, L"BarFill",
+     L"入战判定时血条色带需要横贯的比例百分比，55 为默认。", 1},
+    {OptionId::CombatExitRedThreshold, L"脱战红条灵敏度 (%)", 30, 200, L"ExitRedThreshold",
+     L"脱战判定时红条检测灵敏度，70 为默认。", 5, EditorKind::value, 1, true},
+    {OptionId::CombatExitBarFill, L"脱战红条填充要求 (%)", 30, 100, L"ExitBarFill",
+     L"脱战判定时血条色带需要横贯的比例百分比，55 为默认。", 1, EditorKind::value, 1, true},
+    {OptionId::CombatTrackTimers, L"启用增益计时器", 0, 1, L"TrackTimers",
+     L"跟踪角色减防等持续时间计时器，避免重复补状态。", 1, EditorKind::value, 1, true},
+};
+
 inline constexpr const wchar_t* ruleHelp =
     L"设置名称规则需要文字识别和正则组件。用换行、逗号或顿号分隔。匹配规则或名称识别不清时会跳过当前目标。";
 inline constexpr OptionSpec collectionOptionSpecs[]{
@@ -197,6 +250,8 @@ inline constexpr OptionSpec generalOptionSpecs[]{
      L"选择游戏可执行文件，供启动游戏使用。", 1, EditorKind::command},
     {OptionId::AutoRecordGamePath, L"自动记录游戏路径", 0, 1, L"AutoRecordGamePath",
      L"检测到运行中的游戏时自动保存其程序路径；关闭后不会自动覆盖当前配置。"},
+    {OptionId::KeyMapping, L"按键映射", 0, 0, L"",
+     L"游戏内改键时配置按键替换，仅在发送按键时生效。", 1, EditorKind::command},
     {OptionId::LaunchDX11, L"使用 DX11 启动", 0, 1, L"LaunchDX11", L"启动游戏时添加 DirectX 11 启动参数。", 1, EditorKind::value, 1, true},
     {OptionId::LaunchGame, L"启动游戏", 0, 0, L"", L"启动已选的游戏程序，再次点击可取消等待。", 1,
      EditorKind::command},
@@ -235,6 +290,27 @@ inline constexpr OptionSpec routeOptionSpecs[]{
     {OptionId::RouteQueue, L"_路线队列", 0, 0, L"Queue", L"按换行分隔的已保存路线队列。", 1, EditorKind::text, 1, true},
     {OptionId::RouteManager, L"路线管理", 0, 0, L"", L"打开路线管理窗口，录制路线或编辑路线队列与方案。", 1,
      EditorKind::command}};
+inline constexpr OptionSpec homeMillOptionSpecs[]{
+    {OptionId::MillSalt, L"生产·盐", 0, 1, L"Salt", L"在磨坊队列中排产盐，原料不足时自动跳过。"},
+    {OptionId::MillWheatFlour, L"生产·金麦面粉", 0, 1, L"WheatFlour", L"在磨坊队列中排产金麦面粉，原料不足时自动跳过。"},
+    {OptionId::MillMoonPotato, L"生产·新月薯泥", 0, 1, L"MoonPotato", L"在磨坊队列中排产新月薯泥，原料不足时自动跳过。"},
+    {OptionId::MillWolfPepper, L"生产·狼椒粉", 0, 1, L"WolfPepper", L"在磨坊队列中排产狼椒粉，原料不足时自动跳过。"},
+    {OptionId::MillTomatoSauce, L"生产·红茄酱", 0, 1, L"TomatoSauce", L"在磨坊队列中排产红茄酱，原料不足时自动跳过。"},
+    {OptionId::MillCornFlour, L"生产·玉米粉", 0, 1, L"CornFlour", L"在磨坊队列中排产玉米粉，原料不足时自动跳过。"},
+    {OptionId::MillPieFlour, L"生产·派派粉", 0, 1, L"PieFlour", L"在磨坊队列中排产派派粉，原料不足时自动跳过。"},
+    {OptionId::MillPreferHighQuality, L"优先高品质食材", 0, 1, L"PreferHighQuality",
+     L"配方原料可替换时，勾选优先高品质，关闭则优先低品质。"},
+    {OptionId::MillClaimHomeFirst, L"先执行家园每日收菜", 0, 1, L"ClaimHomeFirst",
+     L"开始生产前先执行一次家园收菜，确保原料入账。"},
+    {OptionId::MillUseMax, L"生产数量取最大", 0, 1, L"UseMax",
+     L"点击 MAX 按现有原料尽量排满；关闭时每次只排 1 个。"},
+    {OptionId::MillLoop, L"循环执行", 0, 1, L"Loop",
+     L"排满 4 个队列后继续等待空位并轮转排产，无料且队列全空时自动结束。"},
+    {OptionId::MillLoopIntervalSec, L"循环间隔 (秒)", 0, 86400, L"LoopIntervalSec",
+     L"两轮之间等待秒数；0 表示自动等待队列空出位置。", 10},
+    {OptionId::MillRelativeDim, L"灰卡用相对亮度判定", 0, 1, L"RelativeDim",
+     L"开启 HDR 或色彩增强时勾上，改为与同帧其他卡片比亮度判断无料灰卡。"},
+};
 
 struct OptionChoice {
     int value;
@@ -258,6 +334,8 @@ inline constexpr OptionChoice startStopChoices[]{{0,L"无"},{1,L"F9"},{2,L"F10"}
 inline constexpr OptionChoice uiLanguages[]{{0,L"简体中文"},{1,L"跟随系统"},{2,L"繁體中文"},{3,L"English"},
                                            {4,L"日本語"},{5,L"한국어"},{6,L"Español"}};
 inline constexpr OptionChoice themeChoices[]{{0,L"默认"},{1,L"樱落暮色"},{2,L"极夜霓虹"},{3,L"珍珠浅色"}};
+inline constexpr OptionChoice combatPresetChoices[]{
+    {0, L"默认策略"}, {1, L"姬瑟贝露·1命"}, {2, L"璐璐卡·半蓄减防"}, {3, L"璐璐卡·满蓄减防"}};
 inline constexpr OptionChoice captureChoices[]{{0, L"前台局部采集"},
                                                {1, L"自动"},
                                                {2, L"Windows Graphics Capture"},
@@ -275,6 +353,7 @@ inline constexpr auto commissionChoices = [] {
     return choices;
 }();
 inline constexpr ChoiceList optionChoices(OptionId id) {
+    if(id==OptionId::CombatPreset)return {combatPresetChoices,std::size(combatPresetChoices)};
     if(id==OptionId::StartStopKey)return {startStopChoices,std::size(startStopChoices)};
     if(id==OptionId::UiLanguage)return {uiLanguages,std::size(uiLanguages)};
     if(id==OptionId::ThemePack)return {themeChoices,std::size(themeChoices)};
@@ -338,6 +417,12 @@ inline constexpr const OptionSpec* optionSpec(OptionId id) {
     if (id == OptionId::HomeHatch)
         return &homeOptionSpecs[0];
     if (id == OptionId::HomeOrderNormal) return &orderOptionSpecs[0];
+    for (const auto& spec : combatOptionSpecs)
+        if (spec.id == id)
+            return &spec;
+    for (const auto& spec : homeMillOptionSpecs)
+        if (spec.id == id)
+            return &spec;
     for (const auto& spec : routeOptionSpecs)
         if (spec.id == id)
             return &spec;
@@ -391,6 +476,21 @@ struct MinigameOptions {
     int jengaFallMs = 500, jengaDriftMs = 340;
 };
 
+struct CombatOptions {
+    int preset{}; // 0 default, 1 cathbelle C1, 2 luruka half shred, 3 luruka full shred
+    int redThreshold = 100;
+    int barFill = 55;
+    int exitRedThreshold = 70;
+    int exitBarFill = 55;
+    bool detectTimer = true;
+    bool forceOnKey = false;
+    bool trackTimers = true;
+    bool flashDefense = false;
+    int flashSampleHz = 60;
+    std::wstring flashDodgeKey = L"lshift";
+    std::wstring flashParryKey = L"mouse_right";
+};
+
 struct RouteOptions {
     bool repeat{};
     std::wstring queue;
@@ -432,6 +532,7 @@ struct TaskOptions {
     StarOptions star;
     SprintOptions sprint;
     MinigameOptions minigames;
+    CombatOptions combat;
     CollectionOptions collection;
     int language{}; // 0 automatic, otherwise CollectionLanguage + 1
     int uiLanguage{}; // 0 simplified Chinese, 1 system language, 2..6 optional localizations
@@ -448,6 +549,7 @@ struct TaskOptions {
     int triggerIntervalMs=1;
     daily::DailyOptions daily;
     daily::HomeOptions home;
+    daily::HomeMillOptions homeMill;
     daily::CommissionOptions commission;
     daily::ClaimOptions claim;
     bool submitNormalOrders{};
@@ -470,9 +572,9 @@ bool resetGroup(TaskOptions& options,TaskGroup group);
 constexpr std::size_t optionCapacity() {
     std::size_t result=0;
     for(auto n:{std::size(generalOptionSpecs),std::size(minigameOptionSpecs),
-                std::size(starOptionSpecs),std::size(sprintOptionSpecs),std::size(collectionOptionSpecs),
-                std::size(dailyOptionSpecs),std::size(commissionOptionSpecs),std::size(claimOptionSpecs),
-                std::size(routeOptionSpecs)})
+                std::size(starOptionSpecs),std::size(sprintOptionSpecs),std::size(combatOptionSpecs) + 1,
+                std::size(collectionOptionSpecs),std::size(dailyOptionSpecs),std::size(commissionOptionSpecs),
+                std::size(claimOptionSpecs),std::size(routeOptionSpecs),std::size(homeMillOptionSpecs)})
         if(n>result)result=n;
     return result;
 }
@@ -515,6 +617,13 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
         append(OptionId::RouteRepeat);
         append(OptionId::RouteManager);
     }
+    else if (group == TaskGroup::homeMill) {
+        for (const auto& spec : homeMillOptionSpecs) {
+            if (!spec.visibleInMenu()) continue;
+            if (spec.id == OptionId::MillLoopIntervalSec && !options.homeMill.loop) continue;
+            append(spec.id);
+        }
+    }
     else if (group == TaskGroup::daily)
         for (const auto& spec : dailyOptionSpecs) {
             if (!spec.visibleInMenu()) continue;
@@ -532,8 +641,17 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
         for (const auto& spec : claimOptionSpecs) {
             if (spec.visibleInMenu()) append(spec.id);
         }
-    else if (group == TaskGroup::combat)
+    else if (group == TaskGroup::combat) {
         append(OptionId::CharacterLibrary);
+        for (const auto& spec : combatOptionSpecs) {
+            if (!spec.visibleInMenu()) continue;
+            if (!options.combat.flashDefense &&
+                (spec.id == OptionId::CombatFlashSampleHz || spec.id == OptionId::CombatFlashDodgeKey ||
+                 spec.id == OptionId::CombatFlashParryKey))
+                continue;
+            append(spec.id);
+        }
+    }
     else if (group == TaskGroup::starLink) {
         for (auto id : visibleStarOptions)
             append(id);

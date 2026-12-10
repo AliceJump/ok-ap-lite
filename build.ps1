@@ -25,6 +25,9 @@ if ($LASTEXITCODE) { throw 'Template generation failed. Install requirements-bui
 & $pythonExe (Join-Path $root 'scripts/generate_order_text.py') --output (Join-Path $include 'order_text.inc')
 if ($LASTEXITCODE) { throw 'Preparing order text failed.' }
 
+& $pythonExe (Join-Path $root 'scripts/generate_char_portraits.py') --output (Join-Path $include 'char_portraits.inc')
+if ($LASTEXITCODE) { throw 'Preparing built-in character portraits failed.' }
+
 Copy-Item -LiteralPath (Join-Path $root 'assets/tray.ico') -Destination (Join-Path $out 'tray.ico')
 $rc = Join-Path $out 'tray.rc'
 
@@ -45,7 +48,7 @@ if ($Zig) {
 $rhythmFiles = @('src/rhythm.cpp', 'src/rhythm_player.cpp', 'src/rhythm_vision.cpp', 'src/rhythm_match.cpp')
 $treasureFiles = @('src/treasure.cpp', 'src/treasure_bands.cpp', 'src/treasure_match.cpp')
 $jengaFiles = @('src/jenga/hud.cpp','src/jenga/jenga.cpp','src/jenga/vision_module.cpp')
-$realtimeFiles = @('src/realtime/wake.cpp','src/realtime/rhythm_guard.cpp')
+$realtimeFiles = @('src/realtime/wake.cpp','src/realtime/rhythm_guard.cpp','src/key_mapping.cpp','src/local_files.cpp')
 $windowCapture = @('src/device/backends.cpp','src/device/wgc.cpp','src/realtime/wake.cpp')
 $deviceFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'device') -Filter '*.cpp' -File |
     Sort-Object Name | ForEach-Object { 'src/device/' + $_.Name })
@@ -54,7 +57,7 @@ $packageManager = $componentStore + @('src/components/download.cpp','src/compone
 $rulesFiles = @('src/collection/rules.cpp','src/collection/resources.cpp','src/collection/ocr_fix.cpp') + $componentStore
 $ocrFiles = $rulesFiles + @('src/collection/ocr.cpp','src/collection/ocr_model.cpp','src/collection/ocr_boxes.cpp')
 $dataFiles = @('src/local_files.cpp','src/native_png.cpp')
-$dailyCore = @('src/daily/home.cpp','src/daily/navigation.cpp','src/daily/claim.cpp','src/daily/commission.cpp')
+$dailyCore = @('src/daily/home.cpp','src/daily/home_mill.cpp','src/daily/navigation.cpp','src/daily/claim.cpp','src/daily/commission.cpp')
 $runnerFiles = $dailyCore + @('src/daily/accounts.cpp','src/daily/json.cpp','src/daily/account_login.cpp',
     'src/daily/runner.cpp','src/game_screenshot.cpp')
 $diagnosticFiles = @('src/diagnostics/logs.cpp')
@@ -63,7 +66,7 @@ $importFiles = @('src/import/input.cpp','src/import/tasks.cpp','src/import/accou
                  'src/import/transaction.cpp','src/import/upstream.cpp','src/native_picker.cpp')
 $scheduleFiles = @('src/schedule/schedule.cpp')
 $combatFiles = @('src/combat/combat.cpp','src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp',
-                 'src/combat/characters.cpp','src/combat/portraits_store.cpp')
+                 'src/combat/flash.cpp','src/combat/ruby_ammo.cpp','src/combat/characters.cpp','src/combat/portraits_store.cpp')
 $orderView = @('src/orders/observation.cpp','src/orders/image.cpp','src/orders/names.cpp')
 $orderPlan = @('src/orders/planner.cpp','src/orders/workflow.cpp')
 $orderFiles = $orderView + $orderPlan + @('src/orders/workshop.cpp','src/orders/screen.cpp','src/orders/channel.cpp','src/orders/task.cpp')
@@ -71,7 +74,7 @@ $mapFiles = @('src/map/catalog.cpp','src/map/labels.cpp','src/map/observation.cp
 $routeCoreFiles = @('src/route/store.cpp','src/route/scene_codec.cpp','src/route/kibo_hunt.cpp','src/route/vision_client.cpp','src/route/navigation.cpp','src/route/engine.cpp')
 $routeFiles = $routeCoreFiles + @('src/route/runtime_bridge.cpp','src/route/routes_window.cpp')
 $runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/tray_guide.cpp', 'src/theme_config.cpp',
-        'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
+        'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/key_mapping.cpp', 'src/key_mapping_window.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/account_flyout.cpp','src/schedule/flyout.cpp','src/combat/character_flyout.cpp',
         'src/management/bridge.cpp','src/management/provider.cpp','src/maintenance.cpp',
         'src/daily/controller.cpp','src/daily/gesture.cpp','src/daily/session.cpp','src/daily/frame.cpp','src/uid_overlay.cpp','src/uid_patch.cpp',
@@ -230,11 +233,12 @@ try {
             'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/settings_store.cpp', 'src/option_editor.cpp', 'tests/menu_focus_test.cpp') + $rulesFiles + $packageManager) @('user32','gdi32')
         Build-Target 'templates_test' (@('src/templates.cpp','src/pickup.cpp','tests/templates_test.cpp') + $rulesFiles) @('gdi32','gdiplus')
         Build-Target 'game_keys_test' (@('src/game_keys.cpp','tests/game_keys_test.cpp') + $realtimeFiles) @('user32')
+        Build-Target 'key_mapping_test' @('src/key_mapping.cpp','src/local_files.cpp','tests/key_mapping_test.cpp') @('user32')
         Build-Target 'dialog_test' @('src/dialog.cpp','src/text_button.cpp','tests/dialog_test.cpp') @()
         Build-Target 'star_link_test' @('src/star_link.cpp','tests/star_link_test.cpp') @()
         Build-Target 'rhythm_test' ($rhythmFiles + 'tests/rhythm_test.cpp') @('gdiplus','gdi32','user32')
         Build-Target 'treasure_test' ($treasureFiles + 'tests/treasure_test.cpp') @()
-        Build-Target 'combat_hud_test' (@('src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp','tests/combat/hud_test.cpp')) @('gdiplus','gdi32','user32')
+        Build-Target 'combat_hud_test' (@('src/combat/hud.cpp','src/combat/marks.cpp','src/combat/fan.cpp','src/combat/flash.cpp','src/combat/ruby_ammo.cpp','tests/combat/hud_test.cpp')) @('gdiplus','gdi32','user32')
         Build-Target 'combat_test' ($combatFiles + $dataFiles + $windowCapture + @('src/capture.cpp','src/combat/characters_window.cpp','tests/combat/combat_test.cpp')) @('gdiplus','gdi32','user32')
         Build-Target 'character_flyout_test' ($combatFiles + $dataFiles + $windowCapture + @('src/capture.cpp','src/device/launcher.cpp',
             'src/combat/character_flyout.cpp','tests/combat/character_flyout_test.cpp')) @('gdiplus','gdi32','user32')
@@ -243,7 +247,7 @@ try {
         if ($LASTEXITCODE) { throw 'Jenga fixture replay failed.' }
         Build-Target 'collection_test' ($ocrFiles + @('src/pickup.cpp','src/templates.cpp','tests/collection_test.cpp')) @('gdi32','gdiplus','user32')
         Build-Target 'collection_cancel_test' ($ocrFiles + 'tests/collection_cancel_test.cpp') @('user32') -RuntimeObjects
-        $dailyTests = $dailyCore + $rulesFiles + @('src/combat/hud.cpp','src/text_button.cpp')
+        $dailyTests = $dailyCore + $rulesFiles + @('src/combat/hud.cpp','src/text_button.cpp','src/orders/names.cpp')
         $frameTests = $ocrFiles + $dataFiles + @('src/daily/frame.cpp','src/device/login_image.cpp','src/jenga/vision_module.cpp')
         $mapDataTests = $rulesFiles + @('src/daily/json.cpp')
         Build-Target 'map_gesture_test' @('src/daily/gesture.cpp','tests/map/gesture_test.cpp') @()
@@ -254,6 +258,7 @@ try {
         Build-Target 'route_engine_test' ($routeCoreFiles + $mapDataTests + @('src/map/catalog.cpp','src/combat/hud.cpp','src/jenga/vision_module.cpp','tests/route/engine_test.cpp')) @('user32','gdi32')
         Build-Target 'route_integration_test' ($runtimeFiles + 'tests/route/integration_test.cpp') @('user32','gdi32','imm32') -RuntimeObjects
         Build-Target 'home_harvest_test' ($dailyTests + $frameTests + $runnerFiles + 'tests/home/harvest_test.cpp') @('user32','gdi32','gdiplus')
+        Build-Target 'home_mill_test' ($dailyTests + 'tests/home/mill_test.cpp') @('user32','gdi32')
         Build-Target 'orders_planner_test' @('src/orders/planner.cpp','tests/orders/planner_test.cpp') @()
         Build-Target 'orders_workflow_test' ($orderPlan + 'tests/orders/workflow_test.cpp') @()
         Build-Target 'orders_vision_test' ($orderView + $frameTests + 'tests/orders/vision_test.cpp') @('user32','gdi32')
@@ -261,7 +266,7 @@ try {
         Build-Target 'orders_task_test' ($orderFiles + $dailyTests + $frameTests + 'tests/orders/task_test.cpp') @('user32','gdi32','gdiplus')
         Build-Target 'commission_test' ($dailyTests + 'tests/commission/commission_test.cpp') @('gdi32','gdiplus','user32')
         Build-Target 'claim_test' ($dailyTests + 'tests/claim/claim_test.cpp') @('gdi32','user32')
-        Build-Target 'runner_test' ($runnerFiles + $dataFiles + $rulesFiles + @('src/daily/accounts_window.cpp','src/text_button.cpp','src/combat/hud.cpp','tests/runner/runner_test.cpp')) @('gdiplus','gdi32','user32')
+        Build-Target 'runner_test' ($runnerFiles + $dataFiles + $rulesFiles + @('src/daily/accounts_window.cpp','src/text_button.cpp','src/combat/hud.cpp','src/orders/names.cpp','tests/runner/runner_test.cpp')) @('gdiplus','gdi32','user32')
         Build-Target 'uid_test' ($dataFiles+@('src/uid_patch.cpp','src/game_screenshot.cpp','src/daily/json.cpp','tests/uid/uid_test.cpp')) @('gdi32','user32')
         Build-Target 'realtime_guard_test' ($realtimeFiles+'tests/realtime/guard_test.cpp') @('user32')
         Build-Target 'physical_capture_test' ($windowCapture + 'tests/realtime/physical_capture_test.cpp') @('gdi32','user32')

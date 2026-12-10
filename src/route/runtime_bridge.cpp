@@ -379,13 +379,14 @@ struct RouteRunner::Impl final : RouteHost {
         RecordingKeys rk{};
         if (!canDrive())
             return rk;
-        const SHORT spaceState = GetAsyncKeyState(VK_SPACE);
+        const auto& km = globalKeyMapping();
+        const SHORT spaceState = GetAsyncKeyState(km.recordingVk("space"));
         rk.spaceDown = (spaceState & 0x8000) != 0;
         const bool prev = prevSpaceDown.exchange(rk.spaceDown);
         rk.spacePressedEdge = (!prev && ((spaceState & 0x8001) != 0));
-        rk.ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-        for (int vk : {'W', 'A', 'S', 'D'}) {
-            if ((GetAsyncKeyState(vk) & 0x8000) != 0) {
+        rk.ctrlDown = (GetAsyncKeyState(km.recordingVk("ctrl")) & 0x8000) != 0;
+        for (const char* name : {"w", "a", "s", "d"}) {
+            if ((GetAsyncKeyState(km.recordingVk(name)) & 0x8000) != 0) {
                 rk.wasdDown = true;
                 break;
             }

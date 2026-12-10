@@ -25,7 +25,7 @@ using namespace lite::color;
 // BGR image and a full-frame array of integer component labels are unnecessary.
 struct Component {
     int left, top, right, bottom, area;
-    long long sumX;
+    long long sumX, sumY;
     int width() const { return right - left; }
     int height() const { return bottom - top; }
 };
@@ -54,12 +54,14 @@ class Components {
         a.bottom = std::max(a.bottom, b.bottom);
         a.area += b.area;
         a.sumX += b.sumX;
+        a.sumY += b.sumY;
     }
 
   public:
     void run(int y, int left, int right) {
         const Component value{
-            left, y, right, y + 1, right - left, static_cast<long long>(left + right - 1) * (right - left) / 2};
+            left, y, right, y + 1, right - left, static_cast<long long>(left + right - 1) * (right - left) / 2,
+            static_cast<long long>(y) * (right - left)};
         while (candidate_ < static_cast<int>(prev_.size()) && prev_[candidate_].right < left)
             ++candidate_;
         int id = -1;

@@ -120,6 +120,36 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
     case OptionId::TreasureInterval:
         visit(o.minigames.treasureOptions.intervalMs);
         return true;
+    case OptionId::CombatPreset:
+        visit(o.combat.preset);
+        return true;
+    case OptionId::CombatRedThreshold:
+        visit(o.combat.redThreshold);
+        return true;
+    case OptionId::CombatBarFill:
+        visit(o.combat.barFill);
+        return true;
+    case OptionId::CombatExitRedThreshold:
+        visit(o.combat.exitRedThreshold);
+        return true;
+    case OptionId::CombatExitBarFill:
+        visit(o.combat.exitBarFill);
+        return true;
+    case OptionId::CombatDetectTimer:
+        visit(o.combat.detectTimer);
+        return true;
+    case OptionId::CombatForceOnKey:
+        visit(o.combat.forceOnKey);
+        return true;
+    case OptionId::CombatTrackTimers:
+        visit(o.combat.trackTimers);
+        return true;
+    case OptionId::CombatFlashDefense:
+        visit(o.combat.flashDefense);
+        return true;
+    case OptionId::CombatFlashSampleHz:
+        visit(o.combat.flashSampleHz);
+        return true;
     case OptionId::CollectMining:
         visit(o.collection.mining);
         return true;
@@ -196,6 +226,45 @@ template <class Options, class Visitor> bool visitOption(Options& o, OptionId id
     case OptionId::RouteRepeat:
         visit(o.route.repeat);
         return true;
+    case OptionId::MillSalt:
+        visit(o.homeMill.salt);
+        return true;
+    case OptionId::MillWheatFlour:
+        visit(o.homeMill.wheatFlour);
+        return true;
+    case OptionId::MillMoonPotato:
+        visit(o.homeMill.moonPotato);
+        return true;
+    case OptionId::MillWolfPepper:
+        visit(o.homeMill.wolfPepper);
+        return true;
+    case OptionId::MillTomatoSauce:
+        visit(o.homeMill.tomatoSauce);
+        return true;
+    case OptionId::MillCornFlour:
+        visit(o.homeMill.cornFlour);
+        return true;
+    case OptionId::MillPieFlour:
+        visit(o.homeMill.pieFlour);
+        return true;
+    case OptionId::MillPreferHighQuality:
+        visit(o.homeMill.preferHighQuality);
+        return true;
+    case OptionId::MillClaimHomeFirst:
+        visit(o.homeMill.claimHomeFirst);
+        return true;
+    case OptionId::MillUseMax:
+        visit(o.homeMill.useMax);
+        return true;
+    case OptionId::MillLoop:
+        visit(o.homeMill.loop);
+        return true;
+    case OptionId::MillLoopIntervalSec:
+        visit(o.homeMill.loopIntervalSec);
+        return true;
+    case OptionId::MillRelativeDim:
+        visit(o.homeMill.relativeDim);
+        return true;
     default:
         return visitStar(o.star, id, visit);
     }
@@ -219,6 +288,10 @@ template <class O> auto textSlot(O& o, OptionId id) -> decltype(&o.collection.pi
         return &o.collection.miningBlacklist;
     case OptionId::LoggingRules:
         return &o.collection.loggingBlacklist;
+    case OptionId::CombatFlashDodgeKey:
+        return &o.combat.flashDodgeKey;
+    case OptionId::CombatFlashParryKey:
+        return &o.combat.flashParryKey;
     case OptionId::RouteQueue:
         return &o.route.queue;
     default:
@@ -287,6 +360,7 @@ template<class Visit> void groupFields(TaskGroup group,Visit visit) {
     case TaskGroup::starLink: scan(starOptionSpecs);break;
     case TaskGroup::sprint: scan(sprintOptionSpecs);break;
     case TaskGroup::minigame: scan(minigameOptionSpecs);break;
+    case TaskGroup::combat: scan(combatOptionSpecs);break;
     case TaskGroup::collection: scan(collectionOptionSpecs);break;
     case TaskGroup::general:
         for (const auto& spec : generalOptionSpecs)
@@ -299,6 +373,7 @@ template<class Visit> void groupFields(TaskGroup group,Visit visit) {
     case TaskGroup::claim: scan(claimOptionSpecs);break;
     case TaskGroup::homeOrders: scan(orderOptionSpecs);break;
     case TaskGroup::runRoute: scan(routeOptionSpecs);break;
+    case TaskGroup::homeMill: scan(homeMillOptionSpecs);break;
     default:break;
     }
 }
@@ -307,9 +382,10 @@ TaskGroup optionGroup(OptionId id) {
     if(id==OptionId::CharacterLibrary)return TaskGroup::combat;
     if(id==OptionId::AccountList || id==OptionId::AccountOverrides)return TaskGroup::daily;
     if(id==OptionId::RouteManager)return TaskGroup::runRoute;
-    if(id==OptionId::LaunchGame || id==OptionId::ThemePack)return TaskGroup::general;
-    for(auto group:{TaskGroup::dialog,TaskGroup::starLink,TaskGroup::sprint,TaskGroup::minigame,TaskGroup::collection,
-                     TaskGroup::general,TaskGroup::daily,TaskGroup::home,TaskGroup::commission,TaskGroup::claim,TaskGroup::homeOrders,TaskGroup::runRoute}) {
+    if(id==OptionId::LaunchGame || id==OptionId::ThemePack || id==OptionId::KeyMapping)return TaskGroup::general;
+    for(auto group:{TaskGroup::dialog,TaskGroup::starLink,TaskGroup::sprint,TaskGroup::minigame,TaskGroup::combat,
+                     TaskGroup::collection,TaskGroup::general,TaskGroup::daily,TaskGroup::home,TaskGroup::commission,
+                     TaskGroup::claim,TaskGroup::homeOrders,TaskGroup::runRoute,TaskGroup::homeMill}) {
         bool found=false;groupFields(group,[&](const OptionSpec& s){found|=s.id==id;});
         if(found)return group;
     }
@@ -710,9 +786,10 @@ struct SettingsSection {
 };
 constexpr SettingsSection sections[]{
     {L"Dialog", dialogOptionSpecs}, {L"StarLink", starOptionSpecs}, {L"Sprint", sprintOptionSpecs},
-    {L"Minigame", minigameOptionSpecs}, {L"Collection", collectionOptionSpecs}, {L"General", generalOptionSpecs},
-    {L"Daily", dailyOptionSpecs}, {L"Home", homeOptionSpecs}, {L"Commission", commissionOptionSpecs},
-    {L"Claim", claimOptionSpecs}, {L"HomeOrders", orderOptionSpecs}, {L"Routes", routeOptionSpecs}
+    {L"Minigame", minigameOptionSpecs}, {L"Combat", combatOptionSpecs}, {L"Collection", collectionOptionSpecs},
+    {L"General", generalOptionSpecs}, {L"Daily", dailyOptionSpecs}, {L"Home", homeOptionSpecs},
+    {L"Commission", commissionOptionSpecs}, {L"Claim", claimOptionSpecs}, {L"HomeOrders", orderOptionSpecs},
+    {L"Routes", routeOptionSpecs}, {L"HomeMill", homeMillOptionSpecs}
 };
 struct SwitchField {
     const wchar_t* key;
