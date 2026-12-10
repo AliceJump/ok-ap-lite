@@ -822,12 +822,12 @@ struct GameOverlay::View {
             if (std::wcscmp(it.reason, primaryReason) == 0) names.push_back(it.shortName);
         }
         if (names.size() == 1) {
-            return std::wstring(names[0]) + L"：" + primaryReason;
+            return i18n::format(L"{0}：{1}", {names[0], primaryReason});
         }
         if (names.size() == 2) {
-            return std::wstring(names[0]) + L"/" + names[1] + L"：" + primaryReason;
+            return i18n::format(L"{0}/{1}：{2}", {names[0], names[1], primaryReason});
         }
-        return std::wstring(names[0]) + L"等" + std::to_wstring(names.size()) + L"项：" + primaryReason;
+        return i18n::format(L"{0}等{1}项：{2}", {names[0], std::to_wstring(names.size()), primaryReason});
     }
 
     void triggerOrUpdateMixedReason(int focusTaskId, ULONGLONG now) {
@@ -1071,7 +1071,8 @@ struct GameOverlay::View {
             const int rightExtra = (entry.kind == overlay::Kind::daily && checked(entry.id)) ? 14 : 6;
             w = std::max(w, ui::textWidth(normal, entry.name) + px(margin + rightExtra));
         }
-        const auto footer = std::max(ui::textWidth(normal, paused ? L"继续" : L"暂停"), ui::textWidth(normal, L"锁定"));
+        const auto footer = std::max(ui::textWidth(normal, i18n::tr(paused ? L"继续" : L"暂停"), true),
+                                     ui::textWidth(normal, i18n::tr(L"锁定"), true));
         w = std::max(w, 2 * (footer + px(28)));
         const int minHeaderW = px(148);
         w = std::max(w, minHeaderW);
@@ -1528,9 +1529,7 @@ struct GameOverlay::View {
             const wchar_t* st = statusText();
             const wchar_t* stateStr = (st && *st) ? st
                 : (paused ? L"已暂停" : (runningName() ? runningName() : (tasks.any() ? L"已连接" : L"待机")));
-            contextualHelp = i18n::tr(L"状态");
-            contextualHelp += L"：";
-            contextualHelp += i18n::tr(stateStr);
+            contextualHelp = i18n::format(L"{0}：{1}", {i18n::tr(L"状态"), i18n::tr(stateStr)});
             if (!lockKey || !pauseKey) {
                 contextualHelp += L" · ";
                 contextualHelp += i18n::tr(L"快捷键被占用");
@@ -2352,32 +2351,35 @@ struct GameOverlay::View {
         };
 
         if (paused) {
+            const wchar_t* resumeLbl = i18n::tr(L"继续");
             c.fillRound(pRect, 5.5f * s, col.warnBtn, contentAlpha);
-            const int tw = ui::textWidth(normal, L"继续");
+            const int tw = ui::textWidth(normal, resumeLbl, true);
             const int totalW = px(12) + tw;
             const int startX = (pRect.left + pRect.right - totalW) / 2;
             drawPlayTri(c, startX + 4.0f * s, (pRect.top + pRect.bottom) * 0.5f, s, col.warnText, contentAlpha);
-            c.text({startX + px(11), pRect.top, pRect.right, pRect.bottom}, L"继续", normal, col.warnText,
-                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
+            c.text({startX + px(11), pRect.top, pRect.right, pRect.bottom}, resumeLbl, normal, col.warnText,
+                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha, true);
         } else {
+            const wchar_t* pauseLbl = i18n::tr(L"暂停");
             paintFooterFallbackBg(pRect, phov);
             const COLORREF pc = (col.highContrast && phov) ? col.onAccent : col.ink;
-            const int tw = ui::textWidth(normal, L"暂停");
+            const int tw = ui::textWidth(normal, pauseLbl, true);
             const int totalW = px(12) + tw;
             const int startX = (pRect.left + pRect.right - totalW) / 2;
             drawPauseBars(c, startX + 4.0f * s, (pRect.top + pRect.bottom) * 0.5f, s, pc, contentAlpha);
-            c.text({startX + px(11), pRect.top, pRect.right, pRect.bottom}, L"暂停", normal, pc,
-                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
+            c.text({startX + px(11), pRect.top, pRect.right, pRect.bottom}, pauseLbl, normal, pc,
+                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha, true);
         }
 
         paintFooterFallbackBg(lRect, lhov);
         const COLORREF lc = (col.highContrast && lhov) ? col.onAccent : col.ink;
-        const int lw = ui::textWidth(normal, L"锁定");
+        const wchar_t* lockLbl = i18n::tr(L"锁定");
+        const int lw = ui::textWidth(normal, lockLbl, true);
         const int lTotalW = px(13) + lw;
         const int lStartX = (lRect.left + lRect.right - lTotalW) / 2;
         drawPadlock(c, lStartX + 4.5f * s, (lRect.top + lRect.bottom) * 0.5f, s * 0.92f, lc, contentAlpha);
-        c.text({lStartX + px(12), lRect.top, lRect.right, lRect.bottom}, L"锁定", normal, lc,
-               DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha);
+        c.text({lStartX + px(12), lRect.top, lRect.right, lRect.bottom}, lockLbl, normal, lc,
+               DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX, contentAlpha, true);
 
         if (maxScroll > 0) {
             const int areaH = std::max<int>(1, bodyClip.bottom - bodyStart);

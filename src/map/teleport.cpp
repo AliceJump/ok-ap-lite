@@ -55,7 +55,7 @@ enum class Stage {
     success,
     failure
 };
-enum class Failure { unavailable, lockedMap, lockedPoint, localization };
+using Failure = Teleport::Failure;
 Point point(double x, double y) {
     return {static_cast<int>(std::nearbyint(x)), static_cast<int>(std::nearbyint(y))};
 }
@@ -191,6 +191,7 @@ struct Teleport::State {
     };
     std::vector<Readback> readbacks;
     std::wstring detail, error;
+    Failure failureReason = Failure::none;
     bool expired(Moment budget) const {
         return now >= since && now - since >= budget;
     }
@@ -272,12 +273,15 @@ struct Teleport::State {
     }
     Tick terminal(bool ok) {
         readbacks.clear();
+        if (ok)
+            failureReason = Failure::none;
         enter(ok ? Stage::success : Stage::failure);
         return {ok ? Status::done : Status::failed, {}, 0, i18n::tr(ok ? detail.c_str() : error.c_str())};
     }
     Tick fail(Failure why) {
         if (cleaning)
             return terminal(false);
+        failureReason = why;
         if (why == Failure::lockedMap && area)
             error = i18n::format(L"地图「{0}」尚未解锁。", {i18n::tr(area->name.c_str())});
         else if (why == Failure::lockedPoint && target)
@@ -312,7 +316,9 @@ struct Teleport::State {
     }
     Tick initialize(Mode m, std::wstring_view key, int id) {
         mode = m;
+        failureReason = Failure::none;
         if (!source || !source->open()) {
+            failureReason = Failure::unavailable;
             error = L"地图定位组件或区域数据不可用，请在功能组件中修复。";
             return terminal(false);
         }
@@ -838,6 +844,9 @@ std::optional<Position> Teleport::playerPosition() const {
 }
 std::optional<View> Teleport::regionView() const {
     return state_->view;
+}
+Teleport::Failure Teleport::lastFailure() const {
+    return state_->failureReason;
 }
 void Teleport::acknowledge(bool sent) {
     state_->ack(sent);

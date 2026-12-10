@@ -2542,12 +2542,16 @@ static int runNativeHost(HINSTANCE instance, PWSTR tail, const lite::base::Resum
             return 0;
         }
         const int code=forwardJob(existing,startup);
-        if(code==5)writeCommandResult(L"尚未安装所需组件。请使用 --list-components 或打开「管理 → 功能组件」。\r\n",true,startup.headless);
+        if(code==5) {
+            i18n::selectLanguage(loadTaskOptions().uiLanguage);
+            writeCommandResult(std::wstring(i18n::tr(L"尚未安装所需组件。请使用 --list-components 或打开「管理 → 功能组件」。")) + L"\r\n",
+                               true, startup.headless);
+        }
         return code;
     }
     if (!resume && app.maintenancePack < 0) components::cleanupOldVersions();
     if (!app.headless && !app.requestedJob && !app.onlyTrigger) {
-        if (!resume) {
+        if (!resume && !hasSavedSettingsFile()) {
             GetCursorPos(&app.startupCursor);
             app.wantStartupGuide = true;
         }

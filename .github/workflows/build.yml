@@ -98,16 +98,18 @@ jobs:
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
           COMPACT_INPUT: ${{ inputs.compact == true }}
         run: |
-          $buildArgs = @('-Test')
+          $buildArgs = @{
+            Test = $true
+          }
           if ($env:IS_RELEASE -eq 'true') {
-            $buildArgs += @('-ReleaseTag', $env:RELEASE_TAG)
+            $buildArgs.ReleaseTag = $env:RELEASE_TAG
           }
           if ($env:IS_RELEASE -eq 'true' -or $env:COMPACT_INPUT -eq 'true') {
             python -m pip install --only-binary=:all: ziglang==0.14.1
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $compiler = python -c "from pathlib import Path; import ziglang; print(Path(ziglang.__file__).with_name('zig.exe'))"
+            $compiler = (python -c "from pathlib import Path; import ziglang; print(Path(ziglang.__file__).with_name('zig.exe'))" | Out-String).Trim()
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $buildArgs += @('-Zig', $compiler)
+            $buildArgs.Zig = $compiler
           }
           ./build.ps1 @buildArgs
 

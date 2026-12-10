@@ -91,18 +91,6 @@ bool captureToBuffer(daily::Frame& frame, FrameBuffer& out) {
     return true;
 }
 
-RouteOutcome classifyTeleportError(std::wstring_view msg, RouteOutcome fallback) {
-    if (msg.find(L"区域") != std::wstring_view::npos || msg.find(L"地图") != std::wstring_view::npos) {
-        if (msg.find(L"解锁") != std::wstring_view::npos || msg.find(L"找不到") != std::wstring_view::npos)
-            return RouteOutcome::mapLocked;
-    }
-    if (msg.find(L"传送点") != std::wstring_view::npos &&
-        (msg.find(L"解锁") != std::wstring_view::npos || msg.find(L"未开启") != std::wstring_view::npos)) {
-        return RouteOutcome::waypointLocked;
-    }
-    return fallback;
-}
-
 bool sendMiddleMouse(bool down) {
     INPUT input{};
     input.type = INPUT_MOUSE;
@@ -664,8 +652,8 @@ struct RouteRunner::Impl final : RouteHost {
 
     void onRecordingState(std::wstring_view phase, std::wstring_view text) override { setStatus(phase, text); }
 
-    void onProgressInfo(std::wstring_view key, std::wstring_view value) override {
-        if (key == L"路线")
+    void onProgressInfo(ProgressKind kind, std::wstring_view value) override {
+        if (kind == ProgressKind::route)
             setStatus(L"running", value);
     }
 
@@ -985,9 +973,15 @@ daily::Tick RouteRunner::step(HWND game, daily::Frame& frame, daily::Navigation&
             return {daily::Status::running, {}, 16, s.uiStatus_.c_str()};
         }
         if (tick.status == daily::Status::failed) {
+            const auto failure = s.activeTeleport_->lastFailure();
             const std::wstring err = tick.detail ? tick.detail : L"地图操作失败";
             s.activeTeleport_.reset();
-            s.resolveRpc(false, classifyTeleportError(err, RouteOutcome::navigationError), err);
+            RouteOutcome outcome = RouteOutcome::navigationError;
+            if (failure == map::Teleport::Failure::lockedMap)
+                outcome = RouteOutcome::mapLocked;
+            else if (failure == map::Teleport::Failure::lockedPoint)
+                outcome = RouteOutcome::waypointLocked;
+            s.resolveRpc(false, outcome, err);
             return {daily::Status::running, {}, 16, s.uiStatus_.c_str()};
         }
         if (tick.action.kind != daily::Action::Kind::none)

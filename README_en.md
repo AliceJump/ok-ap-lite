@@ -7,7 +7,7 @@
 
 [简体中文](README.md) | **English** · [Releases & Changelog](https://github.com/AliceJump/ok-ap-lite/releases)
 
-A lightweight, pure-native **C++20 / Win32** system-tray assistant for *Azur Promilia* (《蓝色星原：旅谣》). Zero Python runtime dependencies—driven purely by window-region computer vision and standard `SendInput` events, with **no process injection, no memory reading/writing, and no game file modification**.
+A lightweight, pure-native **C++17 / Win32** system-tray assistant for *Azur Promilia* (《蓝色星原：旅谣》). Zero Python runtime dependencies—driven purely by window-region computer vision and standard `SendInput` events, with **no process injection, no memory reading/writing, and no game file modification**.
 
 > [!CAUTION]
 > Third-party automation tools may violate the game's Terms of Service. Use strictly at your own risk for educational and research purposes.
@@ -18,8 +18,8 @@ Grab the latest build from [GitHub Releases](https://github.com/AliceJump/ok-ap-
 
 | Edition | Size | Best For |
 | :--- | :--- | :--- |
-| **`ok-ap-tray.exe` (Minimal EXE)** | `~770 KiB` | Single-file executable with Skip Dialog, Star Link, basic Icon Pickup, and Auto Sprint built in; install optional packs on demand *(defaults to Simplified Chinese UI until `ui-locales` is installed)* |
-| **`ok-ap-lite-*-full-windows-x64.zip` (Offline Full ZIP)** | `~17 MiB` | Portable bundle with all 8 SHA-256 verified `.okpkg` packs pre-installed (Native SIMD Multilingual OCR, UI Locales, Route Engine, Shiny Kibo Hunt, etc.) |
+| **`ok-ap-tray.exe` (Minimal EXE)** | `~770 KiB` | Single-file executable with Skip Dialog, Star Link, basic Auto Gather, and Auto Sprint built in; install optional packs on demand *(defaults to Simplified Chinese UI until `ui-locales` is installed)* |
+| **`ok-ap-lite-*-full-windows-x64.zip` (Offline Full ZIP)** | `~17 MiB` | Portable bundle with all 8 SHA-256 verified `.okpkg` packs pre-installed (`runtime`, `vision`, `ocr-core`, `ocr-main`, `ocr-ko`, `ocr-regex`, `ui-locales`, `maps`; OCR uses 2 recognition models: CJK+Latin and Korean) |
 
 1. **Setup**: Run the game in a **`16:9` windowed or borderless resolution** (`1920×1080` recommended, `1280×720` minimum). Run `ok-ap-tray.exe` as **Administrator** if the game runs elevated.
 2. **In-Game HUD**: Press `Ctrl + Alt + F10` to unlock or re-lock the frosted HUD capsule (drag to reposition or edit tasks directly over gameplay).
@@ -39,9 +39,9 @@ Spin the coaxial rotary header across **Resident / Daily / Manage**, hot-swap **
 
 ![Coaxial Rotary Header, Live Theme Hot-Swap, and Inline Regex Validation](docs/gifs/rotary-themes-regex.gif)
 
-### 3. Bezier Comet Tray Guide & Triple-Ring Wakeup
+### 3. First-Launch Comet Tray Guide & Triple-Ring Wakeup
 
-On cold launch, a glowing Bezier comet trails sparkles into the tray chevron with a frosted callout card; re-launching `ok-ap-tray.exe` while already resident locates the tray icon with three concentric halo rings and opens the flyout automatically.
+On first launch, a glowing comet trails sparkles into the tray chevron with a frosted callout card; re-launching `ok-ap-tray.exe` while already resident locates the tray icon with three concentric halo rings and opens the flyout automatically.
 
 ![Bezier Comet Tray Guide and Triple-Ring Wakeup](docs/gifs/tray-comet-wakeup.gif)
 
@@ -70,14 +70,16 @@ Install, inspect, or remove all 8 SHA-256 verified `.okpkg` packs in **Manage �
 # Run a one-time job and exit upon completion (1=daily, 2=home, 3=commission, 4=claim, 5=home-orders, 6=route)
 .\ok-ap-tray.exe -t 1 -e
 
-# Run resident triggers in headless console mode (Ctrl+C to stop)
-.\ok-ap-tray.exe -h --triggers combat,dialog,star-link,pickup
+# Run a single resident trigger in headless console mode (combat / dialog / star-link / sprint / pickup / minigame; Ctrl+C to stop)
+.\ok-ap-tray.exe -h -t combat
 
-# Build starter EXE, all 8 .okpkg packs, offline ZIP, and run C++ unit tests (requires Python 3.11+)
+# Inspect or install optional components, or start the tray paused
+.\ok-ap-tray.exe --list-components
+.\ok-ap-tray.exe --install-component all --package-dir <PACKAGE_DIR>
+.\ok-ap-tray.exe --paused
+
+# Build starter EXE, all 8 .okpkg packs, offline ZIP, and run C++ unit tests (requires Python 3.11+ and requirements-build.txt)
 .\build.ps1 -Test
-
-# Re-record live documentation GIFs in an isolated sandbox stage (requires ffmpeg in PATH)
-.\.venv\Scripts\python.exe tools\record_demo.py
 ```
 
 ## Credits & License

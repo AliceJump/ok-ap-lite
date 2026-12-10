@@ -1,9 +1,7 @@
-name: Auto Release
+name: Release
 
 on:
-  schedule:
-    # 每日北京时间 0:00（= UTC 16:00）
-    - cron: "0 16 * * *"
+  # 按需手动触发发版（也可直接推送 v* 标签触发 Build 工作流）
   workflow_dispatch:
 
 permissions:
