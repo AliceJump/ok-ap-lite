@@ -488,6 +488,12 @@ struct RouteRunner::Impl final : RouteHost {
         return route::hasKiboTargetLock(frame.image());
     }
 
+    std::optional<bool> detectShinyCnn(const FrameBuffer& frame) override {
+        if (const auto* cnn = vision ? vision.shinyCnn() : nullptr)
+            return !cnn->detect(frame.image()).empty();
+        return std::nullopt;
+    }
+
     bool extractSceneJpeg(const FrameBuffer& frame, std::vector<unsigned char>& outJpeg) override {
         return vision && vision.extractSceneJpeg(frame.image(), outJpeg);
     }

@@ -229,6 +229,41 @@ void shopRecovery() {
         check(next.action.kind == Kind::none, "shifted starlight check required tab re-click");
     }
 
+    // 3. Empty mailbox skips claim/delete immediately, and deleting the last email finishes on empty list.
+    {
+        auto paintEmpty = [](Pixels& px) {
+            px.fill(0, 0, 1920, 1080, 0xf0f0f0);
+            // Put grey envelope hint (~10% dark ink) inside (0.25..0.38, 0.45..0.52).
+            px.fill(520, 500, 60, 30, 0x606060);
+        };
+        for (bool del : {false, true}) {
+            Sim sim;
+            sim.opt.deleteReadMail = del;
+            sim.game.set("mail_all_icon", 288, 252, 53, 41);
+            paintEmpty(sim.game.screen);
+            const auto t = sim.tick();
+            check(t.action.kind == Kind::key && t.action.value == 27,
+                  "empty mailbox did not skip straight to shop navigation");
+        }
+        Sim delLast;
+        delLast.opt.deleteReadMail = true;
+        delLast.game.set("mail_all_icon", 288, 252, 53, 41);
+        delLast.game.set("mail_button_claim_all", 628, 805, 40, 20);
+        check(delLast.tick().action.kind == Kind::click, "claim all before delete");
+        delLast.game.set("mail_claimed_popup");
+        delLast.tick(1000);
+        delLast.game.features.erase("mail_claimed_popup");
+        check(delLast.tick().action.kind == Kind::click, "click delete read mail");
+        delLast.game.features.erase("mail_button_claim_all");
+        delLast.game.set("confirm_button_3", 1112, 666, 24, 19);
+        check(delLast.tick().action.kind == Kind::click, "confirm delete last mail");
+        delLast.game.features.erase("confirm_button_3");
+        paintEmpty(delLast.game.screen);
+        const auto afterDelete = delLast.tick(200);
+        check(afterDelete.action.kind == Kind::key && afterDelete.action.value == 27,
+              "deleting last mail timed out instead of exiting on empty mailbox");
+    }
+
     // 2. Stuck after confirmation recovers via a single Esc to either Page::shop or Page::main without re-clicking confirm.
     for (const char* dest : {"shop_check", "char_button"}) {
         Sim sim;

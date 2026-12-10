@@ -159,12 +159,14 @@ bool RouteVision::open() {
         close();
         return false;
     }
+    shinyCnn_.load(mapsRoot_ / L"shiny_cnn.bin");
     loaded_ = true;
     return true;
 }
 
 void RouteVision::close() {
     loaded_ = false;
+    shinyCnn_.reset();
     atlasCache_.clear();
     mapsRoot_.clear();
     visionModule_.reset();

@@ -1060,7 +1060,7 @@ void testDailyStatusAndConfigBootstrap(Host& state, HWND owner, HWND game, const
         std::wstring text(reinterpret_cast<const wchar_t*>(bytes.data() + 2), (bytes.size() - 2) / sizeof(wchar_t));
         for (const auto* key : {L"; SprintIntervalMs=", L"; SwitchIntervalMs=", L"; AfterSwitchDelayMs=",
                                 L"; InputDelayMs=",
-                                L"; SystemNotifications=", L"; ExitWhenGameExits=", L"; StartStopKey=", L"; TriggerIntervalMs=",
+                                L"; SystemNotifications=", L"; ExitWhenGameExits=", L"; TriggerIntervalMs=",
                                 L"; LaunchDX11=", L"; UidAlgorithm=", L"; UidIntervalMs=", L"; OpenReport="}) {
             require(text.find(key) != std::wstring::npos, "missing commented config-only parameter in settings.ini");
         }

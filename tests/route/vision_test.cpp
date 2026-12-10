@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -139,6 +140,19 @@ void testKiboHuntFixtures(const fs::path& kiboDir) {
         for (const auto [w, h] : std::array<std::pair<int, int>, 3>{{{1920, 1080}, {1280, 720}, {2560, 1440}}}) {
             const Pixels scaled = resizeBilinear(frame, w, h);
             check(hasKiboTargetLock(asImage(scaled)) == c.locked, "target lock resolution invariant");
+        }
+    }
+
+    // Airborne lock star near the top edge (center passes; flanking top-corner HUD rejected).
+    {
+        const Pixels upper = loadFixture(kiboDir / "upper_lock.png");
+        for (const auto& [left, expected] : std::array<std::pair<int, bool>, 3>{{{700, true}, {300, false}, {1300, false}}}) {
+            Pixels frame{1920, 1080, std::vector<std::uint32_t>(1920 * 1080, 0xff000000u)};
+            paste(frame, upper, left, 0);
+            for (const auto [w, h] : std::array<std::pair<int, int>, 3>{{{1280, 720}, {1920, 1080}, {2560, 1440}}}) {
+                check(hasKiboTargetLock(asImage(resizeBilinear(frame, w, h))) == expected,
+                      "airborne top-edge lock star");
+            }
         }
     }
 
@@ -281,6 +295,33 @@ void testKiboHuntFixtures(const fs::path& kiboDir) {
 void testRouteVisionDll(const fs::path& mapsRoot, const fs::path& fixturesRoot) {
     RouteVision vision;
     check(vision.open(), "open RouteVision DLL and maps");
+    check(vision.shinyCnn() != nullptr, "RouteVision did not load shiny_cnn.bin from maps component");
+
+    // Verify native 55x55 ShinyCnn on positive and negative field fixtures.
+    {
+        const auto& cnn = *vision.shinyCnn();
+        const fs::path kiboDir = fixturesRoot / "kibo";
+        const Pixels shinyField = loadFixture(kiboDir / "shiny_field.jpg");
+        const auto hits = cnn.detect(asImage(shinyField));
+        check(std::any_of(hits.begin(), hits.end(),
+                          [](const MarkerPoint& p) { return std::hypot(p.x - 345.0, p.y - 295.0) < 8.0; }),
+              "ShinyCnn missed real field shiny badge");
+
+        Pixels ringFrame{1920, 1080, std::vector<std::uint32_t>(1920 * 1080, 0xff000000u)};
+        paste(ringFrame, loadFixture(kiboDir / "shiny_gold_ring.png"), 732, 808);
+        check(!cnn.detect(asImage(ringFrame)).empty(), "ShinyCnn missed shiny_gold_ring");
+
+        for (const auto& [file, x, y, w, h] : std::array<std::tuple<const char*, int, int, int, int>, 4>{{
+                 {"flying_wing.png", 490, 34, 960, 540},
+                 {"rainbow_grass.png", 77, 332, 960, 540},
+                 {"character_sleeve.png", 467, 282, 960, 540},
+                 {"combat_glow.png", 352, 98, 960, 540},
+             }}) {
+            Pixels neg{w, h, std::vector<std::uint32_t>(static_cast<std::size_t>(w) * h, 0xff000000u)};
+            paste(neg, loadFixture(kiboDir / file), x, y);
+            check(cnn.detect(asImage(neg)).empty(), "ShinyCnn false positive on negative fixture");
+        }
+    }
 
     map::Catalog catalog;
     check(catalog.load(mapsRoot), "load map catalog");

@@ -335,7 +335,7 @@ const wchar_t* rowHelp(HWND targetRow, int id) {
     }
     if (id == kPanelOverlayId) {
         return commandHelp(L"在游戏内显示半透明状态胶囊；右侧展开可解锁编辑或重置位置。",
-                           commands.lockKeyAvailable, L"Ctrl+Alt+F10 可锁定或解锁。");
+                           commands.lockKeyAvailable, L"Ctrl+Alt+F9 可锁定或解锁。");
     }
     if (id == kPanelPauseId) return commandHelp(commands.paused ? L"恢复当前已开启任务的自动操作。"
         : L"暂停所有任务的自动操作，保留每项任务的开关设置。", commands.pauseKeyAvailable, L"快捷键 Ctrl+Alt+F11。");
@@ -1041,7 +1041,7 @@ bool detailList(int row,std::vector<TrayDetailRow>& out) {
     if(row==kPanelOverlayId){
         out.push_back({kOverlayUnlockRow,TrayRowKind::action,
                        i18n::tr(commands.overlayEditing ? L"锁定浮层" : L"解锁浮层"),
-                       commands.lockKeyAvailable ? L"Ctrl+Alt+F10" : std::wstring{},
+                       commands.lockKeyAvailable ? L"Ctrl+Alt+F9" : std::wstring{},
                        i18n::tr(commands.overlayEditing ? L"锁定面板并恢复操作游戏。" : L"解锁后可以拖动状态条、选择任务或调整设置。"),
                        false,false});
         out.push_back({kOverlayResetPosRow,TrayRowKind::action,
@@ -1980,13 +1980,13 @@ void choose(HWND w, int id) {
         if(spec->editor==EditorKind::command){
             const HWND owner=host;
             if(hud.editor && (spec->id==OptionId::AccountList || spec->id==OptionId::AccountOverrides ||
-                              spec->id==OptionId::CharacterLibrary || spec->id==OptionId::RouteManager)){
-                const int manageRow = spec->id==OptionId::CharacterLibrary ? kCharactersRow
-                    : (spec->id==OptionId::RouteManager ? kRoutesRow : kAccountsRow);
+                              spec->id==OptionId::CharacterLibrary)){
+                const int manageRow = spec->id==OptionId::CharacterLibrary ? kCharactersRow : kAccountsRow;
                 PostMessageW(hud.editor,kHudManageRow,manageRow,0);return;
             }
             if(!hud.editor)hideTrayPanel();
-            PostMessageW(owner,spec->id==OptionId::CharacterLibrary?kOpenCharacters:kManageSettings,id,0);
+            const WPARAM manageTarget = spec->id==OptionId::RouteManager ? static_cast<WPARAM>(kRoutesRow) : static_cast<WPARAM>(id);
+            PostMessageW(owner,spec->id==OptionId::CharacterLibrary?kOpenCharacters:kManageSettings,manageTarget,0);
         }else if(spec->isToggle())SendMessageW(host,kPanelOption,id,!checked(id));
         else startField(*pane,id);
     }

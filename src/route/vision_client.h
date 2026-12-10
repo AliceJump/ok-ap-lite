@@ -1,6 +1,7 @@
 #pragma once
 #include "../jenga/vision_module.h"
 #include "../map/catalog.h"
+#include "kibo_hunt.h"
 #include "vision/abi.h"
 #include <filesystem>
 #include <map>
@@ -107,6 +108,7 @@ class RouteVision {
     SceneryHandle createSceneryFromGray(const unsigned char* gray480x270) const;
     SceneryHandle createSceneryFromFrame(const Image& frame) const;
     SceneryHandle decodeSceneryJpeg(const std::vector<unsigned char>& jpeg) const;
+    const ShinyCnn* shinyCnn() const { return shinyCnn_ ? &shinyCnn_ : nullptr; }
 
   private:
     struct AtlasGray {
@@ -119,6 +121,7 @@ class RouteVision {
     components::Lease mapsLease_;
     std::filesystem::path mapsRoot_;
     std::map<int, AtlasGray> atlasCache_;
+    ShinyCnn shinyCnn_;
     bool loaded_{};
 
     decltype(&okap_route_abi) abi_{};

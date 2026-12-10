@@ -305,6 +305,18 @@ RuleCache& ruleCache() {
     static RuleCache cache;
     return cache;
 }
+struct ErrorCache {
+    struct Entry {
+        std::wstring text;
+        std::optional<std::wstring> error;
+    };
+    std::mutex lock;
+    std::list<Entry> entries;
+};
+ErrorCache& errorCache() {
+    static ErrorCache cache;
+    return cache;
+}
 std::shared_ptr<const Patterns> cached(const std::wstring& text, bool builtIn) {
     auto& cache = ruleCache();
     std::lock_guard<std::mutex> guard(cache.lock);
@@ -344,7 +356,45 @@ std::wstring normalized(const std::wstring& input) {
 } // namespace
 
 std::optional<std::wstring> collectionRuleError(const std::wstring& rules) {
-    return Patterns(splitRules(rules)).error;
+    if (rules.empty())
+        return {};
+    {
+        auto& cache = errorCache();
+        std::lock_guard<std::mutex> guard(cache.lock);
+        for (auto i = cache.entries.begin(); i != cache.entries.end(); ++i) {
+            if (i->text == rules) {
+                cache.entries.splice(cache.entries.begin(), cache.entries, i);
+                return i->error;
+            }
+        }
+    }
+    {
+        auto& cache = ruleCache();
+        std::lock_guard<std::mutex> guard(cache.lock);
+        for (const auto& entry : cache.entries) {
+            if (!entry.builtIn && entry.text == rules) {
+                auto err = entry.value->error;
+                if (!entry.value->missing) {
+                    auto& ec = errorCache();
+                    std::lock_guard<std::mutex> eg(ec.lock);
+                    ec.entries.push_front({rules, err});
+                    if (ec.entries.size() > 16)
+                        ec.entries.pop_back();
+                }
+                return err;
+            }
+        }
+    }
+    Patterns compiled(splitRules(rules));
+    auto err = compiled.error;
+    if (!compiled.missing) {
+        auto& ec = errorCache();
+        std::lock_guard<std::mutex> eg(ec.lock);
+        ec.entries.push_front({rules, err});
+        if (ec.entries.size() > 16)
+            ec.entries.pop_back();
+    }
+    return err;
 }
 
 bool ocrfix::search(std::wstring_view expectedRegex,std::wstring_view recognized) {
@@ -370,9 +420,16 @@ RuleState pickupRuleState(CollectionLanguage language) {
     return p->missing?RuleState::missing:(p->error?RuleState::invalid:RuleState::valid);
 }
 void releaseRules() {
-    auto& cache = ruleCache();
-    std::lock_guard<std::mutex> guard(cache.lock);
-    cache.entries.clear();
+    {
+        auto& cache = ruleCache();
+        std::lock_guard<std::mutex> guard(cache.lock);
+        cache.entries.clear();
+    }
+    {
+        auto& ec = errorCache();
+        std::lock_guard<std::mutex> guard(ec.lock);
+        ec.entries.clear();
+    }
 }
 bool acceptsName(const std::wstring& name, const std::wstring& custom, CollectionLanguage language,
                  bool pickup) {

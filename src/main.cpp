@@ -152,6 +152,7 @@ struct Overlay {
     std::optional<route::Route> completedRouteResult;
     std::mutex asyncRouteMutex;
     std::wstring asyncRouteText;
+    route::RouteOutcome asyncRouteOutcome = route::RouteOutcome::completed;
 #endif
     device::LaunchController launcher;
     device::RuntimeSettings general;
@@ -544,7 +545,8 @@ struct Overlay {
                 const auto sep = st.find(L" · ");
                 const std::wstring badge = sep != std::wstring::npos ? st.substr(sep + 3) : st;
                 if (!badge.empty() && !menu::isErrorStatusText(badge)) {
-                    layer.showTransientBadge(badge.c_str(), RGB(91, 214, 154), 1900);
+                    const std::wstring localized = i18n::display(badge);
+                    layer.showTransientBadge(localized.c_str(), RGB(91, 214, 154), 1900);
                 }
             }
             if (result.finished) {
@@ -556,11 +558,13 @@ struct Overlay {
                 KillTimer(window,kRoutePollTimer);
                 if(exitAfterJob) exitCode=lastJobExit;
                 detach();
+                route::RouteOutcome routeOutcome = route::RouteOutcome::completed;
                 if (job == jobs::runRoute) {
                     std::optional<route::Route> doneRoute;
                     {
                         std::lock_guard<std::mutex> lock(asyncRouteMutex);
                         doneRoute = std::exchange(completedRouteResult, std::nullopt);
+                        routeOutcome = std::exchange(asyncRouteOutcome, route::RouteOutcome::completed);
                     }
                     route::notifyRoutesWindowJobState(false, false, L"", finalStatus, doneRoute);
                 }
@@ -568,7 +572,7 @@ struct Overlay {
                 else {
                     refresh();
                     if (result.failed && finalStatus.size() > 8) notify(finalStatus.substr(8));
-                    else if (job == jobs::runRoute && finalStatus.find(L"闪光") != std::wstring::npos) {
+                    else if (job == jobs::runRoute && routeOutcome == route::RouteOutcome::shinyPaused) {
                         notify(finalStatus.size() > 8 ? finalStatus.substr(8) : finalStatus);
                     } else updateControls();
                 }
@@ -597,7 +601,7 @@ struct Overlay {
             nextStar = now + (star.inScene ? 65 : 250);
         }
         if (!activity.exclusive && !action && effective.dialogs && now >= nextDialog) {
-            action = dialogStep(screen, dialog, now, &ocr, language);
+            action = dialogStep(screen, dialog, now, &ocr, language, options.confirmPopup);
             nextDialog = now + 250;
         }
         if(activity.exclusive) starBoxes.clear();
@@ -1481,8 +1485,8 @@ void stopJob(const wchar_t* reason,int code) {
     if(!app.dailyRun.job()) return;
     const int prevJob = app.dailyRun.job();
 #if !defined(OKAP_STARTER)
-    if(code==1 || code==4)
-        app.publishBusiness(app.business.finish(app.jobSerial,prevJob,true,reason ? reason : L""));
+    if(code==0 || code==1 || code==4)
+        app.publishBusiness(app.business.finish(app.jobSerial,prevJob,code!=0,reason ? reason : L""));
 #endif
     app.lastSerial=app.jobSerial; app.lastJobExit=code;
     app.dailyRun.stop(app.keys,app.screen,app.gameplay,app.ocr);
@@ -1612,6 +1616,12 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
             }
             return 0;
         }
+        {
+            std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
+            app.completedRouteResult.reset();
+            app.asyncRouteText.clear();
+            app.asyncRouteOutcome = route::RouteOutcome::completed;
+        }
         HWND ownerWin = app.window;
         req.onState = [ownerWin](std::wstring_view, std::wstring_view text) {
             std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
@@ -1622,6 +1632,7 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
             std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
             app.completedRouteResult = route;
             app.asyncRouteText = res.message;
+            app.asyncRouteOutcome = res.outcome;
             PostMessageW(ownerWin, kRouteAsyncUpdate, 1, 0);
         };
         app.dailyRun.startRoute(std::move(req));
@@ -1650,6 +1661,22 @@ UINT startJob(int job,bool menuToggle,unsigned hours=0) {
 }
 
 #if !defined(OKAP_STARTER)
+void focusGameForRoute() {
+    auto found = device::findGameWindow(app.game, app.options.gameExecutable);
+    if (!found && app.options.autoRecordGamePath && !app.options.gameExecutable.empty())
+        found = device::findGameWindow(nullptr, {});
+    if (found)
+        device::requestGameForeground(found);
+}
+
+int routeOutcomeExitCode(route::RouteOutcome outcome) {
+    if (outcome == route::RouteOutcome::completed || outcome == route::RouteOutcome::shinyPaused)
+        return 0;
+    if (outcome == route::RouteOutcome::cancelled)
+        return 3;
+    return 1;
+}
+
 route::RoutesWindowCallbacks buildRouteCallbacks() {
     route::RoutesWindowCallbacks cb;
     cb.readOptions = [] { return app.options.route; };
@@ -1665,15 +1692,11 @@ route::RoutesWindowCallbacks buildRouteCallbacks() {
     cb.isRecording = [] { return app.dailyRun.job() == jobs::runRoute && app.dailyRun.isRecordingRoute(); };
     cb.startRequest = [](route::RouteRequest req) {
         app.stagedRouteRequest = std::move(req);
-        if (!startJob(jobs::runRoute, true)) {
+        if (!startJob(jobs::runRoute, true) || app.dailyRun.job() != jobs::runRoute) {
             app.stagedRouteRequest.reset();
             return false;
         }
-        if (app.game && IsWindow(app.game)) {
-            if (IsIconic(app.game))
-                ShowWindow(app.game, SW_RESTORE);
-            SetForegroundWindow(app.game);
-        }
+        focusGameForRoute();
         return true;
     };
     cb.stopActive = [] {
@@ -1685,11 +1708,7 @@ route::RoutesWindowCallbacks buildRouteCallbacks() {
             control->save.store(true);
         app.dailyRun.notifyRouteControl();
         SetTimer(app.window, kRoutePollTimer, 40, nullptr);
-        if (app.game && IsWindow(app.game)) {
-            if (IsIconic(app.game))
-                ShowWindow(app.game, SW_RESTORE);
-            SetForegroundWindow(app.game);
-        }
+        focusGameForRoute();
     };
     cb.cancelRecording = [](const std::shared_ptr<route::RecordingControl>& control) {
         if (control)
@@ -1836,7 +1855,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case WM_CREATE: {
             app.window = hwnd;
             constexpr UINT modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-            app.lockKeyReady = !app.headless && RegisterHotKey(hwnd,kLockHotkey,modifiers,VK_F10) != FALSE;
+            app.lockKeyReady = !app.headless && RegisterHotKey(hwnd,kLockHotkey,modifiers,VK_F9) != FALSE;
             app.pauseKeyReady = !app.headless && RegisterHotKey(hwnd,kPauseHotkey,modifiers,VK_F11) != FALSE;
             const auto loaded = loadAppSettings();
             app.options = loaded.options;
@@ -1884,7 +1903,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                 IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), 0));
             if (!app.icon) return -1;
             publishIcon();
-            app.wantStartupGuide = false;
             if (!app.onlyTrigger && app.options.autoRecordGamePath) {
                 if (const auto running = device::findGameWindow(GetForegroundWindow(), {}))
                     recordDetectedGame(running.hwnd);
@@ -1997,6 +2015,11 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     app.detach();
                     if(id==components::PackId::vision){
                         KillTimer(hwnd,kUidTimer);app.uid.reset();
+                    } else if(id==components::PackId::maps){
+                        if(HWND rm=route::routesWindow()){
+                            SendMessageW(rm,WM_CLOSE,0,0);
+                            if(IsWindow(rm))return FALSE;
+                        }
                     }
                     std::wstring message;
                     if(components::beginComponentAction(hwnd,id,action,message,true)){
@@ -2082,9 +2105,11 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
 #if !defined(OKAP_STARTER)
             std::wstring text;
             std::optional<route::Route> doneRoute;
+            route::RouteOutcome outcome = route::RouteOutcome::completed;
             {
                 std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
                 text = app.asyncRouteText;
+                outcome = app.asyncRouteOutcome;
                 if (w) doneRoute = app.completedRouteResult;
             }
             if (w && app.dailyRun.job() == jobs::runRoute) {
@@ -2092,7 +2117,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     app.schedule(1);
                 } else {
                     const std::wstring msg = text;
-                    stopJob(msg.empty() ? L"路线任务已结束" : msg.c_str(), 0);
+                    stopJob(msg.empty() ? L"路线任务已结束" : msg.c_str(), routeOutcomeExitCode(outcome));
                 }
                 return 0;
             }
@@ -2144,10 +2169,11 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     ? static_cast<UINT>(VK_F9 + app.options.startStopKey - 1) : 0u;
                 const bool keyPhysicallyDown = vk && (GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) != 0;
                 const bool inGameContext = !app.headless && !app.launcher.pending() &&
-                    (app.target(GetForegroundWindow()) || app.layerMode != LayerMode::off);
+                    app.target(GetForegroundWindow());
                 if (!keyPhysicallyDown || !inGameContext) {
                     executeStartStop();
                 } else {
+                    if (app.radialWheel.animating()) app.radialWheel.close();
                     app.radialHoldVk = vk;
                     app.radialPressAt = GetTickCount64();
                     GetCursorPos(&app.radialAnchor);
@@ -2299,11 +2325,13 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                         app.schedule(1);
                     else {
                         std::wstring msg;
+                        route::RouteOutcome outcome = route::RouteOutcome::completed;
                         {
                             std::lock_guard<std::mutex> lock(app.asyncRouteMutex);
                             msg = app.asyncRouteText;
+                            outcome = app.asyncRouteOutcome;
                         }
-                        stopJob(msg.empty() ? L"路线任务已结束" : msg.c_str(), 0);
+                        stopJob(msg.empty() ? L"路线任务已结束" : msg.c_str(), routeOutcomeExitCode(outcome));
                     }
                 }
 #endif
@@ -2429,6 +2457,13 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             hideTrayGuide();
             unhookForegroundEvents();
             app.detach();
+#if !defined(OKAP_STARTER)
+            app.ocr.shutdown();
+#endif
+            if (app.exporting.valid()) {
+                try { app.exporting.wait(); } catch (...) {}
+                app.exporting = {};
+            }
             if (app.trayReady) {
                 Shell shell;
                 auto data = iconData();

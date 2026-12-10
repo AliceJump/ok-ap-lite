@@ -107,6 +107,7 @@ class RouteHost {
     virtual bool onFootAttackVisible(const FrameBuffer& frame) = 0;
     virtual std::optional<int> bossHealthWidth(const FrameBuffer& frame) = 0;
     virtual bool hasKiboTargetLock(const FrameBuffer& frame) = 0;
+    virtual std::optional<bool> detectShinyCnn(const FrameBuffer&) { return std::nullopt; }
 
     virtual bool extractSceneJpeg(const FrameBuffer& frame, std::vector<unsigned char>& outJpeg) = 0;
     virtual std::shared_ptr<void> captureScenery(const FrameBuffer& frame) = 0;

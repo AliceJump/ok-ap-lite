@@ -282,6 +282,15 @@ void GameOcr::cancel() {
         state->cancel(false);
     collection::releaseRules();
 }
+void GameOcr::shutdown() {
+    std::unique_ptr<Impl> state;
+    {
+        std::lock_guard<std::mutex> lock(initMutex_);
+        state = std::move(impl_);
+    }
+    state.reset();
+    collection::releaseRules();
+}
 OcrResult GameOcr::read(Image source, CollectionLanguage lang, double scale) {
     return readSource(source,lang,scale,false);
 }

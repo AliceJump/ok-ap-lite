@@ -19,6 +19,7 @@ bool matchesSkipStoryPrompt(std::wstring_view text);
 // The caller delivers at most one click per step, then supplies a fresh frame.
 std::optional<Point> dialogStep(Reader& reader, DialogState& state, std::uint64_t now,
                                 CollectionRecognizer* ocr = nullptr,
-                                CollectionLanguage language = CollectionLanguage::zhCN);
+                                CollectionLanguage language = CollectionLanguage::zhCN,
+                                bool confirmPopup = false);
 
 } // namespace lite

@@ -11,6 +11,7 @@
 namespace lite {
 
 enum class OptionId : int {
+    ConfirmPopup = 300,
     Green = 301,
     Yellow,
     Red,
@@ -70,6 +71,7 @@ enum class OptionId : int {
     DailyIndependent,
     AccountList,
     AccountOverrides,
+    HomeHatch = 524,
     CommissionStage = 525,
     CommissionAuto,
     ClaimDeleteMail,
@@ -81,6 +83,7 @@ enum class OptionId : int {
 
 enum class TaskGroup {
     none,
+    dialog,
     starLink,
     sprint,
     minigame,
@@ -88,6 +91,7 @@ enum class TaskGroup {
     collection,
     general,
     daily,
+    home,
     commission,
     claim,
     homeOrders,
@@ -107,6 +111,11 @@ struct OptionSpec {
     bool hidden = false;
     constexpr bool visibleInMenu() const { return label[0] != L'_' && !hidden; }
     constexpr bool isToggle() const { return editor == EditorKind::value && min == 0 && max == 1; }
+};
+
+inline constexpr OptionSpec dialogOptionSpecs[] = {
+    {OptionId::ConfirmPopup, L"确认提示弹窗", 0, 1, L"ConfirmPopup",
+     L"识别到带「取消 / 确认」按钮的系统提示框时自动点击确认；弹窗上有「本次登录不再提示」时一并勾选。"},
 };
 
 inline constexpr OptionSpec starOptionSpecs[] = {
@@ -178,7 +187,7 @@ inline constexpr OptionSpec generalOptionSpecs[]{
     {OptionId::AutoStartGame,L"随助手启动游戏",0,1,L"AutoStartGame",L"启动助手时自动打开已选的游戏程序。"},
     {OptionId::ExitWhenGameExits,L"游戏退出时关闭助手",0,1,L"ExitWhenGameExits",L"已连接的游戏退出后关闭助手。",1,EditorKind::value,1,true},
     {OptionId::MuteWhenBackground,L"游戏在后台时静音",0,1,L"MuteWhenBackground",L"游戏切到后台时静音，返回前台后恢复。"},
-    {OptionId::StartStopKey,L"暂停或继续快捷键",0,4,L"StartStopKey",L"选择额外的暂停或继续按键。Ctrl+Alt+F11 仍可使用。",1,EditorKind::choice,1,true},
+    {OptionId::StartStopKey,L"暂停或继续快捷键",0,4,L"StartStopKey",L"选择额外的暂停或继续按键。Ctrl+Alt+F11 仍可使用。",1,EditorKind::choice},
     {OptionId::TriggerInterval,L"触发任务间隔 (ms)",0,maxSettingValue,L"TriggerIntervalMs",L"相邻触发任务之间的额外等待时间。增大间隔可降低 CPU 和 GPU 占用。",1,EditorKind::value,1,true},
     {OptionId::UiLanguage,L"界面语言",0,6,L"UiLanguage",L"选择助手窗口与托盘界面的显示语言。",1,EditorKind::choice},
     {OptionId::ThemePack,L"界面主题",0,3,L"",L"选择托盘与浮层的配色和动效主题。",1,EditorKind::choice},
@@ -210,6 +219,8 @@ inline constexpr OptionSpec dailyOptionSpecs[]{
      EditorKind::command, 1, true},
     {OptionId::AccountOverrides, L"账号配置", 0, 0, L"", L"编辑每个账号独立使用的任务选项。", 1,
      EditorKind::command}};
+inline constexpr OptionSpec homeOptionSpecs[]{
+    {OptionId::HomeHatch, L"领取孵化奇波", 0, 1, L"Hatch", L"家园收获完成后，自动进入家园建筑扫描孵化柱并领取已孵化的奇波。"}};
 inline constexpr OptionSpec commissionOptionSpecs[]{
     {OptionId::CommissionStage, L"选择委托", 0, static_cast<int>(daily::commissionStages.size()) - 1, L"Stage",
      L"从基础材料、首领挑战和装备委托中选择关卡。", 1, EditorKind::choice},
@@ -322,6 +333,10 @@ inline constexpr auto visibleStarOptions = [] {
 inline constexpr const OptionSpec* optionSpec(OptionId id) {
     if (id == OptionId::CharacterLibrary)
         return &characterLibraryRow;
+    if (id == OptionId::ConfirmPopup)
+        return &dialogOptionSpecs[0];
+    if (id == OptionId::HomeHatch)
+        return &homeOptionSpecs[0];
     if (id == OptionId::HomeOrderNormal) return &orderOptionSpecs[0];
     for (const auto& spec : routeOptionSpecs)
         if (spec.id == id)
@@ -413,6 +428,7 @@ inline std::wstring joinRouteQueue(const std::vector<std::wstring>& queue) {
 }
 
 struct TaskOptions {
+    bool confirmPopup{};
     StarOptions star;
     SprintOptions sprint;
     MinigameOptions minigames;
@@ -431,6 +447,7 @@ struct TaskOptions {
     int startStopKey=1; // 0 = None, 1..4 = F9..F12
     int triggerIntervalMs=1;
     daily::DailyOptions daily;
+    daily::HomeOptions home;
     daily::CommissionOptions commission;
     daily::ClaimOptions claim;
     bool submitNormalOrders{};
@@ -477,7 +494,9 @@ struct OptionList {
 inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
     OptionList list;
     auto append = [&](OptionId id) { list.ids[list.count++] = id; };
-    if (group == TaskGroup::collection)
+    if (group == TaskGroup::dialog)
+        append(OptionId::ConfirmPopup);
+    else if (group == TaskGroup::collection)
         for (const auto& spec : collectionOptionSpecs) {
             if (spec.visibleInMenu()) append(spec.id);
         }
@@ -488,6 +507,8 @@ inline OptionList optionsFor(TaskGroup group, const TaskOptions& options) {
                 continue;
             append(spec.id);
         }
+    else if (group == TaskGroup::home)
+        append(OptionId::HomeHatch);
     else if (group == TaskGroup::homeOrders)
         append(OptionId::HomeOrderNormal);
     else if (group == TaskGroup::runRoute) {

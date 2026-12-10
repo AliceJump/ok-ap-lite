@@ -59,6 +59,8 @@ void RouteEngine::checkCancel() const {
 }
 
 bool RouteEngine::hasShinyOnFrame(const FrameBuffer& frame) {
+    if (const auto cnn = host_.detectShinyCnn(frame))
+        return *cnn;
     const HuntView view = makeHuntView(frame.image());
     if (!view)
         return false;
@@ -1081,15 +1083,20 @@ FrameBuffer RouteEngine::waitForFieldAfterCombat() {
 
 bool RouteEngine::searchView(const FrameBuffer& initialFrame, double& gain) {
     (void)gain;
+    auto targetVisible = [&](const FrameBuffer& f) { return host_.hasKiboTargetLock(f) || host_.battleVisible(f); };
     FrameBuffer frame = initialFrame;
-    if (!host_.hasKiboTargetLock(frame) && !host_.battleVisible(frame)) {
-        if (!host_.isMapHud(frame) && !(partyAndMinimapVisible(host_, frame) && host_.ocrRiding(frame) == false))
-            throw ErrorSignal{RouteOutcome::navigationError, L"无法确认本途径点已清空。"};
-        host_.middleClick(50, 200);
-        engineSleep(0.20);
+    if (!targetVisible(frame)) {
+        // Middle click toggles the lock. Recheck a fresh frame before sending it.
         frame = nextFrame();
-        if (!host_.hasKiboTargetLock(frame) && !host_.battleVisible(frame))
-            return false;
+        if (!targetVisible(frame)) {
+            if (!host_.isMapHud(frame) && !(partyAndMinimapVisible(host_, frame) && host_.ocrRiding(frame) == false))
+                throw ErrorSignal{RouteOutcome::navigationError, L"无法确认本途径点已清空。"};
+            host_.middleClick(50, 200);
+            engineSleep(0.20);
+            frame = nextFrame();
+            if (!targetVisible(frame) && !targetVisible(nextFrame()))
+                return false;
+        }
     }
 
     bool engaged = false;
@@ -1123,8 +1130,18 @@ bool RouteEngine::clearSite() {
     for (int side = 0; side < 4; ++side) {
         const bool fought = searchView(frame, gain);
         engaged = engaged || fought;
-        if (fought)
+        if (fought) {
             frame = waitForFieldAfterCombat();
+            // Handle a visible follow-up target before turning away, even on the last view.
+            if (host_.hasKiboTargetLock(frame) || host_.battleVisible(frame)) {
+                const CombatOnceResult follow =
+                    host_.runCombatOnce(bossProgress_, [this](const FrameBuffer& f) { inspectFrame(f); });
+                if (follow.fatalOutcome != RouteOutcome::completed)
+                    throw ErrorSignal{follow.fatalOutcome, follow.error};
+                if (follow.entered)
+                    frame = waitForFieldAfterCombat();
+            }
+        }
         if (side == 3)
             break;
         if (fought)

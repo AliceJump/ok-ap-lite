@@ -3,7 +3,8 @@
 namespace lite::daily {
 Tick Session::advance(HWND, Reader& screen, GameOcr& ocr, CollectionLanguage language,
                       const DailyOptions& daily, const CommissionOptions& commission,
-                      const ClaimOptions& claim, bool submitNormalOrders, AccountStore& accounts, std::uint64_t now) {
+                      const ClaimOptions& claim, bool submitNormalOrders, AccountStore& accounts, std::uint64_t now,
+                      const HomeOptions& homeOpt) {
     activeTime(now);
     waitingSince_.reset();
     if (job_ <= jobs::runRoute && !vision_.load()) return {Status::failed,{},0,L"无法加载日常识别模块"};
@@ -13,8 +14,8 @@ Tick Session::advance(HWND, Reader& screen, GameOcr& ocr, CollectionLanguage lan
     try {
         Tick out;
         switch (job_) {
-            case 1: out=runner_.step(frame,daily,commission,claim,accounts,elapsed_); break;
-            case 2: out=home_.step(frame,navigation_,elapsed_); break;
+            case 1: out=runner_.step(frame,daily,commission,claim,accounts,elapsed_,homeOpt); break;
+            case 2: out=home_.step(frame,navigation_,elapsed_,homeOpt.hatch); break;
             case 3: out=commission_.step(frame,navigation_,commission,elapsed_); break;
             case 4: out=claim_.step(frame,navigation_,claim,elapsed_); break;
             case jobs::homeOrders:

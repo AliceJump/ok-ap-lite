@@ -114,12 +114,14 @@ struct DailyRunner::State {
             reportIssue = L"无法定位日常报告目录";
             return;
         }
-        static constexpr const wchar_t* label[]{L"未处理", L"成功", L"失败", L"跳过"};
+        static constexpr const wchar_t* label[]{L"未处理", L"成功", L"失败", L"跳过", L"已中止"};
         std::wstring text = L"一键日常执行情况汇总  " + stamp(false) + L"\r\n执行状态  " + display + L"\r\n";
         if (!problem.empty())
             text += L"异常信息  " + problem + L"\r\n";
-        if (*taskName())
-            text += L"当前任务  " + std::wstring(taskName()) + L"\r\n";
+        if (*taskName()) {
+            const wchar_t* taskLabel = (display == L"异常结束" || display == L"已中止") ? L"中断时的任务  " : L"当前任务  ";
+            text += std::wstring(taskLabel) + taskName() + L"\r\n";
+        }
         for (const auto& round : rounds) {
             text += L"\r\n第 " + std::to_wstring(round.round) + L" 轮";
             if (round.accountId.size() == 16 && round.accountId.rfind(L"acc_", 0) == 0 &&
@@ -127,7 +129,7 @@ struct DailyRunner::State {
                             [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); }))
                 text += L"  " + round.accountId;
             text += L"\r\n";
-            std::array<unsigned, 4> counts{};
+            std::array<unsigned, 5> counts{};
             for (size_t i = 0; i < 3; ++i) {
                 const auto state = static_cast<size_t>(round.marks[i]);
                 ++counts[state];
@@ -136,8 +138,9 @@ struct DailyRunner::State {
                     text += L"  " + round.errors[i];
                 text += L"\r\n";
             }
-            text += L"成功 " + std::to_wstring(counts[1]) + L"  失败 " + std::to_wstring(counts[2]) + L"  跳过 " +
-                    std::to_wstring(counts[3]) + L"  未处理 " + std::to_wstring(counts[0]) + L"\r\n";
+            text += L"成功 " + std::to_wstring(counts[1]) + L"  失败 " + std::to_wstring(counts[2]) + L"  已中止 " +
+                    std::to_wstring(counts[4]) + L"  跳过 " + std::to_wstring(counts[3]) + L"  未处理 " +
+                    std::to_wstring(counts[0]) + L"\r\n";
         }
         if (!screenshots.empty()) {
             text += L"\r\n失败截图\r\n";
@@ -167,6 +170,14 @@ struct DailyRunner::State {
         }
         reportIssue = L"写入日常汇总失败";
     }
+    void abort(const wchar_t* message) {
+        problem = message && *message ? message : L"任务已停止";
+        display = L"已中止";
+        if (entered && task < 3 && rounds.back().marks[task] == RunMark::pending)
+            rounds.back().marks[task] = RunMark::aborted;
+        phase = Phase::failed;
+        summarize();
+    }
     Tick fail(const wchar_t* message, Frame* frame) {
         problem = message && *message ? message : L"任务中断";
         for (const auto& account : accounts)
@@ -188,8 +199,9 @@ struct DailyRunner::State {
         summarize();
         return {Status::failed, {}, 0, problem.c_str()};
     }
-    Tick progress(Frame& f, const DailyOptions& opt, const CommissionOptions& defaultCommission,
-                  const ClaimOptions& defaultClaim, AccountStore& store, std::uint64_t now) {
+    Tick progress(Frame& f, const DailyOptions& opt, const HomeOptions& homeOpt,
+                  const CommissionOptions& defaultCommission, const ClaimOptions& defaultClaim,
+                  AccountStore& store, std::uint64_t now) {
         loginAction = claimAction = false;
         for (;;)
             switch (phase) {
@@ -280,7 +292,7 @@ struct DailyRunner::State {
             case Phase::run: {
                 Tick tick;
                 if (task == 0)
-                    tick = home.step(f, nav, now);
+                    tick = home.step(f, nav, now, homeOpt.hatch);
                 else if (task == 1) {
                     auto conf = defaultCommission;
                     if (const auto* v = overrides(opt, store)) {
@@ -321,9 +333,9 @@ DailyRunner::DailyRunner(fs::path root)
     : state_(std::make_unique<State>(root.empty() ? dataDirectory() : std::move(root))) {}
 DailyRunner::~DailyRunner() { cancel(); }
 Tick DailyRunner::step(Frame& f, const DailyOptions& opt, const CommissionOptions& co, const ClaimOptions& cl,
-                       AccountStore& store, std::uint64_t now) {
+                       AccountStore& store, std::uint64_t now, const HomeOptions& homeOpt) {
     try {
-        return state_->progress(f, opt, co, cl, store, now);
+        return state_->progress(f, opt, homeOpt, co, cl, store, now);
     } catch (const std::exception&) {
         return state_->fail(L"日常执行异常", &f);
     }
@@ -342,7 +354,7 @@ void DailyRunner::acknowledge(bool sent) {
 }
 void DailyRunner::cancel(const wchar_t* reason) {
     if (state_->started && state_->phase != State::Phase::ended && state_->phase != State::Phase::failed)
-        state_->fail(reason, nullptr);
+        state_->abort(reason);
 }
 void DailyRunner::reset() {
     cancel();
@@ -356,7 +368,7 @@ std::optional<notices::Round> DailyRunner::completedRound(unsigned number) const
     const auto& round = state_->rounds[number - 1];
     notices::Round result{round.round, static_cast<unsigned>(state_->accounts.size())};
     for (auto status : round.marks) {
-        if (status == RunMark::pending) return {};
+        if (status == RunMark::pending || status == RunMark::aborted) return {};
         if (status == RunMark::success) ++result.success;
         else if (status == RunMark::failed) ++result.failed;
         else ++result.skipped;

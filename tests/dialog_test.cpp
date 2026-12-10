@@ -69,11 +69,13 @@ std::optional<Point> findTemplate(Reader& reader, const char* name, Rect search)
         if (!std::strcmp(name, "skip_dialog")) return Point{1799, 45};
         if (!std::strcmp(name, "tutorial_arrow_right")) return Point{1543, 486};
         if (!std::strncmp(name, "dialog_remember_", 16) &&
-            search.x == 691 && search.y == 537 && search.w == 231 && search.h == 35)
+            ((search.x == 691 && search.y == 537 && search.w == 231 && search.h == 35) ||
+             (search.x == 835 && search.y == 521 && search.w == 115 && search.h == 68)))
             return Point{889, 555};
     }
     if (frame.confirm && !std::strcmp(name, "confirm_button_2") &&
-        search.x == 1105 && search.y == 641 && search.w == 43 && search.h == 45)
+        ((search.x == 1105 && search.y == 641 && search.w == 43 && search.h == 45) ||
+         (search.x == 422 && search.y == 559 && search.w == 1075 && search.h == 143)))
         return Point{1126, 663};
     return {};
 }
@@ -99,6 +101,20 @@ int main(int argc, char** argv) {
     require(!dialogStep(frame, state, 2100), "expired session clicked another confirmation");
     frame.marker = "";
     require(!dialogStep(frame, state, 2150), "unrelated confirmation reused the old dialog");
+    frame.confirm = false;
+
+    // Generic Confirm Popup switch (off ignores, on checks remember box first then confirms).
+    state = {};
+    frame.marker = "dialog_remember_uncheck";
+    frame.confirm = true;
+    require(!dialogStep(frame, state, 200, nullptr, CollectionLanguage::zhCN, false),
+            "generic confirm popup clicked while option disabled");
+    expect(dialogStep(frame, state, 200, nullptr, CollectionLanguage::zhCN, true), {889, 555},
+           "confirmPopup did not check unchecked remember checkbox first");
+    frame.marker = "dialog_remember_check";
+    expect(dialogStep(frame, state, 500, nullptr, CollectionLanguage::zhCN, true), {1126, 663},
+           "confirmPopup did not click confirm button once checkbox checked");
+    frame.marker = "";
     frame.confirm = false;
 
     // Open skip popup recovery outside a session requires OCR confirmation of skip_story_prompt.

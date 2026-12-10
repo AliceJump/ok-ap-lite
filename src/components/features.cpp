@@ -82,7 +82,7 @@ Mask forField(OptionId id,int value,const TaskOptions& o,CollectionLanguage lang
     switch(optionGroup(id)) {
         case TaskGroup::minigame:case TaskGroup::combat:
             return runtime();
-        case TaskGroup::daily:case TaskGroup::claim:return runtime()|bit(PackId::vision);
+        case TaskGroup::daily:case TaskGroup::home:case TaskGroup::claim:return runtime()|bit(PackId::vision);
         case TaskGroup::commission:return forJob(jobs::commission,o,lang);
         case TaskGroup::homeOrders:return forJob(jobs::homeOrders,o,lang);
         case TaskGroup::runRoute:return forJob(jobs::runRoute,o,lang);

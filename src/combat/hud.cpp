@@ -66,9 +66,165 @@ bool hasHealthGradient(const Image& strip) {
     return 100 * pairedCols > 90 * w;
 }
 
+bool hasEnemyElement(Reader& reader, int left, int top, int right) {
+    // Single or dual element badges sit directly above the enemy HP bar's left end.
+    const int searchLeft = std::max(0, left - 18);
+    const int searchTop = std::max(0, top - 60);
+    const int searchRight = std::min(1920, std::min(right + 8, left + 60));
+    const int rw = searchRight - searchLeft, rh = top - searchTop;
+    if (rw < 8 || rh < 8)
+        return false;
+    const auto tile = crop(reader, {searchLeft, searchTop, rw, rh});
+    if (!tile)
+        return false;
+    std::vector<HSV> pixels(static_cast<std::size_t>(rw) * rh);
+    for (int y = 0; y < rh; ++y)
+        for (int x = 0; x < rw; ++x)
+            pixels[static_cast<std::size_t>(y) * rw + x] = hsv(tile(x, y));
+
+    struct Range {
+        int low, high, minV;
+    };
+    static constexpr Range kElementColors[]{
+        {0, 8, 145},     {8, 36, 145},    {38, 50, 145},   {63, 86, 145},  {82, 108, 145},
+        {106, 142, 145}, {170, 179, 145}, {8, 36, 205},    {91, 106, 215},
+    };
+    std::vector<unsigned char> mask(static_cast<std::size_t>(rw) * rh);
+    std::vector<unsigned char> dilated(static_cast<std::size_t>(rw) * rh);
+    std::vector<unsigned char> closed(static_cast<std::size_t>(rw) * rh);
+    std::vector<unsigned char> vis;
+    std::vector<int> q;
+
+    for (const auto& range : kElementColors) {
+        for (std::size_t i = 0; i < pixels.size(); ++i) {
+            const auto& c = pixels[i];
+            mask[i] = (c.s >= 58 && c.v >= range.minV && c.h >= range.low && c.h <= range.high) ? 1 : 0;
+        }
+        // 3x3 ellipse (5-pixel cross) morphological close.
+        for (int y = 0; y < rh; ++y) {
+            for (int x = 0; x < rw; ++x) {
+                unsigned char m = mask[static_cast<std::size_t>(y) * rw + x];
+                if (!m && x > 0) m |= mask[static_cast<std::size_t>(y) * rw + (x - 1)];
+                if (!m && x + 1 < rw) m |= mask[static_cast<std::size_t>(y) * rw + (x + 1)];
+                if (!m && y > 0) m |= mask[static_cast<std::size_t>(y - 1) * rw + x];
+                if (!m && y + 1 < rh) m |= mask[static_cast<std::size_t>(y + 1) * rw + x];
+                dilated[static_cast<std::size_t>(y) * rw + x] = m;
+            }
+        }
+        for (int y = 0; y < rh; ++y) {
+            for (int x = 0; x < rw; ++x) {
+                unsigned char m = dilated[static_cast<std::size_t>(y) * rw + x];
+                if (m && x > 0) m &= dilated[static_cast<std::size_t>(y) * rw + (x - 1)];
+                if (m && x + 1 < rw) m &= dilated[static_cast<std::size_t>(y) * rw + (x + 1)];
+                if (m && y > 0) m &= dilated[static_cast<std::size_t>(y - 1) * rw + x];
+                if (m && y + 1 < rh) m &= dilated[static_cast<std::size_t>(y + 1) * rw + x];
+                closed[static_cast<std::size_t>(y) * rw + x] = m;
+            }
+        }
+        bool found = false;
+        components(
+            rw, rh,
+            [&](int x, int y) { return closed[static_cast<std::size_t>(y) * rw + x] != 0; },
+            [&](const Component& c) {
+                if (found)
+                    return;
+                const int w = c.width(), h = c.height();
+                const int diameter = std::max(w, h);
+                if (diameter < 8 || diameter > 46 || std::min(w, h) < 0.68 * diameter)
+                    return;
+                const int gap = rh - c.bottom;
+                if (gap < 1 || gap > 1.15 * diameter)
+                    return;
+                // Compute exterior-filled area (matches RETR_EXTERNAL contour area with interior white glyph hole).
+                const int bw = w + 2, bh = h + 2;
+                vis.assign(static_cast<std::size_t>(bw) * bh, 0);
+                q.clear();
+                vis[0] = 1;
+                q.push_back(0);
+                int outside = 0;
+                for (std::size_t qi = 0; qi < q.size(); ++qi) {
+                    const int idx = q[qi];
+                    const int bx = idx % bw, by = idx / bw;
+                    if (bx >= 1 && bx <= w && by >= 1 && by <= h)
+                        ++outside;
+                    static constexpr int kDirs[4][2]{{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+                    for (const auto& d : kDirs) {
+                        const int nx = bx + d[0], ny = by + d[1];
+                        if (nx < 0 || nx >= bw || ny < 0 || ny >= bh)
+                            continue;
+                        const int nidx = ny * bw + nx;
+                        if (vis[static_cast<std::size_t>(nidx)])
+                            continue;
+                        if (nx >= 1 && nx <= w && ny >= 1 && ny <= h &&
+                            closed[static_cast<std::size_t>(c.top + ny - 1) * rw + (c.left + nx - 1)])
+                            continue;
+                        vis[static_cast<std::size_t>(nidx)] = 1;
+                        q.push_back(nidx);
+                    }
+                }
+                const double fillRatio = static_cast<double>(w * h - outside) / static_cast<double>(w * h);
+                if (fillRatio < 0.49 || fillRatio > 0.91)
+                    return;
+                const int cx0 = c.left + w / 4, cx1 = c.left + w - w / 4;
+                const int cy0 = c.top + h / 4, cy1 = c.top + h - h / 4;
+                if (cx1 <= cx0 || cy1 <= cy0)
+                    return;
+                int glyph = 0, total = (cx1 - cx0) * (cy1 - cy0);
+                for (int y = cy0; y < cy1; ++y)
+                    for (int x = cx0; x < cx1; ++x) {
+                        const auto& p = pixels[static_cast<std::size_t>(y) * rw + x];
+                        glyph += (p.v >= 174 && p.s < 85);
+                    }
+                if (static_cast<double>(glyph) / static_cast<double>(total) >= 0.16)
+                    found = true;
+            });
+        if (found)
+            return true;
+    }
+    return false;
+}
+
+int enemyBarEnd(Reader& reader, int right, int top, int bottom) {
+    // Low-HP short bars must connect smoothly into the empty bar track's bright-over-dark top edge.
+    const int trackEnd = right + 52;
+    if (trackEnd > 1680)
+        return right;
+    const int y0 = std::max(0, top - 2), y1 = std::min(850, bottom + 4);
+    const int h = y1 - y0;
+    if (h < 4)
+        return right;
+    const auto tile = crop(reader, {120 + right, 50 + y0, 52, h});
+    if (!tile)
+        return right;
+    for (int y = 0; y + 3 < h; ++y) {
+        bool seamOk = true;
+        for (int x = 0; x < 4; ++x) {
+            const auto pb = tile(x, y), pd = tile(x, y + 3);
+            const int bright = std::min({r(pb), g(pb), b(pb)});
+            const int dark = std::min({r(pd), g(pd), b(pd)});
+            if (!(bright >= 112 && bright - dark >= 32)) {
+                seamOk = false;
+                break;
+            }
+        }
+        if (!seamOk)
+            continue;
+        int match = 0;
+        for (int x = 4; x < 52; ++x) {
+            const auto pb = tile(x, y), pd = tile(x, y + 3);
+            const int bright = std::min({r(pb), g(pb), b(pb)});
+            const int dark = std::min({r(pd), g(pd), b(pd)});
+            match += (bright >= 112 && bright - dark >= 32);
+        }
+        if (match * 100 >= 80 * 48)
+            return trackEnd;
+    }
+    return right;
+}
+
 bool enemyBars(Reader& reader) {
-    // The upstream detector averages 2x2 blocks and opens 7-pixel red runs,
-    // then verifies either the boss top bar tint or upper-light / lower-dark red bands.
+    // The upstream detector averages 2x2 blocks and opens 3-pixel red runs,
+    // verifying either the boss top bar tint or enemy bar gradient + nearby element badge.
     Components bars;
     int checkedBefore = 0;
     auto completeBar = [&](int boundary) {
@@ -76,10 +232,11 @@ bool enemyBars(Reader& reader) {
         bars.each([&](const Component& c) {
             if (seen || c.bottom < checkedBefore || c.bottom >= boundary)
                 return;
-            if (c.width() < std::max(24, 5 * c.height()))
+            const bool shortBar = c.width() < std::max(24, 5 * c.height());
+            if (shortBar && (c.width() < 4 || c.height() > 5 || c.width() < c.height()))
                 return;
             const int left = 2 * c.left, top = 2 * c.top, right = 2 * c.right, bottom = 2 * c.bottom;
-            if (90 <= 50 + top && 50 + top <= 108 && 640 <= 120 + left && 120 + left <= 1265) {
+            if (!shortBar && 90 <= 50 + top && 50 + top <= 108 && 640 <= 120 + left && 120 + left <= 1265) {
                 const auto box = crop(reader, {120 + left, 50 + top, right - left, bottom - top});
                 if (box) {
                     std::vector<int> tint;
@@ -108,7 +265,13 @@ bool enemyBars(Reader& reader) {
             }
             const int stripTop = std::max(0, top - 2), stripBottom = std::min(850, bottom + 2);
             const auto strip = crop(reader, {120 + left, 50 + stripTop, right - left, stripBottom - stripTop});
-            if (strip && hasHealthGradient(strip.src))
+            if (!strip || !hasHealthGradient(strip.src))
+                return;
+            const int badgeRight = shortBar ? enemyBarEnd(reader, right, top, bottom) : right;
+            if (shortBar && badgeRight == right)
+                return;
+            const int badgeBottom = (bottom - top >= 10) ? std::min(1080, 50 + top + 2) : (50 + top);
+            if (hasEnemyElement(reader, 120 + left, badgeBottom, 120 + badgeRight))
                 seen = true;
         });
         checkedBefore = boundary;
@@ -134,7 +297,7 @@ bool enemyBars(Reader& reader) {
                     if (begin < 0)
                         begin = x;
                 } else if (begin >= 0) {
-                    if (x - begin >= 7)
+                    if (x - begin >= 3)
                         bars.run(top + y, begin, x);
                     begin = -1;
                 }

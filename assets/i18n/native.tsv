@@ -25,7 +25,7 @@ source	en	ja	ko	es	zh-TW
 在游戏内打开半透明状态条，选择任务或调整设置。	Show the game HUD to select tasks and adjust settings.	ゲーム内 HUD を表示し、タスクと設定を選びます。	게임 HUD에서 작업을 선택하거나 설정을 조정합니다.	Muestra el HUD para elegir tareas y ajustar opciones.	開啟遊戲內半透明狀態列，可選擇任務或調整設定。
 关闭状态条并记住此选择。	Hide the HUD and remember this choice.	HUD を隠し、設定を保存します。	HUD를 숨기고 이 선택을 저장합니다.	Ocultar el HUD y recordar la elección.	關閉狀態列並記住此選擇。
 解锁后可以拖动状态条、选择任务或调整设置。	Unlock the HUD to move it, choose tasks or change settings.	HUD のロックを解除すると、移動やタスクの選択、設定の変更ができます。	HUD 잠금을 해제하면 이동하거나 작업과 설정을 선택할 수 있습니다.	Desbloquea el HUD para moverlo, elegir tareas o cambiar opciones.	解鎖後可拖曳狀態列、選擇任務或調整設定。
-Ctrl+Alt+F10 可锁定或解锁。	Ctrl+Alt+F10 locks or unlocks the HUD.	Ctrl+Alt+F10 でロックを切り替えます。	Ctrl+Alt+F10으로 잠금을 전환합니다.	Ctrl+Alt+F10 bloquea o desbloquea el HUD.	Ctrl+Alt+F10 可鎖定或解鎖。
+Ctrl+Alt+F9 可锁定或解锁。	Ctrl+Alt+F9 locks or unlocks the HUD.	Ctrl+Alt+F9 でロックを切り替えます。	Ctrl+Alt+F9로 잠금을 전환합니다.	Ctrl+Alt+F9 bloquea o desbloquea el HUD.	Ctrl+Alt+F9 可鎖定或解鎖。
 恢复当前已开启任务的自动操作。	Resume the enabled tasks.	有効なタスクを再開します。	활성화한 작업을 재개합니다.	Reanuda las tareas activadas.	恢復已啟用任務的自動操作。
 暂停所有任务的自动操作，保留每项任务的开关设置。	Pause all tasks and keep their current selections.	各タスクの設定を保ったまま、すべて一時停止します。	선택한 작업을 유지하고 모두 일시 정지합니다.	Pausa todas las tareas y conserva su selección.	暫停所有任務，並保留每項任務的開關設定。
 快捷键 Ctrl+Alt+F11。	Shortcut: Ctrl+Alt+F11.	ショートカットは Ctrl+Alt+F11 です。	단축키는 Ctrl+Alt+F11입니다.	Atajo: Ctrl+Alt+F11.	快速鍵為 Ctrl+Alt+F11。
@@ -81,7 +81,8 @@ Ctrl+Alt+F10 可锁定或解锁。	Ctrl+Alt+F10 locks or unlocks the HUD.	Ctrl+A
 关闭浮层	Close HUD	HUD を閉じる	HUD 닫기	Cerrar HUD	關閉浮層
 切换分类	Switch category	カテゴリを切り替え	분류 전환	Cambiar categoría	切換分類
 暂停或继续全部任务。Ctrl+Alt+F11	Pause or resume all tasks. Ctrl+Alt+F11	全タスクの一時停止・再開。Ctrl+Alt+F11	모든 작업 일시 정지 또는 재개. Ctrl+Alt+F11	Pausa o reanuda todas las tareas. Ctrl+Alt+F11	暫停或繼續所有任務。Ctrl+Alt+F11
-锁定面板并恢复操作游戏。Ctrl+Alt+F10	Lock the panel and return to the game. Ctrl+Alt+F10	パネルをロックしてゲーム操作に戻ります。Ctrl+Alt+F10	패널을 잠그고 게임으로 돌아갑니다. Ctrl+Alt+F10	Bloquea el panel y vuelve al juego. Ctrl+Alt+F10	鎖定面板並恢復遊戲操作。Ctrl+Alt+F10
+锁定面板并恢复操作游戏。Ctrl+Alt+F9	Lock the panel and return to the game. Ctrl+Alt+F9	パネルをロックしてゲーム操作に戻ります。Ctrl+Alt+F9	패널을 잠그고 게임으로 돌아갑니다. Ctrl+Alt+F9	Bloquea el panel y vuelve al juego. Ctrl+Alt+F9	鎖定面板並恢復遊戲操作。Ctrl+Alt+F9
+锁定面板并恢复操作游戏。	Lock the panel and return to the game.	パネルをロックしてゲーム操作に戻ります。	패널을 잠그고 게임으로 돌아갑니다.	Bloquea el panel y vuelve al juego.	鎖定面板並恢復遊戲操作。
 关闭游戏内浮层。	Hide the in-game HUD.	ゲーム内 HUD を隠します。	게임 내 HUD를 숨깁니다.	Oculta el HUD del juego.	關閉遊戲內浮層。
 快捷键被占用	Shortcut in use	ショートカット使用中	단축키 사용 중	Atajo en uso	快速鍵已被占用
 停止	Stop	停止	중지	Detener	停止
@@ -112,3 +113,7 @@ Ctrl+Alt+F10 可锁定或解锁。	Ctrl+Alt+F10 locks or unlocks the HUD.	Ctrl+A
 {0}：{1}	{0}: {1}	{0}：{1}	{0}: {1}	{0}: {1}	{0}：{1}
 {0}/{1}：{2}	{0}/{1}: {2}	{0}/{1}：{2}	{0}/{1}: {2}	{0}/{1}: {2}	{0}/{1}：{2}
 {0}等{1}项：{2}	{0} & others ({1}): {2}	{0}ほか{1}件：{2}	{0} 등 {1}개: {2}	{0} y otros ({1}): {2}	{0}等{1}項：{2}
+自动	Auto	自動	자동	Automático	自動
+无	None	なし	없음	Ninguno	無
+正则规则语法有误，请在黑名单中修正。	Regex syntax error. Fix it in the blacklist.	正規表現の構文エラーです。ブラックリストで修正してください。	정규식 구문 오류입니다. 블랙리스트에서 수정하세요.	Error de sintaxis regex. Corrígelo en la lista negra.	正則規則語法有誤，請在黑名單中修正。
+下方黑名单正则存在语法错误。	A regex rule in the blacklist below has a syntax error.	下のブラックリストに正規表現の構文エラーがあります。	아래 블랙리스트에 정규식 구문 오류가 있습니다.	Una regla regex de la lista negra inferior tiene un error de sintaxis.	下方黑名單正則存在語法錯誤。

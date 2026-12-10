@@ -195,8 +195,10 @@ void testHoverHelp(HWND host, TestHost& state) {
         require(tipRect.left >= work.left && tipRect.top >= work.top &&
                 tipRect.right <= work.right && tipRect.bottom <= work.bottom,
                 "tooltip escaped monitor work area");
-        const int gapX = std::min(std::abs(tipRect.left - cursor.x), std::abs(tipRect.right - cursor.x));
-        const int gapY = std::min(std::abs(tipRect.top - cursor.y), std::abs(tipRect.bottom - cursor.y));
+        const int gapX = cursor.x < tipRect.left ? tipRect.left - cursor.x
+                                                 : (cursor.x > tipRect.right ? cursor.x - tipRect.right : 0);
+        const int gapY = cursor.y < tipRect.top ? tipRect.top - cursor.y
+                                                : (cursor.y > tipRect.bottom ? cursor.y - tipRect.bottom : 0);
         require(gapX <= 40 && gapY <= 40, "tooltip is not near the cursor");
         return std::wstring(description);
     };
@@ -249,8 +251,11 @@ void testHoverHelp(HWND host, TestHost& state) {
     dispatchHoverTimers(50);
     SendMessageW(star, WM_MOUSELEAVE, 0, 0);
     // A heavily preempted test may already have opened it during the first pass.
-    if (HWND earlier = visibleSubmenu())
-        SendMessageW(GetDlgItem(earlier, static_cast<int>(OptionId::Green)), WM_KEYDOWN, VK_ESCAPE, 0);
+    if (HWND earlier = visibleSubmenu()) {
+        HWND target = GetDlgItem(earlier, static_cast<int>(OptionId::Green));
+        if (!target) target = GetWindow(earlier, GW_CHILD);
+        if (target) SendMessageW(target, WM_KEYDOWN, VK_ESCAPE, 0);
+    }
     const auto reentered = GetTickCount64();
     SendMessageW(star, WM_MOUSEMOVE, 0, MAKELPARAM(starRect.right - 6, 12));
     while (GetTickCount64() - reentered < 60) {

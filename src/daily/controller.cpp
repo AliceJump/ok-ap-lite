@@ -131,7 +131,7 @@ ControllerTick Controller::advance(HWND owner, HWND game, ScreenReader& screen, 
     if (now<next_) return wait(next_);
     const auto tick = (session_->job() == jobs::runRoute)
         ? session_->advanceRoute(owner, game, screen, keys, gameplay, ocr, language, options, library, now)
-        : session_->advance(game,screen,ocr,language,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now);
+        : session_->advance(game,screen,ocr,language,options.daily,options.commission,options.claim,options.submitNormalOrders,accounts,now,options.home);
     round_ = session_->nextFinishedRound();
     if (session_->job() == 1 && tick.status != Status::running) reportIssue_ = session_->reportIssue();
     if (tick.detail && *tick.detail) status_=std::wstring(L"ok-ap · ")+tick.detail;

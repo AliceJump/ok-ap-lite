@@ -278,6 +278,7 @@ struct WindowState {
     RECT editFrameRect{};
 
     POINT cursor{-9999, -9999};
+    ULONGLONG lastMovePaint{};
     bool trackingMouse{};
     int hotHit = hitNone;
     int pressedHit = hitNone;
@@ -692,23 +693,28 @@ struct WindowState {
         return true;
     }
 
-    void startRouteRequest(RouteRequest req) {
+    bool startRouteRequest(RouteRequest req) {
         if (!callbacks.startRequest)
-            return;
+            return false;
+        const bool isRecording =
+            (req.mode == RouteRequest::Mode::createRoute || req.mode == RouteRequest::Mode::editSegment);
         req.routesRoot = routesRoot.empty() ? defaultRoutesRoot() : routesRoot;
         activeControl = std::make_shared<RecordingControl>();
         req.control = activeControl;
         if (!callbacks.startRequest(std::move(req))) {
             activeControl.reset();
-            return;
+            positionInlineEdits();
+            invalidate();
+            return false;
         }
         running = true;
-        recording = (req.mode == RouteRequest::Mode::createRoute || req.mode == RouteRequest::Mode::editSegment);
+        recording = isRecording;
         dropdown = DropdownKind::none;
         newFormVisible = false;
         planFormVisible = false;
         positionInlineEdits();
         invalidate();
+        return true;
     }
 
     void switchRouteTypeIndex(std::size_t tIdx) {
@@ -760,9 +766,8 @@ struct WindowState {
             req.mode = RouteRequest::Mode::createRoute;
             req.newName = name;
             req.newType = kBuiltinRouteTypes[tIdx].id;
-            SetWindowTextW(h(newNameEditId), L"");
-            newFormVisible = false;
-            startRouteRequest(std::move(req));
+            if (startRouteRequest(std::move(req)))
+                SetWindowTextW(h(newNameEditId), L"");
         } else if (id == routeTypeComboId && code == CBN_SELCHANGE && selectedRoute) {
             const LRESULT tSel = SendDlgItemMessageW(hwnd, routeTypeComboId, CB_GETCURSEL, 0, 0);
             if (tSel >= 0 && static_cast<std::size_t>(tSel) < std::size(kBuiltinRouteTypes)) {
@@ -962,9 +967,18 @@ struct WindowState {
     }
 
     int hitAt(POINT pt) const {
+        const bool dropOpen = dropdown != DropdownKind::none;
         for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
-            if (!it->disabled && ptIn(it->rc, pt))
-                return it->id;
+            if (it->disabled || !ptIn(it->rc, pt))
+                continue;
+            if (dropOpen) {
+                const bool isDropItem = it->id >= hitDropItemBase && it->id < hitDropItemBase + 1024;
+                const bool isDropTrigger =
+                    it->id == hitRouteDropdown || it->id == hitPlanDropdown || it->id == hitQueueAddDropdown;
+                if (!isDropItem && !isDropTrigger)
+                    continue;
+            }
+            return it->id;
         }
         return hitNone;
     }
@@ -1816,14 +1830,22 @@ struct WindowState {
             std::wstring(i18n::tr(L"路线列表")) + L" · " + std::to_wstring(loadedRoutes.size());
         const std::wstring tab1Txt =
             std::wstring(i18n::tr(L"运行队列")) + L" · " + std::to_wstring(queueKeys.size());
-        const int t0W = ui::textWidth(fontSmall, tab0Txt.c_str(), true) + px(18);
-        const int t1W = ui::textWidth(fontSmall, tab1Txt.c_str(), true) + px(18);
-        const int tabsW = t0W + t1W + px(6);
+        const int t0Want = ui::textWidth(fontSmall, tab0Txt.c_str(), true) + px(18);
+        const int t1Want = ui::textWidth(fontSmall, tab1Txt.c_str(), true) + px(18);
         const int tabsRight = rcMin.left - px(10);
-        const int tabsLeft = std::max(titleLeft + titleW + px(22), tabsRight - tabsW);
+        const int minTabsLeft = titleLeft + titleW + px(14);
+        const int maxTabsW = std::max(px(108), tabsRight - minTabsLeft);
+        const int wantTotal = t0Want + t1Want + px(6);
+        const int tabsW = std::min(wantTotal, maxTabsW);
+        const int innerW = std::max(px(100), tabsW - px(6));
+        const int t0W = (wantTotal <= maxTabsW)
+                            ? t0Want
+                            : std::clamp(innerW * t0Want / std::max(1, t0Want + t1Want), px(48), innerW - px(48));
+        const int t1W = innerW - t0W;
+        const int tabsLeft = std::max(0, tabsRight - tabsW);
         const int tabH = px(26);
         const int tabY = (hdrH - tabH) / 2;
-        const RECT tabTrack{tabsLeft, tabY, tabsLeft + tabsW, tabY + tabH};
+        const RECT tabTrack{tabsLeft, tabY, tabsRight, tabY + tabH};
         c.fillRound(tabTrack, 6.5f * s, p.hover, 165);
         c.strokeRound(tabTrack, 6.5f * s, 1.0f * s, p.edge, 185);
 
@@ -1836,10 +1858,10 @@ struct WindowState {
         c.fillRound(activePill, 5.0f * s, acc, 238);
         c.text(rcTab0, tab0Txt.c_str(), activeTab == 0 ? fontBold : fontSmall,
                activeTab == 0 ? contrastInkFor(acc, p) : (hotHit == hitTabRoutes ? p.ink : p.muted),
-               DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, 255, true);
+               DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, 255, true);
         c.text(rcTab1, tab1Txt.c_str(), activeTab == 1 ? fontBold : fontSmall,
                activeTab == 1 ? contrastInkFor(acc, p) : (hotHit == hitTabQueue ? p.ink : p.muted),
-               DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, 255, true);
+               DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, 255, true);
 
         c.line(0.0f, static_cast<float>(hdrH), static_cast<float>(w), static_cast<float>(hdrH), 1.0f, p.edge, 170);
 
@@ -1987,8 +2009,13 @@ LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, w, 0};
             self->trackingMouse = TrackMouseEvent(&tme) != FALSE;
         }
-        self->hotHit = self->hitAt(self->cursor);
-        self->invalidate();
+        const int nextHot = self->hitAt(self->cursor);
+        const ULONGLONG now = GetTickCount64();
+        if (nextHot != self->hotHit || now - self->lastMovePaint >= 15) {
+            self->hotHit = nextHot;
+            self->lastMovePaint = now;
+            self->invalidate();
+        }
         return 0;
     }
 
@@ -2001,20 +2028,32 @@ LRESULT CALLBACK windowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
 
+    case WM_CAPTURECHANGED:
+        if (self->pressedHit != hitNone) {
+            self->pressedHit = hitNone;
+            self->invalidate();
+        }
+        return 0;
+
     case WM_LBUTTONDOWN: {
         SetFocus(w);
         const POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         self->cursor = pt;
         const int hit = self->hitAt(pt);
-        if (self->dropdown != DropdownKind::none && !ptIn(self->dropdownBox, pt) &&
-            hit != hitRouteDropdown && hit != hitPlanDropdown && hit != hitQueueAddDropdown) {
-            self->dropdown = DropdownKind::none;
-            self->pressedHit = hitNone;
-            self->invalidate();
-            return 0;
+        if (self->dropdown != DropdownKind::none) {
+            if (!ptIn(self->dropdownBox, pt) &&
+                hit != hitRouteDropdown && hit != hitPlanDropdown && hit != hitQueueAddDropdown) {
+                self->dropdown = DropdownKind::none;
+                self->pressedHit = hitNone;
+                self->invalidate();
+                return 0;
+            }
+            if (ptIn(self->dropdownBox, pt) && hit == hitNone)
+                return 0;
         }
         self->pressedHit = hit;
-        SetCapture(w);
+        if (hit != hitNone)
+            SetCapture(w);
         self->invalidate();
         return 0;
     }
@@ -2136,6 +2175,7 @@ HWND showRoutesWindow(HWND owner, RoutesWindowCallbacks callbacks, const std::fi
         current->callbacks = std::move(callbacks);
         bringToFront(current->hwnd);
         current->syncThemeMaterial(true);
+        current->loadOptionsFromHost();
         current->reloadAll();
         return current->hwnd;
     }
@@ -2185,6 +2225,14 @@ void notifyRoutesWindowJobState(bool running, bool recording, std::wstring_view,
     const bool wasRecording = current->recording;
     current->running = running;
     current->recording = recording;
+    if (running) {
+        current->dropdown = DropdownKind::none;
+        current->newFormVisible = false;
+        current->planFormVisible = false;
+        current->positionInlineEdits();
+    } else {
+        current->activeControl.reset();
+    }
     if (!statusText.empty())
         current->setStatus(statusText);
     if (savedRoute)

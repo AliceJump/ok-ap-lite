@@ -16,6 +16,9 @@ constexpr Rect closeBox{791, 836, 333, 53};
 constexpr Rect rememberBox{691, 537, 231, 35};
 constexpr Rect confirmBox{1105, 641, 43, 45};
 constexpr Rect skipPromptBox{518, 478, 884, 64};
+// Generic system prompt panel (centered 960x260) confirm button and remember checkbox bands.
+constexpr Rect confirmButtonBand{422, 559, 1075, 143};
+constexpr Rect rememberCheckboxBand{835, 521, 115, 68};
 
 constexpr auto storyStyle = darkTextButton(.15,.85,.70);
 constexpr TextButtonStyle closeStyle{{0,0,200,180,25,255},{84,40,34,96,68,52},.30,.70,.75,1.2};
@@ -78,6 +81,17 @@ std::optional<Point> skipPopupTarget(Reader& reader) {
     return {};
 }
 
+std::optional<Point> confirmPopupTarget(Reader& reader) {
+    auto confirm = findTemplate(reader, "confirm_button_2", confirmButtonBand);
+    if (!confirm) confirm = findTemplate(reader, "confirm_button_3", confirmButtonBand);
+    if (!confirm) return {};
+    if (!findTemplate(reader, "dialog_remember_check", rememberCheckboxBand)) {
+        if (auto unchecked = findTemplate(reader, "dialog_remember_uncheck", rememberCheckboxBand))
+            return unchecked;
+    }
+    return confirm;
+}
+
 bool isOpenSkipPopup(Reader& reader, CollectionRecognizer* ocr, CollectionLanguage language) {
     if (!ocr) return false;
     const Image crop = reader.read(skipPromptBox);
@@ -107,7 +121,7 @@ bool matchesSkipStoryPrompt(std::wstring_view text) {
 }
 
 std::optional<Point> dialogStep(Reader& reader, DialogState& state, std::uint64_t now,
-                                CollectionRecognizer* ocr, CollectionLanguage language) {
+                                CollectionRecognizer* ocr, CollectionLanguage language, bool confirmPopup) {
     if (now < state.nextCheck) return {};
     const bool sameSession = now < state.dialogUntil && now < state.sessionLimit;
     if (auto skip = findTemplate(reader, "skip_dialog")) {
@@ -142,8 +156,18 @@ std::optional<Point> dialogStep(Reader& reader, DialogState& state, std::uint64_
 
     auto tutorial = findTextButton(reader, closeBox, closeStyle);
     if (!tutorial) tutorial = findTemplate(reader, "tutorial_arrow_right");
-    if (tutorial) state.nextCheck = now + 150;
-    return tutorial;
+    if (tutorial) {
+        state.nextCheck = now + 150;
+        return tutorial;
+    }
+
+    if (confirmPopup) {
+        if (auto target = confirmPopupTarget(reader)) {
+            state.nextCheck = now + 200;
+            return target;
+        }
+    }
+    return {};
 }
 
 } // namespace lite
