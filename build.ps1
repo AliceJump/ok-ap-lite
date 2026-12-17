@@ -75,7 +75,7 @@ $routeCoreFiles = @('src/route/store.cpp','src/route/scene_codec.cpp','src/route
 $patrolFiles = @('src/patrol/store.cpp','src/patrol/progress.cpp','src/patrol/scheduler.cpp','src/patrol/patrol_window.cpp')
 $workshopFiles = @('src/workshop/zip_reader.cpp','src/workshop/crypto.cpp','src/workshop/client.cpp','src/workshop/store.cpp','src/workshop/workshop_window.cpp')
 $routeFiles = $routeCoreFiles + $patrolFiles + $workshopFiles + @('src/route/runtime_bridge.cpp','src/route/routes_window.cpp')
-$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/tray_guide.cpp', 'src/theme_config.cpp',
+$runtimeFiles = @('src/tray_panel.cpp', 'src/option_editor.cpp', 'src/menu_surface.cpp', 'src/ui_canvas.cpp', 'src/menu_motion.cpp', 'src/menu_outside.cpp', 'src/menu_tip.cpp', 'src/tray_guide.cpp', 'src/tray_registry.cpp', 'src/theme_config.cpp',
         'src/capture.cpp', 'src/dialog.cpp', 'src/text_button.cpp', 'src/star_link.cpp', 'src/pickup.cpp', 'src/game_keys.cpp', 'src/key_mapping.cpp', 'src/key_mapping_window.cpp', 'src/game_overlay.cpp', 'src/debug_boxes.cpp',
         'src/templates.cpp', 'src/settings_store.cpp', 'src/gameplay.cpp','src/daily/account_flyout.cpp','src/schedule/flyout.cpp','src/combat/character_flyout.cpp',
         'src/management/bridge.cpp','src/management/provider.cpp','src/maintenance.cpp',
@@ -284,6 +284,7 @@ try {
             'src/daily/json.cpp','src/daily/accounts.cpp','src/daily/account_flyout.cpp','tests/runner/account_popup_test.cpp')) @('user32','gdi32')
         Build-Target 'schedule_test' ($scheduleFiles+@('src/schedule/window.cpp','src/local_files.cpp','tests/schedule/schedule_test.cpp')) @('user32','gdi32')
         Build-Target 'notifications_test' ($noticeFiles + 'tests/notifications/notifications_test.cpp') @('user32')
+        Build-Target 'tray_registry_test' @('src/tray_registry.cpp','tests/tray_registry_test.cpp') @('advapi32')
         Build-Target 'runtime_settings_test' @('src/device/runtime_settings.cpp','src/device/game_audio.cpp',
             'src/device/launcher.cpp','tests/device/runtime_settings_test.cpp') @('user32')
         Build-Target 'launcher_test' @('src/device/launcher.cpp','tests/device/launcher_test.cpp') @('user32','gdi32')

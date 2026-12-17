@@ -46,6 +46,7 @@
 #include "tray_panel.h"
 #include "tray_details.h"
 #include "tray_guide.h"
+#include "tray_registry.h"
 #include "native_picker.h"
 
 #include <algorithm>
@@ -77,7 +78,7 @@ constexpr UINT_PTR kScanTimer = 1;
 constexpr UINT_PTR kRetryHook = 2;
 constexpr UINT_PTR kRetryTray = 3;
 constexpr UINT_PTR kSettleForeground = 4, kRetryLayerHook = 5;
-constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kWatchForeground=14, kStartupGuideTimer=15, kRadialWheelTimer=16, kRoutePollTimer=17;
+constexpr UINT_PTR kUidTimer = 6, kWaitGame = 7, kLaunchTimer=8, kJobLimit=9, kExportTimer=10, kNoticeTimer=11, kWatchForeground=14, kStartupGuideTimer=15, kRadialWheelTimer=16, kRoutePollTimer=17, kPruneTrayRegistryTimer=18;
 constexpr unsigned kSettleForegroundSteps = 10;
 constexpr UINT kTrayId = 1;
 constexpr int kLockHotkey = 1, kPauseHotkey = 2;
@@ -127,7 +128,7 @@ struct Overlay {
     realtime::PreciseWake precise;
     HICON icon{};
     UINT taskbarCreated{}, trayRetries{};
-    bool trayV4{}, pinned{}, trayReady{};
+    bool trayV4{}, pinned{}, trayReady{}, trayRegistryPruned{};
     PanelPage menuPage = PanelPage::triggers;
     DWORD dismissedOnPress{};
     UINT touchPressButton{};
@@ -754,6 +755,9 @@ void publishIcon() {
         app.trayV4 = shell.notify(NIM_SETVERSION, &data) != FALSE;
         app.trayRetries = 0;
         KillTimer(app.window, kRetryTray);
+        if (!app.trayRegistryPruned && !app.headless) {
+            SetTimer(app.window, kPruneTrayRegistryTimer, 250, nullptr);
+        }
         if (app.wantStartupGuide && !app.headless) {
             app.wantStartupGuide = false;
             SetTimer(app.window, kStartupGuideTimer, 80, nullptr);
@@ -2518,6 +2522,13 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
                     triggerTrayGuide(live, TrayGuideMode::coldLaunch, false);
                 }
             }
+            else if (w == kPruneTrayRegistryTimer) {
+                KillTimer(hwnd, kPruneTrayRegistryTimer);
+                if (!app.headless && app.trayReady && !app.trayRegistryPruned) {
+                    app.trayRegistryPruned = true;
+                    pruneCurrentProcessTrayRegistry();
+                }
+            }
             else if (w == kRadialWheelTimer) {
                 const ULONGLONG now = GetTickCount64();
                 if (app.radialWheel.animating()) {
@@ -2616,6 +2627,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             KillTimer(hwnd, kRetryHook);
             KillTimer(hwnd, kRetryTray);
             KillTimer(hwnd, kStartupGuideTimer);
+            KillTimer(hwnd, kPruneTrayRegistryTimer);
             hideTrayGuide();
             unhookForegroundEvents();
             app.detach();

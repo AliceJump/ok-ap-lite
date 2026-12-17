@@ -541,6 +541,10 @@ HWND showCharactersWindow(HWND owner, CharacterLibrary& library, HWND gameHint) 
         current.reset();
         return nullptr;
     }
+    if (HICON hLg = static_cast<HICON>(LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR | LR_SHARED)))
+        SendMessageW(w, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hLg));
+    if (HICON hSm = static_cast<HICON>(LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR | LR_SHARED)))
+        SendMessageW(w, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hSm));
     ShowWindow(w, SW_SHOWNORMAL);
     SetForegroundWindow(w);
     SetFocus(GetDlgItem(w, captureId));

@@ -1042,6 +1042,7 @@ class DemoRuntime:
     def start_tray(self) -> None:
         env = os.environ.copy()
         env["LOCALAPPDATA"] = str(self.stage / "appdata")
+        env["OKAP_SKIP_TRAY_PRUNE"] = "1"
         self.tray_proc = subprocess.Popen(
             [str(self.stage / "app" / "ok-ap-tray.exe")],
             cwd=str(self.stage / "app"),
@@ -1094,6 +1095,35 @@ class DemoRuntime:
                 break
             user32.PostMessageW(hw, K_PANEL_EXIT, 0, 0)
             time.sleep(0.1)
+        self._cleanup_stage_tray_registry()
+
+    def _cleanup_stage_tray_registry(self) -> None:
+        import winreg
+        stage_exe = os.path.normcase(os.path.abspath(str(self.stage / "app" / "ok-ap-tray.exe")))
+        root_path = r"Control Panel\NotifyIconSettings"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, root_path, 0, winreg.KEY_READ | winreg.KEY_WRITE) as root:
+                names = []
+                idx = 0
+                while True:
+                    try:
+                        names.append(winreg.EnumKey(root, idx))
+                        idx += 1
+                    except OSError:
+                        break
+                for name in names:
+                    try:
+                        with winreg.OpenKey(root, name, 0, winreg.KEY_QUERY_VALUE) as sub:
+                            exe_path, _ = winreg.QueryValueEx(sub, "ExecutablePath")
+                    except OSError:
+                        continue
+                    if isinstance(exe_path, str) and os.path.normcase(os.path.abspath(exe_path)) == stage_exe:
+                        try:
+                            winreg.DeleteKey(root, name)
+                        except OSError:
+                            pass
+        except OSError:
+            pass
 
 
 def record_hud_radial_reticle(rt: DemoRuntime, cap: ScreenCapturer, ffmpeg_exe: str,
